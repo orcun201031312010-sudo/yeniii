@@ -1,9 +1,22 @@
 import { Router } from 'express';
-import type { PublishedClip } from '../../shared/types';
+import type { PublishedClip, PublishedClipStatus } from '../../shared/types';
 import { calculateEstimatedEarnings } from '../../shared/engine';
 import { appendActivity, getDbSnapshot, mutateDb } from '../db';
 import { type AuthedRequest, requireAuth } from '../middleware/auth';
 import { fetchLivePostMetrics } from '../services/discovery';
+
+const VALID_CLIP_STATUSES = new Set<PublishedClipStatus>([
+  'Drafting',
+  'Posted',
+  'Submitted',
+  'Paid',
+]);
+
+function normalizeClipStatus(raw: unknown): PublishedClipStatus {
+  return typeof raw === 'string' && VALID_CLIP_STATUSES.has(raw as PublishedClipStatus)
+    ? (raw as PublishedClipStatus)
+    : 'Posted';
+}
 
 export const trackerRouter = Router();
 
@@ -59,11 +72,13 @@ trackerRouter.get('/clips', (req: AuthedRequest, res) => {
 });
 
 trackerRouter.post('/clips', async (req: AuthedRequest, res) => {
-  const { campaignId, channelKitId, postUrl, initialViews } = req.body as {
+  const { campaignId, channelKitId, postUrl, initialViews, status, notes } = req.body as {
     campaignId?: string;
     channelKitId?: string;
     postUrl?: string;
     initialViews?: number;
+    status?: PublishedClipStatus;
+    notes?: string;
   };
 
   if (!campaignId || !postUrl?.trim()) {
@@ -127,6 +142,10 @@ trackerRouter.post('/clips', async (req: AuthedRequest, res) => {
       cpmRate,
       maxPayoutPerClip,
       estimatedEarnings,
+      status: normalizeClipStatus(status),
+      ...(typeof notes === 'string' && notes.trim()
+        ? { notes: notes.trim().slice(0, 200) }
+        : {}),
       lastSyncedAt: nowIso,
       createdAt: nowIso,
     };
@@ -200,6 +219,51 @@ trackerRouter.post('/sync', async (req: AuthedRequest, res) => {
   });
 
   res.json(payload);
+});
+
+trackerRouter.patch('/clips/:id', async (req: AuthedRequest, res) => {
+  const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
+    views?: number;
+    status?: PublishedClipStatus;
+    notes?: string;
+  };
+
+  try {
+    const payload = await mutateDb((db) => {
+      const target = (db.publishedClips || []).find(
+        (c) => c.id === req.params.id && c.userId === req.user!.id
+      );
+      if (!target) {
+        throw new Error('Tracked clip not found.');
+      }
+      if (typeof body.views === 'number' && Number.isFinite(body.views)) {
+        target.views = Math.max(0, Math.round(body.views));
+      }
+      if (body.status !== undefined) {
+        target.status = normalizeClipStatus(body.status);
+      }
+      if (typeof body.notes === 'string') {
+        target.notes = body.notes.trim().slice(0, 200) || undefined;
+      }
+      target.estimatedEarnings = calculateEstimatedEarnings(
+        target.views,
+        target.cpmRate,
+        target.maxPayoutPerClip
+      );
+      target.lastSyncedAt = new Date().toISOString();
+
+      const userClips = (db.publishedClips || []).filter(
+        (c) => c.userId === req.user!.id
+      );
+      return enrichTrackerPayload(userClips, db.campaigns);
+    });
+
+    res.json(payload);
+  } catch (err) {
+    res
+      .status(404)
+      .json({ error: err instanceof Error ? err.message : 'Tracked clip not found.' });
+  }
 });
 
 trackerRouter.delete('/clips/:id', async (req: AuthedRequest, res) => {

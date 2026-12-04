@@ -229,3 +229,74 @@ test('normalizeLoadedDb accepts canonical and alias fields cleanly', () => {
   assert.equal(normalized.creditLedger.length, 1);
   assert.equal(normalized.publishedClips.length, 1);
 });
+
+test('Supabase permission denied falls back cleanly to local JSON without logging error text', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'clipfy-db-perm-'));
+  const dbPath = path.join(tmpDir, 'clipfy-db.json');
+  const logs: string[] = [];
+  const errors: string[] = [];
+
+  try {
+    const mockSupabase: SupabaseStateClient = {
+      async loadState() {
+        return { data: null, error: 'permission denied for table clipfy_state' };
+      },
+      async saveState() {
+        return { error: 'permission denied for table clipfy_state' };
+      },
+    };
+
+    const controller = createDbController({
+      forceMode: 'supabase',
+      supabaseClient: mockSupabase,
+      dbPath,
+      logger: {
+        log: (msg: unknown) => logs.push(String(msg)),
+        error: (msg: unknown) => errors.push(String(msg)),
+      },
+    });
+
+    await controller.initDb();
+    assert.equal(controller.getStorageMode(), 'local_json');
+    assert.equal(controller.getFallbackReason(), 'permission denied for table clipfy_state');
+    assert.equal(errors.length, 0);
+    assert.deepEqual(logs, ['[DB] Running in local JSON fallback mode']);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('non-service Supabase key (anon JWT or publishable key) skips doomed PostgREST call and runs cleanly in local JSON', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'clipfy-db-anon-'));
+  const dbPath = path.join(tmpDir, 'clipfy-db.json');
+  const prevUrl = process.env.SUPABASE_URL;
+  const prevKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const logs: string[] = [];
+  const errors: string[] = [];
+
+  try {
+    const anonPayload = Buffer.from(JSON.stringify({ role: 'anon' })).toString('base64url');
+    process.env.SUPABASE_URL = 'https://example.supabase.co';
+    process.env.SUPABASE_SERVICE_ROLE_KEY = `header.${anonPayload}.sig`;
+
+    const controller = createDbController({
+      dbPath,
+      logger: {
+        log: (msg: unknown) => logs.push(String(msg)),
+        error: (msg: unknown) => errors.push(String(msg)),
+      },
+    });
+
+    await controller.initDb();
+    assert.equal(controller.getStorageMode(), 'local_json');
+    assert.match(controller.getFallbackReason() || '', /JWT role "anon"/);
+    assert.equal(errors.length, 0);
+    assert.deepEqual(logs, ['[DB] Running in local JSON fallback mode']);
+  } finally {
+    if (prevUrl === undefined) delete process.env.SUPABASE_URL;
+    else process.env.SUPABASE_URL = prevUrl;
+    if (prevKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    else process.env.SUPABASE_SERVICE_ROLE_KEY = prevKey;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

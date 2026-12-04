@@ -1,6 +1,7 @@
 import type {
   BotSessionEntry,
   CampaignRules,
+  CookieHealthCheckResult,
   ProvidedMaterial,
   RadarCampaign,
   SystemConfig,
@@ -10,16 +11,14 @@ import {
   decodeHtmlAndEscapes,
   extractCampaignEconomicsFromHtml,
   extractMaterialsFromHtml,
-  extractRulesDeterministically,
   inspectCrJwtExpiry,
-  mergeRules,
   normalizeCampaignSlug,
   normalizeContentRewardsUrl,
   parseCampaignStartDate,
   parseCookieInput,
   sanitizeHashtagList,
 } from '../../shared/engine';
-import { extractCampaignRulesWithGemini } from '../gemini';
+import { analyzeCampaignWithGemini } from '../gemini';
 import { decryptSecret } from '../vault';
 
 const CHROME_UA =
@@ -714,26 +713,43 @@ async function resolveJoinActionHash(html: string): Promise<string> {
 
 async function fetchGoogleDocTxt(
   docUrl: string
-): Promise<{ text: string; charCount: number; sourceLabel: 'Google Doc' } | null> {
+): Promise<{
+  text: string;
+  rawHtml?: string;
+  charCount: number;
+  sourceLabel: 'Google Doc';
+} | null> {
   const match = docUrl.match(
     /https:\/\/docs\.google\.com\/document\/d\/([a-zA-Z0-9_-]+)/
   );
   if (!match) return null;
   const docId = match[1];
-  const exportUrl = `https://docs.google.com/document/d/${docId}/export?format=txt`;
+  const exportTxtUrl = `https://docs.google.com/document/d/${docId}/export?format=txt`;
+  const exportHtmlUrl = `https://docs.google.com/document/d/${docId}/export?format=html`;
 
   try {
-    const resp = await fetch(exportUrl, {
-      headers: {
-        'User-Agent': CHROME_UA,
-        Accept: 'text/plain,text/html,*/*',
-      },
-      redirect: 'follow',
-      signal: AbortSignal.timeout(10000),
-    });
-    if (!resp.ok) return null;
-    const contentType = resp.headers.get('content-type') || '';
-    const text = await resp.text();
+    const [txtResp, htmlResp] = await Promise.all([
+      fetch(exportTxtUrl, {
+        headers: {
+          'User-Agent': CHROME_UA,
+          Accept: 'text/plain,text/html,*/*',
+        },
+        redirect: 'follow',
+        signal: AbortSignal.timeout(10000),
+      }),
+      fetch(exportHtmlUrl, {
+        headers: {
+          'User-Agent': CHROME_UA,
+          Accept: 'text/html,*/*',
+        },
+        redirect: 'follow',
+        signal: AbortSignal.timeout(10000),
+      }).catch(() => null),
+    ]);
+
+    if (!txtResp.ok) return null;
+    const contentType = txtResp.headers.get('content-type') || '';
+    const text = await txtResp.text();
     if (
       contentType.includes('text/html') &&
       text.toLowerCase().includes('sign in')
@@ -741,7 +757,22 @@ async function fetchGoogleDocTxt(
       return null;
     }
     const clean = decodeHtmlAndEscapes(text).trim();
-    return clean ? { text: clean, charCount: clean.length, sourceLabel: 'Google Doc' } : null;
+    if (!clean) return null;
+
+    let rawHtml: string | undefined;
+    if (htmlResp && htmlResp.ok) {
+      const candidateHtml = await htmlResp.text().catch(() => '');
+      if (candidateHtml && !candidateHtml.toLowerCase().includes('accounts.google.com/servicelogin')) {
+        rawHtml = candidateHtml;
+      }
+    }
+
+    return {
+      text: clean,
+      rawHtml,
+      charCount: clean.length,
+      sourceLabel: 'Google Doc',
+    };
   } catch {
     return null;
   }
@@ -809,7 +840,12 @@ export function parseNotionLoadPageChunkText(json: unknown): string {
 
 async function fetchNotionDocText(
   docUrl: string
-): Promise<{ text: string; charCount: number; sourceLabel: 'Notion' } | null> {
+): Promise<{
+  text: string;
+  rawHtml?: string;
+  charCount: number;
+  sourceLabel: 'Notion';
+} | null> {
   const pageId = extractNotionPageUuid(docUrl);
   if (pageId) {
     try {
@@ -858,7 +894,7 @@ async function fetchNotionDocText(
     }
     const text = stripHtmlToText(html);
     if (text.length < 20) return null;
-    return { text, charCount: text.length, sourceLabel: 'Notion' };
+    return { text, rawHtml: html, charCount: text.length, sourceLabel: 'Notion' };
   } catch {
     return null;
   }
@@ -866,7 +902,12 @@ async function fetchNotionDocText(
 
 export async function fetchExternalRuleDoc(
   docUrl: string
-): Promise<{ text: string; charCount: number; sourceLabel: 'Google Doc' | 'Notion' } | null> {
+): Promise<{
+  text: string;
+  rawHtml?: string;
+  charCount: number;
+  sourceLabel: 'Google Doc' | 'Notion';
+} | null> {
   try {
     const host = new URL(docUrl).hostname.toLowerCase().replace(/^www\./, '');
     if (host === 'docs.google.com') {
@@ -902,6 +943,10 @@ export interface CampaignScrapeResult {
   diagnostics: string[];
   materials: ProvidedMaterial[];
   rules: CampaignRules;
+  subjectEntities: string[];
+  searchQueries: string[];
+  strictMatchTerms: string[];
+  cpmRateText: string;
   economics: {
     cpmRate: number;
     maxPayoutPerClip: number;
@@ -943,18 +988,35 @@ function collectBotCandidates(systemConfig: SystemConfig): {
   const bots: DecryptedBotCandidate[] = [];
   let decryptFailedCount = 0;
 
-  // First priority for shared backend session: process.env.CONTENTREWARDS_COOKIE
+  const pool = Array.isArray(systemConfig.botPool) ? systemConfig.botPool : [];
+  const adminOverrideBot = pool.find(
+    (b) => b.id === 'admin_cookie_override' && b.status === 'active'
+  );
+  if (adminOverrideBot) {
+    const decrypted = decryptSecret(adminOverrideBot.cookiesEncrypted);
+    if (decrypted) {
+      bots.push({
+        id: adminOverrideBot.id,
+        label: adminOverrideBot.label,
+        cookieHeader: decrypted,
+        status: adminOverrideBot.status,
+      });
+    } else if (adminOverrideBot.cookiesEncrypted) {
+      decryptFailedCount += 1;
+    }
+  }
+
+  // Next priority for shared backend session: process.env.CONTENTREWARDS_COOKIE
   const envBot = getEnvContentRewardsCookie();
   if (envBot && envBot.status === 'active') {
     bots.push(envBot);
   }
 
-  const pool = Array.isArray(systemConfig.botPool) ? systemConfig.botPool : [];
   // Prefer active bots first, then rate_limited, then expired as last-resort fallback
   const ordered = [
-    ...pool.filter((b) => b.status === 'active'),
-    ...pool.filter((b) => b.status === 'rate_limited'),
-    ...pool.filter((b) => b.status === 'expired'),
+    ...pool.filter((b) => b.id !== 'admin_cookie_override' && b.status === 'active'),
+    ...pool.filter((b) => b.id !== 'admin_cookie_override' && b.status === 'rate_limited'),
+    ...pool.filter((b) => b.id !== 'admin_cookie_override' && b.status === 'expired'),
   ];
 
   for (const entry of ordered) {
@@ -990,6 +1052,104 @@ function collectBotCandidates(systemConfig: SystemConfig): {
   }
 
   return { bots, decryptFailedCount };
+}
+
+export async function testLiveContentRewardsAccess(
+  systemConfig: SystemConfig,
+  testUrl?: string
+): Promise<CookieHealthCheckResult> {
+  const checkedAt = new Date().toISOString();
+  const { bots } = collectBotCandidates(systemConfig);
+  const activeCandidate = bots[0];
+
+  if (!activeCandidate) {
+    return {
+      status: 'missing',
+      message: 'No CONTENTREWARDS_COOKIE or active workspace bot session is configured.',
+      checkedAt,
+      source: 'none',
+    };
+  }
+
+  const source: CookieHealthCheckResult['source'] =
+    activeCandidate.id === 'admin_cookie_override'
+      ? 'admin_override'
+      : activeCandidate.id === 'env_contentrewards_cookie'
+      ? 'env'
+      : 'bot_pool';
+
+  try {
+    const parsed = parseCookieInput(activeCandidate.cookieHeader);
+    const jwt = inspectCrJwtExpiry(parsed.cookieMap);
+    if (jwt.status === 'expired') {
+      return {
+        status: 'expiring_blocked',
+        message: jwt.message || 'Access token JWT expired — paste a fresh cookie export.',
+        checkedAt,
+        source,
+      };
+    }
+
+    const targetUrl =
+      testUrl && testUrl.trim().startsWith('http')
+        ? normalizeContentRewardsUrl(testUrl).normalizedUrl
+        : 'https://contentrewards.com/c/campaigns';
+
+    const resp = await fetch(targetUrl, {
+      method: 'GET',
+      headers: buildDesktopHeaders(parsed.cookieHeader),
+      redirect: 'manual',
+      signal: AbortSignal.timeout(12000),
+    });
+
+    if (resp.status === 401 || resp.status === 403 || resp.status === 429) {
+      return {
+        status: 'expiring_blocked',
+        message: `contentrewards.com returned HTTP ${resp.status} — session may be blocked or expired.`,
+        checkedAt,
+        source,
+      };
+    }
+
+    if (resp.status >= 300 && resp.status < 400) {
+      const loc = (resp.headers.get('location') || '').toLowerCase();
+      if (isLoginOrAuthUrl(loc)) {
+        return {
+          status: 'expiring_blocked',
+          message: 'Redirected to login gate — session cookie has expired.',
+          checkedAt,
+          source,
+        };
+      }
+    }
+
+    const bodyHtml = await resp.text();
+    if (isLoginGateHtml(bodyHtml)) {
+      return {
+        status: 'expiring_blocked',
+        message: 'Received login gate HTML — refresh contentrewards.com cookies.',
+        checkedAt,
+        source,
+      };
+    }
+
+    return {
+      status: 'healthy',
+      message: `Session healthy via ${activeCandidate.label} (HTTP ${resp.status}).`,
+      checkedAt,
+      source,
+    };
+  } catch (err) {
+    return {
+      status: 'expiring_blocked',
+      message:
+        err instanceof Error
+          ? `Session check error: ${err.message}`
+          : 'Failed to reach contentrewards.com.',
+      checkedAt,
+      source,
+    };
+  }
 }
 
 export async function fetchAndParseCampaign(params: {
@@ -1370,32 +1530,29 @@ export async function fetchAndParseCampaign(params: {
     .join('\n')
     .trim();
 
-  let rules: CampaignRules = {
-    aiBanned: false,
-    aiBanReasons: [],
-    mandatoryHashtags: isolated.hashtags,
-    requiredPhrases: [],
-    requiredHandles: [],
-    requiredBioUrls: [],
-    contentRules: [],
-    prohibitedContent: [],
-    otherRequirements: [],
-  };
-
-  if (pageText) {
-    const detPageRules = extractRulesDeterministically(
-      pageText,
-      fetchMode === 'bot' ? 'Campaign page (after join)' : 'Campaign page'
-    );
-    rules = mergeRules(rules, detPageRules);
-  }
-
-  const hasGeminiKey = Boolean(
-    decryptSecret(params.systemConfig.geminiApiKeyEncrypted) ||
-      (process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY')
-  );
+  const payoutText = [
+    pageText
+      .split('\n')
+      .filter((line) =>
+        /(?:\$|cpm|rpm|payout|budget|launched|created|started|remaining|per\s+1k|1,000)/i.test(
+          line
+        )
+      )
+      .slice(0, 20)
+      .join('\n'),
+    meta.startDate ? `Detected ISO startDate hint: ${meta.startDate}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
 
   const docMaterials = materials.filter((m) => m.type === 'Doc');
+  const fetchedDocsForGemini: {
+    url: string;
+    sourceLabel: 'Google Doc' | 'Notion';
+    text: string;
+    candidateUrls: string[];
+  }[] = [];
+
   for (const docMat of docMaterials) {
     const docResult = await fetchExternalRuleDoc(docMat.url);
     if (docResult && docResult.text.length > 0) {
@@ -1406,59 +1563,77 @@ export async function fetchAndParseCampaign(params: {
         `Read ${docResult.sourceLabel} brief (${docResult.charCount} chars) from ${docMat.url}`
       );
 
-      const nestedMats = extractMaterialsFromHtml(docResult.text, docResult.sourceLabel);
+      const nestedMats = extractMaterialsFromHtml(
+        `${docResult.text}\n${docResult.rawHtml || ''}`,
+        docResult.sourceLabel
+      );
       for (const nm of nestedMats) {
         if (!materials.some((existing) => existing.url === nm.url)) {
           materials.push(nm);
         }
       }
 
-      const detDocRules = extractRulesDeterministically(
-        docResult.text,
-        docResult.sourceLabel,
-        docMat.url
-      );
-      rules = mergeRules(rules, detDocRules);
-
-      if (hasGeminiKey) {
-        geminiCallCount += 1;
-        const aiDocRules = await extractCampaignRulesWithGemini(
-          docResult.text,
-          meta.title,
-          docResult.sourceLabel,
-          docMat.url
-        );
-        if (aiDocRules) {
-          rules = mergeRules(rules, aiDocRules);
-          diagnostics.push(
-            `Gemini structured verbatim rules from ${docResult.sourceLabel} brief`
-          );
-        }
-      }
+      fetchedDocsForGemini.push({
+        url: docMat.url,
+        sourceLabel: docResult.sourceLabel,
+        text: docResult.text,
+        candidateUrls: nestedMats.map((m) => m.url),
+      });
     } else {
       docMat.docReadStatus = 'not_read';
       diagnostics.push(`External doc ${docMat.url} is private or could not be fetched`);
     }
   }
 
-  if (hasGeminiKey && pageText.length > 200) {
-    geminiCallCount += 1;
-    const aiPageRules = await extractCampaignRulesWithGemini(
-      pageText,
-      meta.title,
-      'Campaign page'
-    );
-    if (aiPageRules) {
-      rules = mergeRules(rules, aiPageRules);
+  geminiCallCount += 1;
+  const aiAnalysis = await analyzeCampaignWithGemini({
+    rawTitle: meta.title,
+    description: meta.summary,
+    payoutText,
+    pageText,
+    docTexts: fetchedDocsForGemini,
+    pageCandidateUrls: materials.map((m) => m.url),
+    fallbackStartDate: meta.startDate,
+  });
+
+  diagnostics.push(
+    `Gemini (gemini-3.5-flash-lite) parsed campaign entities (${
+      aiAnalysis.subjectEntities.join(', ') || 'none'
+    }) and ${aiAnalysis.searchQueries.length} surgical search querie(s)`
+  );
+
+  if (typeof aiAnalysis.cpmRateNumber === 'number' && aiAnalysis.cpmRateNumber > 0) {
+    economics.cpmRate = aiAnalysis.cpmRateNumber;
+  }
+
+  for (const asset of aiAnalysis.sourceAssets) {
+    if (!materials.some((existing) => existing.url === asset.url)) {
+      materials.push(asset);
     }
   }
+
+  const rules: CampaignRules = {
+    aiBanned: aiAnalysis.aiBanned,
+    aiBanReasons: aiAnalysis.aiBanReasons,
+    mandatoryHashtags: aiAnalysis.mandatoryHashtags,
+    requiredPhrases: aiAnalysis.requiredPhrases,
+    requiredHandles: aiAnalysis.requiredHandles,
+    requiredBioUrls: aiAnalysis.requiredBioUrls,
+    contentRules: aiAnalysis.cleanRules,
+    prohibitedContent: aiAnalysis.prohibited,
+    otherRequirements: [],
+  };
+
+  const finalTitle = aiAnalysis.campaignTitle || meta.title;
+  const finalStartDate = aiAnalysis.startDate || meta.startDate;
+  const finalStartDateIsApprox = aiAnalysis.startDate ? false : meta.startDateIsApprox;
 
   const validated = validateCampaignBriefState({
     html,
     crCampaignId,
     sawAuthGate,
     isolated,
-    metaTitle: meta.title,
+    metaTitle: finalTitle,
     metaSummary: meta.summary,
     rules,
     docMaterials,
@@ -1468,16 +1643,20 @@ export async function fetchAndParseCampaign(params: {
   return {
     normalizedUrl,
     crCampaignId,
-    title: meta.title,
+    title: finalTitle,
     summary: validated.finalSummary,
-    startDate: meta.startDate,
-    startDateIsApprox: meta.startDateIsApprox,
+    startDate: finalStartDate,
+    startDateIsApprox: finalStartDateIsApprox,
     endDate: meta.endDate,
     materialsLocked,
     usedBotAutoJoin,
     diagnostics,
     materials,
     rules,
+    subjectEntities: aiAnalysis.subjectEntities,
+    searchQueries: aiAnalysis.searchQueries,
+    strictMatchTerms: aiAnalysis.strictMatchTerms,
+    cpmRateText: aiAnalysis.cpmRateText,
     economics,
     botStatusUpdates,
     geminiCallCount,

@@ -1,10 +1,19 @@
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
-import type { Campaign, CampaignRules } from '../shared/types';
+import type {
+  BioUrlEntry,
+  Campaign,
+  CampaignRules,
+  HookAndBlueprintStudioResult,
+  ProvidedMaterial,
+  RejectionShieldResult,
+  RuleEntry,
+} from '../shared/types';
 import {
-  buildAppliesWhenKeywords,
+  classifyMaterialUrl,
   cleanPhraseForCaption,
   decodeHtmlAndEscapes,
   detectBriefLanguage,
+  isSourceFootageAssetUrl,
   isStandaloneSourceLabelNoise,
   sanitizeHashtagList,
   selectApplicablePhrases,
@@ -30,177 +39,6 @@ export function getGeminiClient(): GoogleGenAI {
       },
     },
   });
-}
-
-type ParsedPhrase = string | { text?: string; appliesWhenKeywords?: string[] };
-
-function normalizeGeminiPhrases(
-  phrases: ParsedPhrase[] | undefined,
-  sourceLabel: string,
-  docUrl?: string
-): CampaignRules['requiredPhrases'] {
-  const out: CampaignRules['requiredPhrases'] = [];
-  for (const entry of phrases || []) {
-    const text = (typeof entry === 'string' ? entry : entry?.text || '').trim();
-    if (text.length < 3) continue;
-
-    const rawKeywords =
-      typeof entry === 'object' && entry && Array.isArray(entry.appliesWhenKeywords)
-        ? entry.appliesWhenKeywords
-        : [];
-    // Normalize every keyword the same way the deterministic parser does ("Shark CryoGlow" -> sharkcryoglow, cryoglow)
-    const keywords = Array.from(
-      new Set(
-        rawKeywords
-          .filter((k): k is string => typeof k === 'string' && k.trim().length > 0)
-          .flatMap((k) => buildAppliesWhenKeywords(k))
-      )
-    );
-
-    out.push({
-      text,
-      source: sourceLabel,
-      docUrl,
-      ...(keywords.length > 0 ? { appliesWhenKeywords: keywords } : {}),
-    });
-  }
-  return out;
-}
-
-export async function extractCampaignRulesWithGemini(
-  briefText: string,
-  campaignTitle: string,
-  sourceLabel: string,
-  docUrl?: string
-): Promise<Partial<CampaignRules> | null> {
-  try {
-    const cleanBriefText = decodeHtmlAndEscapes(briefText);
-    const ai = getGeminiClient();
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: `Analyze this contentrewards.com campaign brief for "${decodeHtmlAndEscapes(campaignTitle)}" and extract structured compliance rules.\n\nBRIEF TEXT:\n${cleanBriefText.slice(0, 24000)}`,
-      config: {
-        thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
-        systemInstruction:
-          'You are a strict campaign brief auditor for short-form video clippers. Extract only explicit rules present in the text. Never invent requirements. ' +
-          'For requiredPhrases: return the exact phrase text WITHOUT surrounding quotes or guillemets and WITHOUT trailing wording such as "required in caption". ' +
-          'If a required phrase applies ONLY to specific products/topics (for example a line like "Shark CryoGlow : « Certifié Dispositif Médical (CE) » obligatoire dans la légende" or "For ProductX, include ..."), ' +
-          'list those product/topic names (or their hashtags) in appliesWhenKeywords. If the phrase applies to every video in the campaign, return an empty appliesWhenKeywords array. ' +
-          'Never apply a product-specific phrase to sibling products listed elsewhere in the same brief.',
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            aiBanned: {
-              type: Type.BOOLEAN,
-              description: 'True if the brief explicitly bans AI video, generative AI, or requires original creator footage only.',
-            },
-            aiBanReasons: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-            },
-            mandatoryHashtags: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-            },
-            requiredPhrases: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  text: {
-                    type: Type.STRING,
-                    description: 'The exact required caption phrase, without quotes.',
-                  },
-                  appliesWhenKeywords: {
-                    type: Type.ARRAY,
-                    items: { type: Type.STRING },
-                    description:
-                      'Product/topic names or hashtags this phrase is restricted to. Empty array when it applies to all videos.',
-                  },
-                },
-                required: ['text'],
-              },
-            },
-            requiredBioUrls: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-            },
-            contentRules: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-            },
-            prohibitedContent: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-            },
-            otherRequirements: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-            },
-            minClipSeconds: { type: Type.INTEGER },
-            maxClipSeconds: { type: Type.INTEGER },
-            audienceGeoRequirement: { type: Type.STRING },
-          },
-          required: [
-            'aiBanned',
-            'aiBanReasons',
-            'mandatoryHashtags',
-            'requiredPhrases',
-            'requiredBioUrls',
-            'contentRules',
-            'prohibitedContent',
-          ],
-        },
-      },
-    });
-
-    const raw = (response.text ?? '{}').trim();
-    const parsed = JSON.parse(raw) as {
-      aiBanned?: boolean;
-      aiBanReasons?: string[];
-      mandatoryHashtags?: string[];
-      requiredPhrases?: ParsedPhrase[];
-      requiredBioUrls?: string[];
-      contentRules?: string[];
-      prohibitedContent?: string[];
-      otherRequirements?: string[];
-      minClipSeconds?: number;
-      maxClipSeconds?: number;
-      audienceGeoRequirement?: string;
-    };
-
-    const cleanRuleEntries = (items?: string[]) =>
-      (items || [])
-        .map((t) => stripTrailingSourceLabel(t))
-        .filter((t) => t.length >= 4 && !isStandaloneSourceLabelNoise(t))
-        .map((text) => ({
-          text,
-          source: sourceLabel,
-          docUrl,
-        }));
-
-    return {
-      aiBanned: Boolean(parsed.aiBanned),
-      aiBanReasons: parsed.aiBanReasons || [],
-      mandatoryHashtags: sanitizeHashtagList(parsed.mandatoryHashtags || []),
-      requiredPhrases: normalizeGeminiPhrases(parsed.requiredPhrases, sourceLabel, docUrl),
-      requiredBioUrls: (parsed.requiredBioUrls || []).map((url) => ({
-        url,
-        source: sourceLabel,
-        docUrl,
-      })),
-      contentRules: cleanRuleEntries(parsed.contentRules),
-      prohibitedContent: cleanRuleEntries(parsed.prohibitedContent),
-      otherRequirements: cleanRuleEntries(parsed.otherRequirements),
-      minClipSeconds: parsed.minClipSeconds,
-      maxClipSeconds: parsed.maxClipSeconds,
-      audienceGeoRequirement: parsed.audienceGeoRequirement,
-    };
-  } catch (err) {
-    console.warn('[Gemini brief extraction fallback]', err instanceof Error ? err.message : err);
-    return null;
-  }
 }
 
 async function callWithRetry<T>(
@@ -237,11 +75,446 @@ export function formatGeminiError(err: unknown): string {
       return parsed.error.message;
     }
   } catch {
-    // Check embedded JSON
     const jsonMatch = raw.match(/\{[\s\S]*"message"\s*:\s*"([^"]+)"[\s\S]*\}/);
     if (jsonMatch?.[1]) return jsonMatch[1];
   }
   return raw;
+}
+
+export interface RawGeminiCampaignSchemaOutput {
+  campaignTitle: string;
+  startDate: string;
+  cpmRate: string;
+  subjectEntities: string[];
+  searchQueries: string[];
+  strictMatchTerms: string[];
+  mandatoryHashtags: string[];
+  requiredCaptionPhrases: string[];
+  accountMentionsAndLinks: string[];
+  cleanRules: string[];
+  prohibited: string[];
+  sourceAssets: string[];
+}
+
+export interface NormalizedGeminiCampaignAnalysis {
+  campaignTitle: string;
+  startDate?: string;
+  cpmRateText: string;
+  cpmRateNumber?: number;
+  subjectEntities: string[];
+  searchQueries: string[];
+  strictMatchTerms: string[];
+  mandatoryHashtags: string[];
+  requiredPhrases: RuleEntry[];
+  requiredHandles: string[];
+  requiredBioUrls: BioUrlEntry[];
+  cleanRules: RuleEntry[];
+  prohibited: RuleEntry[];
+  sourceAssets: ProvidedMaterial[];
+  aiBanned: boolean;
+  aiBanReasons: string[];
+}
+
+const FORBIDDEN_GENERIC_ENTITY_WORDS = new Set([
+  'showcase',
+  'clipping',
+  'bounty',
+  'mindset',
+  'motivation',
+  'motivational',
+  'viral',
+  'clips',
+  'clip',
+  'shorts',
+  'reels',
+  'reel',
+  'fyp',
+  'foryou',
+  'tiktok',
+  'youtube',
+  'instagram',
+  'campaign',
+  'campaigns',
+  'contentrewards',
+  'content',
+  'rewards',
+  'official',
+  'video',
+  'videos',
+  'edit',
+  'edits',
+  'creator',
+  'creators',
+  'money',
+  'success',
+  'business',
+  'entrepreneur',
+  'link in bio',
+]);
+
+const EXTRA_UI_NOISE_RE =
+  /^(?:see\s+video|watch\s+video|open\s+link|click\s+here|google\s*doc|notion\s*doc|campaign\s+page|join\s+campaign|apply\s+to\s+join)$/i;
+
+function isGenericNoiseEntity(term: string): boolean {
+  const clean = decodeHtmlAndEscapes(term || '')
+    .trim()
+    .toLowerCase();
+  if (!clean || clean.length < 2) return true;
+  const bare = clean.replace(/^[#@]+/, '').trim();
+  return FORBIDDEN_GENERIC_ENTITY_WORDS.has(clean) || FORBIDDEN_GENERIC_ENTITY_WORDS.has(bare);
+}
+
+function cleanRuleBullet(raw: string): string {
+  return decodeHtmlAndEscapes(raw || '')
+    .replace(/^[\s\-–—•*·]+/, '')
+    .replace(/\s*(?:[-–—|·]\s*|\(\s*)(?:see\s+video|google\s*docs?|notion(?:\s+doc)?|campaign\s+page)\)?\s*$/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function dedupeStringsCaseInsensitive(items: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of items) {
+    const clean = decodeHtmlAndEscapes(item || '').replace(/\s+/g, ' ').trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+  }
+  return out;
+}
+
+export function parseCpmRateNumber(cpmRateText?: string): number | undefined {
+  if (!cpmRateText) return undefined;
+  const match = decodeHtmlAndEscapes(cpmRateText).match(/\$\s*(\d+(?:\.\d{1,2})?)/);
+  if (!match?.[1]) return undefined;
+  const val = Number(match[1]);
+  return Number.isFinite(val) && val > 0 ? Number(val.toFixed(2)) : undefined;
+}
+
+export function normalizeGeminiCampaignAnalysis(
+  raw: Partial<RawGeminiCampaignSchemaOutput>,
+  context: {
+    fallbackTitle: string;
+    fallbackStartDate?: string;
+    rawUrlsInPageAndDocs?: string[];
+  }
+): NormalizedGeminiCampaignAnalysis {
+  const campaignTitle =
+    decodeHtmlAndEscapes(raw.campaignTitle || '')
+      .replace(/\s+/g, ' ')
+      .trim() || context.fallbackTitle;
+
+  const rawDate = (raw.startDate || '').trim();
+  const isoMatch = rawDate.match(/\b(\d{4}-\d{2}-\d{2})\b/);
+  const startDate = isoMatch?.[1] || context.fallbackStartDate;
+
+  const cpmRateText = decodeHtmlAndEscapes(raw.cpmRate || '').trim();
+  const cpmRateNumber = parseCpmRateNumber(cpmRateText);
+
+  const subjectEntities = dedupeStringsCaseInsensitive(
+    (raw.subjectEntities || []).filter((s) => !isGenericNoiseEntity(s))
+  );
+
+  const mandatoryHashtags = sanitizeHashtagList(
+    (raw.mandatoryHashtags || []).map((t) => decodeHtmlAndEscapes(t))
+  );
+
+  const requiredHandles: string[] = [];
+  const seenHandles = new Set<string>();
+  const requiredBioUrls: BioUrlEntry[] = [];
+  const seenBioUrls = new Set<string>();
+
+  for (const entry of raw.accountMentionsAndLinks || []) {
+    const clean = decodeHtmlAndEscapes(entry || '').trim();
+    if (!clean) continue;
+    if (/^https?:\/\//i.test(clean)) {
+      const lower = clean.toLowerCase();
+      if (!seenBioUrls.has(lower)) {
+        seenBioUrls.add(lower);
+        requiredBioUrls.push({ url: clean, source: 'Gemini brief audit' });
+      }
+      continue;
+    }
+    const handleMatch = clean.match(/@[A-Za-z0-9][A-Za-z0-9._]{1,40}/);
+    const handle = handleMatch
+      ? handleMatch[0]
+      : /^[A-Za-z0-9._]{2,40}$/.test(clean)
+      ? `@${clean}`
+      : '';
+    if (handle) {
+      const key = handle.toLowerCase();
+      if (!seenHandles.has(key)) {
+        seenHandles.add(key);
+        requiredHandles.push(handle);
+      }
+    }
+  }
+
+  const requiredPhrases: RuleEntry[] = [];
+  const seenPhrases = new Set<string>();
+  for (const rawPhrase of raw.requiredCaptionPhrases || []) {
+    const clean = cleanPhraseForCaption(
+      stripTrailingSourceLabel(decodeHtmlAndEscapes(rawPhrase || ''))
+    );
+    if (clean.length < 3 || isStandaloneSourceLabelNoise(clean)) continue;
+    const key = clean.toLowerCase();
+    if (seenPhrases.has(key)) continue;
+    seenPhrases.add(key);
+    requiredPhrases.push({
+      text: clean,
+      source: 'Gemini brief audit',
+    });
+  }
+
+  const cleanRules: RuleEntry[] = [];
+  const seenRules = new Set<string>();
+  for (const rawRule of raw.cleanRules || []) {
+    const cleaned = cleanRuleBullet(stripTrailingSourceLabel(rawRule || ''));
+    if (
+      cleaned.length < 5 ||
+      isStandaloneSourceLabelNoise(cleaned) ||
+      EXTRA_UI_NOISE_RE.test(cleaned)
+    ) {
+      continue;
+    }
+    const key = cleaned.toLowerCase();
+    if (seenRules.has(key)) continue;
+    seenRules.add(key);
+    cleanRules.push({ text: cleaned, source: 'Gemini brief audit' });
+  }
+
+  const prohibited: RuleEntry[] = [];
+  const seenProhibited = new Set<string>();
+  for (const rawProh of raw.prohibited || []) {
+    const cleaned = cleanRuleBullet(stripTrailingSourceLabel(rawProh || ''));
+    if (
+      cleaned.length < 5 ||
+      isStandaloneSourceLabelNoise(cleaned) ||
+      EXTRA_UI_NOISE_RE.test(cleaned)
+    ) {
+      continue;
+    }
+    const key = cleaned.toLowerCase();
+    if (seenProhibited.has(key)) continue;
+    seenProhibited.add(key);
+    prohibited.push({ text: cleaned, source: 'Gemini brief audit' });
+  }
+
+  const aiBanRx =
+    /\b(?:no\s+(?:generative\s+)?ai|ai[\s-]generated|original\s+(?:creator\s+)?footage\s+required|no\s+deepfakes?|must\s+not\s+use\s+ai)\b/i;
+  const aiBanReasons = [
+    ...prohibited.map((p) => p.text),
+    ...cleanRules.map((r) => r.text),
+  ].filter((t) => aiBanRx.test(t));
+
+  const strictMatchTerms = dedupeStringsCaseInsensitive([
+    ...(raw.strictMatchTerms || []).filter((t) => !isGenericNoiseEntity(t)),
+    ...subjectEntities,
+    ...requiredHandles,
+    ...mandatoryHashtags.filter((t) => !isGenericNoiseEntity(t)),
+  ]);
+
+  const rawQueries = dedupeStringsCaseInsensitive(
+    (raw.searchQueries || []).filter((q) => !isGenericNoiseEntity(q))
+  );
+  const searchQueries = (
+    rawQueries.length > 0
+      ? rawQueries
+      : dedupeStringsCaseInsensitive([
+          ...subjectEntities,
+          ...mandatoryHashtags.filter((t) => !isGenericNoiseEntity(t)),
+          ...requiredHandles,
+        ])
+  ).slice(0, 5);
+
+  const sourceAssetMaterials: ProvidedMaterial[] = [];
+  const seenAssetUrls = new Set<string>();
+  const candidateAssetUrls = [
+    ...(raw.sourceAssets || []),
+    ...(context.rawUrlsInPageAndDocs || []),
+  ];
+  for (const rawAssetUrl of candidateAssetUrls) {
+    const classified = classifyMaterialUrl(rawAssetUrl, 'Campaign page');
+    if (!classified) continue;
+    if (!isSourceFootageAssetUrl(classified.url)) continue;
+    if (seenAssetUrls.has(classified.url)) continue;
+    seenAssetUrls.add(classified.url);
+    sourceAssetMaterials.push(classified);
+  }
+
+  return {
+    campaignTitle,
+    startDate,
+    cpmRateText:
+      cpmRateText || (cpmRateNumber ? `$${cpmRateNumber.toFixed(2)} / 1K views` : ''),
+    cpmRateNumber,
+    subjectEntities,
+    searchQueries,
+    strictMatchTerms,
+    mandatoryHashtags,
+    requiredPhrases,
+    requiredHandles,
+    requiredBioUrls,
+    cleanRules,
+    prohibited,
+    sourceAssets: sourceAssetMaterials,
+    aiBanned: aiBanReasons.length > 0,
+    aiBanReasons: Array.from(new Set(aiBanReasons)),
+  };
+}
+
+export async function analyzeCampaignWithGemini(params: {
+  rawTitle: string;
+  description: string;
+  payoutText: string;
+  pageText: string;
+  docTexts: {
+    url: string;
+    sourceLabel: 'Google Doc' | 'Notion';
+    text: string;
+    candidateUrls: string[];
+  }[];
+  pageCandidateUrls: string[];
+  fallbackStartDate?: string;
+  currentDateIso?: string;
+}): Promise<NormalizedGeminiCampaignAnalysis> {
+  const ai = getGeminiClient();
+  const todayIso = params.currentDateIso || new Date().toISOString().slice(0, 10);
+
+  const allUrls = Array.from(
+    new Set([
+      ...params.pageCandidateUrls,
+      ...params.docTexts.flatMap((d) => d.candidateUrls),
+    ])
+  );
+
+  const docsBlock =
+    params.docTexts.length > 0
+      ? params.docTexts
+          .map(
+            (d, i) =>
+              `--- LINKED ${d.sourceLabel.toUpperCase()} #${i + 1} (${d.url}) ---\n${decodeHtmlAndEscapes(
+                d.text
+              ).slice(0, 18000)}`
+          )
+          .join('\n\n')
+      : 'None';
+
+  const prompt = `CURRENT_DATE_UTC: ${todayIso}
+RAW_TITLE: ${decodeHtmlAndEscapes(params.rawTitle)}
+DESCRIPTION: ${decodeHtmlAndEscapes(params.description)}
+PAYOUT_AND_LAUNCH_TEXT: ${decodeHtmlAndEscapes(params.payoutText)}
+
+EXTRACTED_HYPERLINKS_FROM_PAGE_AND_DOCS:
+${allUrls.slice(0, 60).join('\n') || 'None'}
+
+CAMPAIGN_PAGE_TEXT:
+${decodeHtmlAndEscapes(params.pageText).slice(0, 16000)}
+
+LINKED_GOOGLE_DOC_OR_NOTION_TEXT:
+${docsBlock}`;
+
+  const systemInstruction = `You are the Universal Content Rewards Campaign Analyzer. Extract structured JSON directly from the campaign payload and linked Google Docs / Notion docs.
+
+CRITICAL RULES:
+1. campaignTitle: Return a clean, human-readable campaign name without agency boilerplate or HTML entities.
+2. startDate: Return the campaign launch date in ISO format YYYY-MM-DD. If the page gives relative wording like "Launched 1 week ago" or "Launched 3 days ago", compute the exact YYYY-MM-DD date relative to CURRENT_DATE_UTC (${todayIso}). Return "" if unknown.
+3. cpmRate: Return a clean formatted string such as "$1.00 / 1K views" or "$1.50 / 1K views" ("" if not stated).
+4. subjectEntities: Return ONLY the true creator(s), brand(s), product(s), show(s), game(s), or person(s) being clipped (for example: ["ForgeGUI", "ForgeGUI MCP"], ["Jason Wojo"], or ["Zach Justice", "HardScope", "Love & Justice"]). NEVER include generic format/category words like 'Showcase', 'Clipping', 'Bounty', 'Mindset', 'Motivation', 'Viral', or 'Clips' as subject entities.
+5. searchQueries: Return 3 to 5 surgical search queries built specifically around subjectEntities and unique campaign phrases/hashtags to find real competitor clips on YouTube Shorts, TikTok, and Instagram Reels. NEVER output bare generic hashtags (#viral, #fyp, #shorts, #reels, #mindset, #motivation, #clips) or generic words alone.
+6. strictMatchTerms: Exact case-insensitive substrings, @handles, and unique campaign-only #hashtags (derived from subjectEntities, mandatory @handles, and unique campaign-only #hashtags) where at least one MUST appear in a video's title, description, tags, or channel name for the video to be valid. NEVER include generic words ('Showcase', 'Clipping', 'Bounty', 'Mindset', 'Motivation', 'Viral', 'Clips', 'Shorts', 'Reels').
+7. mandatoryHashtags: Real mandatory hashtags only, cleaned of HTML entities (never include #x27, #39, CSS hex colors, or platform words like #tiktok/#shorts/#reels).
+8. requiredCaptionPhrases: Exact required caption or title phrases without wrapping quotes.
+9. accountMentionsAndLinks: All required @handles and required bio URLs (https://...).
+10. cleanRules: Deduplicated, human-readable rule bullets with UI/navigation noise like "Google Doc", "Notion", "Campaign page", and "See video" stripped.
+11. prohibited: Clear restriction and ban bullets (AI video bans, re-upload bans, restricted topics, etc.).
+12. sourceAssets: Extracted Google Drive (drive.google.com), Dropbox (dropbox.com), MEGA (mega.nz), and raw YouTube footage URLs (youtube.com/watch or youtu.be) from the page, linked docs, and EXTRACTED_HYPERLINKS_FROM_PAGE_AND_DOCS.`;
+
+  try {
+    const response = await callWithRetry(() =>
+      ai.models.generateContent({
+        model: 'gemini-3.5-flash-lite',
+        contents: prompt,
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              campaignTitle: { type: Type.STRING },
+              startDate: { type: Type.STRING },
+              cpmRate: { type: Type.STRING },
+              subjectEntities: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+              searchQueries: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+              strictMatchTerms: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+              mandatoryHashtags: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+              requiredCaptionPhrases: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+              accountMentionsAndLinks: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+              cleanRules: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+              prohibited: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+              sourceAssets: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+            },
+            required: [
+              'campaignTitle',
+              'startDate',
+              'cpmRate',
+              'subjectEntities',
+              'searchQueries',
+              'strictMatchTerms',
+              'mandatoryHashtags',
+              'requiredCaptionPhrases',
+              'accountMentionsAndLinks',
+              'cleanRules',
+              'prohibited',
+              'sourceAssets',
+            ],
+          },
+        },
+      })
+    );
+
+    const parsed = JSON.parse(
+      (response.text ?? '{}').trim()
+    ) as Partial<RawGeminiCampaignSchemaOutput>;
+
+    return normalizeGeminiCampaignAnalysis(parsed, {
+      fallbackTitle: decodeHtmlAndEscapes(params.rawTitle).trim(),
+      fallbackStartDate: params.fallbackStartDate,
+      rawUrlsInPageAndDocs: allUrls,
+    });
+  } catch (err) {
+    throw new Error(formatGeminiError(err));
+  }
 }
 
 export async function generateCopilotReply(params: {
@@ -320,7 +593,6 @@ ${campaignContext}`;
       modelUsed: primaryModel,
     };
   } catch (err) {
-    // Graceful fallback to gemini-3.1-flash-lite when gemini-4-hydrogen is transiently unavailable (503)
     const msg = err instanceof Error ? err.message : String(err);
     if (
       primaryModel !== 'gemini-3.1-flash-lite' &&
@@ -721,6 +993,277 @@ Do NOT include hashtags or legal disclaimers inside hookText itself (we append m
       modelUsed: 'localized-template-fallback',
       usedGemini: false,
     };
+  }
+}
+
+export async function generateHookAndCapCutStudio(params: {
+  campaign: Campaign;
+  customAngle?: string;
+  focusVideoUrl?: string;
+}): Promise<HookAndBlueprintStudioResult> {
+  const ai = getGeminiClient();
+  const { campaign, customAngle, focusVideoUrl } = params;
+
+  const focusVideo = focusVideoUrl
+    ? (campaign.topVideos || campaign.videos || []).find(
+        (v) => v.videoUrl === focusVideoUrl
+      )
+    : undefined;
+
+  const topVideosSummary = (campaign.topVideos || campaign.videos || [])
+    .slice(0, 5)
+    .map(
+      (v, i) =>
+        `#${i + 1} [${v.platform}] ${v.authorHandle} (${(v.views || 0).toLocaleString()} views) — Caption: "${v.caption}"`
+    )
+    .join('\n');
+
+  const prompt = `CAMPAIGN_TITLE: ${campaign.title}
+SUMMARY: ${campaign.summary}
+MANDATORY_HASHTAGS: ${(campaign.adminOverrideHashtags?.length ? campaign.adminOverrideHashtags : campaign.rules.mandatoryHashtags).join(' ') || 'None'}
+REQUIRED_PHRASES: ${(campaign.rules.requiredPhrases || []).map((p) => p.text).join(' | ') || 'None'}
+REQUIRED_HANDLES: ${(campaign.rules.requiredHandles || []).join(' ') || 'None'}
+CONTENT_RULES: ${(campaign.rules.contentRules || []).map((r) => r.text).join(' | ') || 'None'}
+PROHIBITED: ${(campaign.rules.prohibitedContent || []).map((p) => p.text).join(' | ') || 'None'}
+AI_POLICY: ${campaign.rules.aiBanned ? 'ORIGINAL FOOTAGE ONLY (AI avatars/video banned)' : 'AI captions/edits permitted'}
+TOP_COMPETITOR_WINNERS:
+${topVideosSummary || 'No competitor clips cached yet.'}
+${
+  focusVideo
+    ? `\nFOCUSED_WINNER_TO_REVERSE_ENGINEER:\n[${focusVideo.platform}] ${focusVideo.authorHandle} (${focusVideo.views.toLocaleString()} views): "${focusVideo.caption}"\n`
+    : ''
+}
+CUSTOM_CREATOR_ANGLE: ${customAngle?.trim() || 'High-retention viral short optimized for Content Rewards payout'}`;
+
+  const systemInstruction = `You are the Clipfy AI Hook & CapCut Studio strategist.
+Return structured JSON with:
+1. "hooks": EXACTLY 5 distinct, high-retention 3-second opening hooks (text-on-screen / spoken first line) modeled on what makes the campaign's Top 5 clips go viral while obeying every campaign rule and language.
+2. "blueprints": EXACTLY 3 complete 30-to-45 second CapCut editing blueprints, each containing:
+   - title: Clear blueprint concept title
+   - targetFormat: e.g. "TikTok / Reels 9:16 (34s)"
+   - timeline.hook: "0:00–0:03 Hook" — exact visual cut, zoom/SFX, and on-screen text
+   - timeline.pacingAndBroll: "0:03–0:15 Pacing/B-Roll" — beat cuts, caption cadence, B-roll/reaction framing
+   - timeline.payoffAndLoop: "0:15–0:35 Payoff/Loop" — climax payoff, CTA/bio reference if required, and seamless loop back to 0:00
+   - captionSuggestion: Ready-to-paste compliant caption including required phrases, handles, and mandatory hashtags.`;
+
+  try {
+    const response = await callWithRetry(() =>
+      ai.models.generateContent({
+        model: 'gemini-3.5-flash-lite',
+        contents: prompt,
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              hooks: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    angle: { type: Type.STRING },
+                    hookText: { type: Type.STRING },
+                    whyItWorks: { type: Type.STRING },
+                  },
+                  required: ['angle', 'hookText', 'whyItWorks'],
+                },
+              },
+              blueprints: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    title: { type: Type.STRING },
+                    targetFormat: { type: Type.STRING },
+                    hookStep: { type: Type.STRING },
+                    pacingAndBrollStep: { type: Type.STRING },
+                    payoffAndLoopStep: { type: Type.STRING },
+                    captionSuggestion: { type: Type.STRING },
+                  },
+                  required: [
+                    'title',
+                    'targetFormat',
+                    'hookStep',
+                    'pacingAndBrollStep',
+                    'payoffAndLoopStep',
+                    'captionSuggestion',
+                  ],
+                },
+              },
+            },
+            required: ['hooks', 'blueprints'],
+          },
+        },
+      })
+    );
+
+    const parsed = JSON.parse((response.text ?? '{}').trim()) as {
+      hooks?: Array<{ angle?: string; hookText?: string; whyItWorks?: string }>;
+      blueprints?: Array<{
+        title?: string;
+        targetFormat?: string;
+        hookStep?: string;
+        pacingAndBrollStep?: string;
+        payoffAndLoopStep?: string;
+        captionSuggestion?: string;
+      }>;
+    };
+
+    const hooks = (parsed.hooks || []).slice(0, 5).map((h, idx) => ({
+      id: `hook_${idx + 1}`,
+      angle: (h.angle || `Angle ${idx + 1}`).trim(),
+      hookText: (h.hookText || '').trim(),
+      whyItWorks: (h.whyItWorks || '').trim(),
+    }));
+
+    const blueprints = (parsed.blueprints || []).slice(0, 3).map((b, idx) => ({
+      id: `bp_${idx + 1}`,
+      title: (b.title || `Blueprint #${idx + 1}`).trim(),
+      targetFormat: (b.targetFormat || '9:16 Vertical (30–45s)').trim(),
+      timeline: {
+        hook: (b.hookStep || '').trim(),
+        pacingAndBroll: (b.pacingAndBrollStep || '').trim(),
+        payoffAndLoop: (b.payoffAndLoopStep || '').trim(),
+      },
+      captionSuggestion: (b.captionSuggestion || '').trim(),
+    }));
+
+    return {
+      hooks,
+      blueprints,
+      modelUsed: 'gemini-3.5-flash-lite',
+    };
+  } catch (err) {
+    throw new Error(formatGeminiError(err));
+  }
+}
+
+export async function auditSubmissionRejectionShield(params: {
+  campaign: Campaign;
+  draftCaption: string;
+  bioUrl: string;
+  durationAndFormatNotes: string;
+}): Promise<RejectionShieldResult> {
+  const ai = getGeminiClient();
+  const { campaign, draftCaption, bioUrl, durationAndFormatNotes } = params;
+
+  const activeHashtags =
+    campaign.adminOverrideHashtags && campaign.adminOverrideHashtags.length > 0
+      ? campaign.adminOverrideHashtags
+      : campaign.rules.mandatoryHashtags || [];
+
+  const prompt = `CAMPAIGN_TITLE: ${campaign.title}
+START_DATE: ${campaign.startDate || 'Not specified'}
+AI_BAN_POLICY: ${campaign.rules.aiBanned ? `BANNED (${campaign.rules.aiBanReasons.join('; ')})` : 'AI tools permitted unless stated in rules'}
+MANDATORY_HASHTAGS: ${activeHashtags.join(' ') || 'None'}
+REQUIRED_PHRASES: ${(campaign.rules.requiredPhrases || []).map((p) => p.text).join(' | ') || 'None'}
+REQUIRED_HANDLES: ${(campaign.rules.requiredHandles || []).join(' ') || 'None'}
+REQUIRED_BIO_URLS: ${(campaign.rules.requiredBioUrls || []).map((b) => b.url).join(' | ') || 'None'}
+DURATION_BOUNDS: min=${campaign.rules.minClipSeconds ?? 'none'}s, max=${campaign.rules.maxClipSeconds ?? 'none'}s
+EXTRACTED_CONTENT_RULES:
+${(campaign.rules.contentRules || []).map((r) => `- ${r.text}`).join('\n') || '- None'}
+OTHER_REQUIREMENTS:
+${(campaign.rules.otherRequirements || []).map((r) => `- ${r.text}`).join('\n') || '- None'}
+PROHIBITED_CONTENT:
+${(campaign.rules.prohibitedContent || []).map((p) => `- ${p.text}`).join('\n') || '- None'}
+
+CLIPPER_SUBMISSION_TO_AUDIT:
+DRAFT_CAPTION: ${draftCaption.trim() || '(Empty)'}
+PROFILE_BIO_LINK: ${bioUrl.trim() || '(Empty)'}
+CLIP_DURATION_AND_FORMAT_NOTES: ${durationAndFormatNotes.trim() || '(Not specified)'}`;
+
+  const systemInstruction = `You are the Clipfy Rejection Shield compliance auditor for Content Rewards clippers.
+Strictly audit the clipper's DRAFT_CAPTION, PROFILE_BIO_LINK, and CLIP_DURATION_AND_FORMAT_NOTES against EVERY campaign requirement, Google Doc rule, hashtag, mention, bio link, duration rule, AI ban policy, and prohibition.
+- Set verdict to "PASS" ONLY when there are zero rule violations or missing mandatory elements.
+- Set verdict to "REJECTION_RISK" if ANY mandatory hashtag, required phrase, required @handle, required bio URL, format/duration rule, or prohibition is violated or missing.
+- Be exact and actionable in fixesNeeded so the clipper can fix every issue before submitting.`;
+
+  try {
+    const response = await callWithRetry(() =>
+      ai.models.generateContent({
+        model: 'gemini-3.5-flash-lite',
+        contents: prompt,
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              verdict: {
+                type: Type.STRING,
+                description: 'Must be exactly PASS or REJECTION_RISK',
+              },
+              summary: { type: Type.STRING },
+              checks: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    rule: { type: Type.STRING },
+                    status: {
+                      type: Type.STRING,
+                      description: 'pass, fail, or warning',
+                    },
+                    detail: { type: Type.STRING },
+                  },
+                  required: ['rule', 'status', 'detail'],
+                },
+              },
+              fixesNeeded: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+            },
+            required: ['verdict', 'summary', 'checks', 'fixesNeeded'],
+          },
+        },
+      })
+    );
+
+    const parsed = JSON.parse((response.text ?? '{}').trim()) as {
+      verdict?: string;
+      summary?: string;
+      checks?: Array<{ rule?: string; status?: string; detail?: string }>;
+      fixesNeeded?: string[];
+    };
+
+    const isPass = String(parsed.verdict || '').toUpperCase() === 'PASS';
+    const checks = (parsed.checks || []).map((c) => {
+      const s = String(c.status || '').toLowerCase();
+      const status: 'pass' | 'fail' | 'warning' =
+        s === 'fail' ? 'fail' : s === 'warning' ? 'warning' : 'pass';
+      return {
+        rule: (c.rule || 'Compliance Check').trim(),
+        status,
+        detail: (c.detail || '').trim(),
+      };
+    });
+
+    const fixesNeeded = (parsed.fixesNeeded || [])
+      .map((f) => f.trim())
+      .filter(Boolean);
+
+    const finalVerdict: 'PASS' | 'REJECTION_RISK' =
+      isPass && !checks.some((c) => c.status === 'fail') && fixesNeeded.length === 0
+        ? 'PASS'
+        : 'REJECTION_RISK';
+
+    return {
+      verdict: finalVerdict,
+      verdictLabel:
+        finalVerdict === 'PASS' ? 'PASS — Safe to Submit' : 'REJECTION RISK',
+      summary:
+        (parsed.summary || '').trim() ||
+        (finalVerdict === 'PASS'
+          ? 'All extracted campaign rules and caption checks passed.'
+          : 'Fix the flagged compliance items before submitting this clip.'),
+      checks,
+      fixesNeeded,
+      modelUsed: 'gemini-3.5-flash-lite',
+    };
+  } catch (err) {
+    throw new Error(formatGeminiError(err));
   }
 }
 

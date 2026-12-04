@@ -5,6 +5,7 @@ import multer from 'multer';
 import type {
   AdminOverview,
   BotSessionEntry,
+  FeaturedCampaignItem,
   RemixJob,
   User,
 } from '../../shared/types';
@@ -12,6 +13,7 @@ import {
   calculateCampaignOpportunityScore,
   normalizeApifyActorId,
   normalizeCampaignSlug,
+  normalizeContentRewardsUrl,
 } from '../../shared/engine';
 import {
   appendActivity,
@@ -35,6 +37,7 @@ import { generateHooksWithGemini } from '../gemini';
 import {
   checkBotSessionHealth,
   getEnvContentRewardsCookie,
+  testLiveContentRewardsAccess,
   verifyContentRewardsSession,
 } from '../services/contentRewards';
 import { syncInFlightCrayoExportsForUser } from '../services/crayo';
@@ -43,7 +46,10 @@ import {
   resolveVideoMp4Pipeline,
   scheduleCrayoJobExecution,
 } from '../services/mediaResolver';
-import { buildDeduplicatedRadarList } from './campaignsAndCopilot';
+import {
+  buildDeduplicatedRadarList,
+  clearUserResearchCooldown,
+} from './campaignsAndCopilot';
 
 export const remixRouter = Router();
 export const adminRouter = Router();
@@ -532,14 +538,30 @@ remixRouter.post('/batch-start', async (req: AuthedRequest, res) => {
 adminRouter.use(requireAuth);
 
 function buildUsersWithStats(db: ReturnType<typeof getDbSnapshot>) {
-  const counts = new Map<string, number>();
+  const remixCounts = new Map<string, number>();
   for (const job of db.remixJobs) {
-    counts.set(job.userId, (counts.get(job.userId) || 0) + 1);
+    remixCounts.set(job.userId, (remixCounts.get(job.userId) || 0) + 1);
   }
-  return db.users.map((u) => ({
-    ...toPublicUser(u),
-    remixedCount: counts.get(u.id) || 0,
-  }));
+  const campaignCounts = new Map<string, number>();
+  for (const camp of db.campaigns) {
+    campaignCounts.set(camp.userId, (campaignCounts.get(camp.userId) || 0) + 1);
+  }
+  const clipCounts = new Map<string, number>();
+  for (const clip of db.publishedClips || []) {
+    clipCounts.set(clip.userId, (clipCounts.get(clip.userId) || 0) + 1);
+  }
+  return db.users.map((u) => {
+    const pub = toPublicUser(u);
+    return {
+      ...pub,
+      remixedCount: remixCounts.get(u.id) || 0,
+      savedClipsCount: clipCounts.get(u.id) || 0,
+      campaignsAnalyzedCount: Math.max(
+        pub.campaignsAnalyzedCount || 0,
+        campaignCounts.get(u.id) || 0
+      ),
+    };
+  });
 }
 
 function buildAdminSystemStatus(db: ReturnType<typeof getDbSnapshot>) {
@@ -610,6 +632,8 @@ adminRouter.get('/overview', requireModeratorOrAdmin, (_req, res) => {
     systemStatus: buildAdminSystemStatus(db),
     botPool: (db.systemConfig.botPool || []).map(toPublicBotSession),
     cachedCampaigns: buildDeduplicatedRadarList(db),
+    featuredCampaigns: db.systemConfig.featuredCampaigns || [],
+    announcement: db.systemConfig.announcement ?? null,
     totalCampaigns: db.campaigns.length,
     totalRemixJobs: db.remixJobs.length,
     activities: (db.activities || []).slice(0, 100).map((item) => {
@@ -1417,4 +1441,280 @@ adminRouter.post('/cache/clear', requireAdmin, async (req: AuthedRequest, res) =
   });
 
   res.json(result);
+});
+
+adminRouter.patch('/users/:id/manage', requireAdmin, async (req: AuthedRequest, res) => {
+  const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
+    planTier?: unknown;
+    suspended?: unknown;
+    resetUsage?: unknown;
+  };
+
+  try {
+    const updated = await mutateDb((db) => {
+      const target = db.users.find((u) => u.id === req.params.id);
+      if (!target) throw new Error('User not found.');
+
+      if (body.planTier === 'free' || body.planTier === 'pro') {
+        target.planTier = body.planTier;
+      }
+
+      if (typeof body.suspended === 'boolean') {
+        if (body.suspended && target.id === req.user!.id) {
+          throw new Error('You cannot suspend the currently signed-in admin account.');
+        }
+        if (body.suspended && target.is_admin) {
+          const activeAdmins = db.users.filter(
+            (u) => u.id !== target.id && u.is_admin && !u.suspended
+          ).length;
+          if (activeAdmins === 0) {
+            throw new Error('Cannot suspend the last active administrator.');
+          }
+        }
+        target.suspended = body.suspended;
+      }
+
+      if (body.resetUsage === true) {
+        target.campaignsAnalyzedCount = 0;
+        target.totalSpentCredits = 0;
+        clearUserResearchCooldown(target.id);
+      }
+
+      appendActivity(db, {
+        userId: target.id,
+        type: 'admin_adjustment',
+        title: 'Updated User Account State',
+        detail: `${target.email} — Tier: ${target.planTier || 'free'}, Status: ${target.suspended ? 'Suspended' : 'Active'}${body.resetUsage === true ? ' (usage reset)' : ''}.`,
+        creditsDelta: 0,
+      });
+
+      return target;
+    });
+
+    res.json({ user: toPublicUser(updated) });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Unable to update user.';
+    res.status(msg === 'User not found.' ? 404 : 400).json({ error: msg });
+  }
+});
+
+adminRouter.post('/cookie-health/test', requireAdmin, async (req: AuthedRequest, res) => {
+  const { testUrl } = (req.body || {}) as { testUrl?: string };
+  const snap = getDbSnapshot();
+  const result = await testLiveContentRewardsAccess(snap.systemConfig, testUrl);
+
+  await mutateDb((db) => {
+    if (result.status === 'healthy') {
+      db.systemConfig.botStatus = 'active';
+    } else if (result.status === 'expiring_blocked') {
+      db.systemConfig.botStatus = 'expired';
+    } else {
+      db.systemConfig.botStatus = 'not_configured';
+    }
+    db.systemConfig.botStatusMessage = result.message;
+    appendActivity(db, {
+      userId: req.user!.id,
+      type: 'auto_join',
+      title: `Session Health Check (${result.status})`,
+      detail: result.message,
+      creditsDelta: 0,
+    });
+  });
+
+  res.json({ cookieHealth: result });
+});
+
+adminRouter.post('/cookie-health/update', requireAdmin, async (req: AuthedRequest, res) => {
+  const { rawCookies } = (req.body || {}) as { rawCookies?: string };
+  if (!rawCookies || !rawCookies.trim()) {
+    res.status(400).json({ error: 'Paste Cookie-Editor JSON or Cookie header string.' });
+    return;
+  }
+
+  try {
+    const verified = await verifyContentRewardsSession(rawCookies);
+    const encrypted = encryptSecret(verified.cookieHeader);
+    const mappedStatus: BotSessionEntry['status'] =
+      verified.status === 'active' ? 'active' : 'expired';
+
+    const updatedConfig = await mutateDb((db) => {
+      db.systemConfig.botCookiesEncrypted = encrypted;
+      db.systemConfig.botCookieSummary = verified.summary;
+      db.systemConfig.botStatus = verified.status;
+      db.systemConfig.botStatusMessage = verified.message;
+      db.systemConfig.auto_join_enabled = true;
+
+      const restPool = (db.systemConfig.botPool || []).filter(
+        (b) => b.id !== 'admin_cookie_override'
+      );
+      const overrideEntry: BotSessionEntry = {
+        id: 'admin_cookie_override',
+        label: 'Admin Runtime Cookie Override',
+        cookiesEncrypted: encrypted,
+        cookieSummary: verified.summary,
+        status: mappedStatus,
+        lastCheckedAt: new Date().toISOString(),
+        lastError: mappedStatus === 'active' ? undefined : verified.message,
+        successCount: 0,
+      };
+      db.systemConfig.botPool = [overrideEntry, ...restPool];
+
+      appendActivity(db, {
+        userId: req.user!.id,
+        type: 'auto_join',
+        title: 'Admin Updated ContentRewards Session Cookie',
+        detail: verified.message,
+        creditsDelta: 0,
+      });
+
+      return db.systemConfig;
+    });
+
+    const cookieHealth = await testLiveContentRewardsAccess(updatedConfig);
+    res.json({
+      ok: true,
+      cookieHealth,
+      botStatus: verified.status,
+      botCookieSummary: verified.summary,
+      message: verified.message,
+    });
+  } catch (err) {
+    res
+      .status(400)
+      .json({ error: err instanceof Error ? err.message : 'Invalid cookie string.' });
+  }
+});
+
+adminRouter.post('/featured', requireAdmin, async (req: AuthedRequest, res) => {
+  const { title, url, cpmBadge, tag } = (req.body || {}) as {
+    title?: string;
+    url?: string;
+    cpmBadge?: string;
+    tag?: string;
+  };
+
+  if (!title?.trim() || !url?.trim()) {
+    res.status(400).json({ error: 'Title and Content Rewards campaign URL are required.' });
+    return;
+  }
+
+  let normalizedUrl: string;
+  try {
+    normalizedUrl = normalizeContentRewardsUrl(url).normalizedUrl;
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Invalid contentrewards.com campaign URL.',
+    });
+    return;
+  }
+
+  const featuredCampaigns = await mutateDb((db) => {
+    if (!Array.isArray(db.systemConfig.featuredCampaigns)) {
+      db.systemConfig.featuredCampaigns = [];
+    }
+    const item: FeaturedCampaignItem = {
+      id: `feat_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      title: title.trim().slice(0, 80),
+      url: normalizedUrl,
+      cpmBadge: (cpmBadge || '$1.50 / 1K').trim().slice(0, 32),
+      tag: (tag || 'Featured').trim().slice(0, 24),
+      createdAt: new Date().toISOString(),
+    };
+    db.systemConfig.featuredCampaigns.unshift(item);
+
+    appendActivity(db, {
+      userId: req.user!.id,
+      type: 'admin_adjustment',
+      title: `Pinned Featured Campaign (${item.title})`,
+      detail: `${item.url} (${item.cpmBadge} · ${item.tag})`,
+      creditsDelta: 0,
+    });
+    return db.systemConfig.featuredCampaigns;
+  });
+
+  res.status(201).json({ featuredCampaigns });
+});
+
+adminRouter.put('/featured/:id', requireAdmin, async (req: AuthedRequest, res) => {
+  const { title, url, cpmBadge, tag } = (req.body || {}) as {
+    title?: string;
+    url?: string;
+    cpmBadge?: string;
+    tag?: string;
+  };
+
+  let normalizedUrl: string | undefined;
+  if (url?.trim()) {
+    try {
+      normalizedUrl = normalizeContentRewardsUrl(url).normalizedUrl;
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Invalid contentrewards.com campaign URL.',
+      });
+      return;
+    }
+  }
+
+  try {
+    const featuredCampaigns = await mutateDb((db) => {
+      const list = db.systemConfig.featuredCampaigns || [];
+      const target = list.find((f) => f.id === req.params.id);
+      if (!target) throw new Error('Featured campaign not found.');
+      if (title?.trim()) target.title = title.trim().slice(0, 80);
+      if (normalizedUrl) target.url = normalizedUrl;
+      if (typeof cpmBadge === 'string' && cpmBadge.trim()) {
+        target.cpmBadge = cpmBadge.trim().slice(0, 32);
+      }
+      if (typeof tag === 'string' && tag.trim()) {
+        target.tag = tag.trim().slice(0, 24);
+      }
+      return list;
+    });
+    res.json({ featuredCampaigns });
+  } catch (err) {
+    res
+      .status(404)
+      .json({ error: err instanceof Error ? err.message : 'Featured campaign not found.' });
+  }
+});
+
+adminRouter.delete('/featured/:id', requireAdmin, async (req: AuthedRequest, res) => {
+  const featuredCampaigns = await mutateDb((db) => {
+    db.systemConfig.featuredCampaigns = (
+      db.systemConfig.featuredCampaigns || []
+    ).filter((f) => f.id !== req.params.id);
+    return db.systemConfig.featuredCampaigns;
+  });
+  res.json({ featuredCampaigns });
+});
+
+adminRouter.put('/announcement', requireAdmin, async (req: AuthedRequest, res) => {
+  const { message } = (req.body || {}) as { message?: string };
+  const cleanMessage = typeof message === 'string' ? message.trim().slice(0, 280) : '';
+
+  const announcement = await mutateDb((db) => {
+    if (!cleanMessage) {
+      db.systemConfig.announcement = null;
+    } else {
+      db.systemConfig.announcement = {
+        message: cleanMessage,
+        updatedAt: new Date().toISOString(),
+        updatedBy: req.user!.email,
+      };
+    }
+
+    appendActivity(db, {
+      userId: req.user!.id,
+      type: 'admin_adjustment',
+      title: cleanMessage
+        ? 'Published Global Announcement'
+        : 'Cleared Global Announcement',
+      detail: cleanMessage || 'Global announcement banner removed.',
+      creditsDelta: 0,
+    });
+
+    return db.systemConfig.announcement;
+  });
+
+  res.json({ announcement });
 });

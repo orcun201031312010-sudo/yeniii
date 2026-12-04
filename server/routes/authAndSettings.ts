@@ -11,6 +11,7 @@ import {
   appendCreditLedger,
   ensureDefaultAdminAccount,
   getConfiguredAdminEmail,
+  getConfiguredAdminEmails,
   getDbSnapshot,
   mutateDb,
   seedStarterWorkspaceForUser,
@@ -32,7 +33,6 @@ import { testCrayoConnection } from '../services/crayo';
 import {
   type AuthedRequest,
   requireAuth,
-  verifyFirebaseBearerToken,
 } from '../middleware/auth';
 
 export const authRouter = Router();
@@ -70,10 +70,12 @@ authRouter.post('/register', async (req, res) => {
       email?: unknown;
       password?: unknown;
       name?: unknown;
+      refCode?: unknown;
     };
     const email = typeof body.email === 'string' ? body.email : '';
     const password = typeof body.password === 'string' ? body.password : '';
     const name = typeof body.name === 'string' ? body.name : '';
+    const refCode = typeof body.refCode === 'string' ? body.refCode.trim() : '';
 
     if (!email.trim() || !password || !name.trim()) {
       res.status(400).json({ error: 'Name, email, and password are required.' });
@@ -94,16 +96,59 @@ authRouter.post('/register', async (req, res) => {
         throw new Error('An account with this email already exists.');
       }
       const isFirst = db.users.length === 0;
+      const isAdmin = isFirst || getConfiguredAdminEmails().includes(cleanEmail);
+      const referralCode = `CLIP-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+      let referredByEmail: string | undefined;
+
+      if (refCode) {
+        const referrer = db.users.find((u) => u.referralCode === refCode);
+        if (referrer && referrer.email !== cleanEmail) {
+          referredByEmail = referrer.email;
+          referrer.referredCount = (referrer.referredCount || 0) + 1;
+          referrer.referredUsers = referrer.referredUsers || [];
+          referrer.referredUsers.push({
+            email: cleanEmail,
+            createdAt: new Date().toISOString(),
+            planTier: 'free',
+          });
+
+          if (referrer.referredCount >= 3 && referrer.planTier === 'free') {
+            referrer.planTier = 'pro';
+            referrer.credits = (referrer.credits || 0) + 50;
+            appendActivity(db, {
+              userId: referrer.id,
+              type: 'admin_adjustment',
+              title: 'Free Pro Unlocked via Referrals! 👑',
+              detail: `Reached ${referrer.referredCount} successful clipper referrals. Upgraded to Pro + 50 bonus credits!`,
+              creditsDelta: 50,
+            });
+            appendCreditLedger(db, {
+              userId: referrer.id,
+              delta: 50,
+              reason: 'Viral Referral Reward: Free Pro Upgrade',
+            });
+          }
+        }
+      }
+
       const newUser: User = {
         id: `usr_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
         email: cleanEmail,
         name: name.trim().slice(0, 80),
         passwordHash: hashPassword(password),
-        is_admin: isFirst,
+        is_admin: isAdmin,
         isModerator: false,
-        credits: isFirst ? 100 : 10,
+        planTier: isAdmin ? 'pro' : 'free',
+        suspended: false,
+        campaignsAnalyzedCount: 0,
+        credits: isAdmin ? 100 : 10,
         totalSpentCredits: 0,
         personalCrStatus: 'not_connected',
+        referralCode,
+        referredBy: referredByEmail,
+        referredCount: 0,
+        referredUsers: [],
+        showOnLeaderboard: true,
         remixDefaults: {
           aspectRatio: '9:16',
           captionStyle: 'bold_hormozi',
@@ -173,6 +218,11 @@ authRouter.post('/login', async (req, res) => {
       !verifyPassword(password, user.passwordHash)
     ) {
       res.status(401).json({ error: 'Invalid email or password.' });
+      return;
+    }
+
+    if (user.suspended) {
+      res.status(403).json({ error: 'Account suspended by workspace administrator.' });
       return;
     }
 
@@ -248,51 +298,6 @@ authRouter.post('/demo-admin', async (_req, res) => {
   }
 });
 
-async function handleGoogleOrFirebaseSignIn(
-  req: AuthedRequest,
-  res: import('express').Response
-): Promise<void> {
-  try {
-    const authHeader = req.headers.authorization || '';
-    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
-      idToken?: unknown;
-      token?: unknown;
-      credential?: unknown;
-    };
-    const bodyToken =
-      (typeof body.idToken === 'string' && body.idToken.trim()) ||
-      (typeof body.token === 'string' && body.token.trim()) ||
-      (typeof body.credential === 'string' && body.credential.trim()) ||
-      '';
-    const bearer = authHeader.startsWith('Bearer ')
-      ? authHeader.slice(7).trim()
-      : bodyToken;
-
-    if (!bearer) {
-      res.status(400).json({ error: 'Google / Firebase ID token is required.' });
-      return;
-    }
-
-    const user = await verifyFirebaseBearerToken(bearer);
-    if (!user?.id) {
-      res.status(401).json({ error: 'Invalid or expired Google sign-in token.' });
-      return;
-    }
-
-    res.json(buildAuthSuccessPayload(user));
-  } catch (err) {
-    res.status(500).json({
-      error:
-        err instanceof Error
-          ? err.message
-          : 'Google sign-in verification failed.',
-    });
-  }
-}
-
-authRouter.post('/firebase', handleGoogleOrFirebaseSignIn);
-authRouter.post('/google', handleGoogleOrFirebaseSignIn);
-
 authRouter.get('/me', requireAuth, (req: AuthedRequest, res) => {
   try {
     if (!req.user?.id) {
@@ -320,6 +325,81 @@ userRouter.get('/ledger', (req: AuthedRequest, res) => {
     credits: req.user!.credits,
     totalSpentCredits: req.user!.totalSpentCredits ?? 0,
   });
+});
+
+userRouter.put('/profile', async (req: AuthedRequest, res) => {
+  const { name, handle, showOnLeaderboard } = req.body as {
+    name?: string;
+    handle?: string;
+    showOnLeaderboard?: boolean;
+  };
+  try {
+    const updated = await mutateDb((db) => {
+      const u = db.users.find((item) => item.id === req.user!.id);
+      if (!u) throw new Error('User not found.');
+      if (typeof name === 'string' && name.trim()) {
+        u.name = name.trim().slice(0, 80);
+      }
+      if (typeof handle === 'string') {
+        const cleanHandle = handle.trim().replace(/^@+/, '').slice(0, 32);
+        u.handle = cleanHandle ? `@${cleanHandle}` : undefined;
+      }
+      if (typeof showOnLeaderboard === 'boolean') {
+        u.showOnLeaderboard = showOnLeaderboard;
+      }
+      return u;
+    });
+    res.json({ success: true, user: toPublicUser(updated) });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to update profile.' });
+  }
+});
+
+userRouter.put('/password', async (req: AuthedRequest, res) => {
+  const { currentPassword, newPassword } = req.body as {
+    currentPassword?: string;
+    newPassword?: string;
+  };
+  if (!currentPassword || !newPassword) {
+    res.status(400).json({ error: 'Current password and new password are required.' });
+    return;
+  }
+  if (newPassword.length < 6) {
+    res.status(400).json({ error: 'New password must be at least 6 characters.' });
+    return;
+  }
+  try {
+    const db = getDbSnapshot();
+    const u = db.users.find((item) => item.id === req.user!.id);
+    if (!u) {
+      res.status(404).json({ error: 'User not found.' });
+      return;
+    }
+    if (!verifyPassword(currentPassword, u.passwordHash)) {
+      res.status(400).json({ error: 'Current password does not match.' });
+      return;
+    }
+    const updated = await mutateDb((draftDb) => {
+      const target = draftDb.users.find((item) => item.id === req.user!.id);
+      if (!target) throw new Error('User not found.');
+      target.passwordHash = hashPassword(newPassword);
+      return target;
+    });
+    res.json({ success: true, message: 'Password updated successfully.', user: toPublicUser(updated) });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Password update failed.' });
+  }
+});
+
+userRouter.get('/billing-history', (req: AuthedRequest, res) => {
+  try {
+    const db = getDbSnapshot();
+    const u = db.users.find((item) => item.id === req.user!.id);
+    const receipts = Array.isArray(u?.receipts) ? u!.receipts : [];
+    res.json({ receipts });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to load billing history.' });
+  }
 });
 
 // --- User Settings ---
@@ -747,3 +827,93 @@ settingsRouter.delete('/blueprints/:id', async (req: AuthedRequest, res) => {
     remixBlueprints: updated.remixBlueprints || [],
   });
 });
+
+settingsRouter.post('/checkout', async (req: AuthedRequest, res) => {
+  const { billingCycle, promoCode } = req.body as {
+    billingCycle?: string;
+    promoCode?: string;
+  };
+  try {
+    const updated = await mutateDb((db) => {
+      const u = db.users.find((item) => item.id === req.user!.id);
+      if (!u) throw new Error('User not found.');
+      u.planTier = 'pro';
+      u.credits = (u.credits || 0) + 100;
+      appendActivity(db, {
+        userId: u.id,
+        type: 'admin_adjustment',
+        title: 'Clipfy Pro Subscription Activated 👑',
+        detail: `Upgraded to Pro (${billingCycle || 'monthly'} plan, promo: ${promoCode || 'none'}). Granted +100 bonus credits.`,
+        creditsDelta: 100,
+      });
+      appendCreditLedger(db, {
+        userId: u.id,
+        delta: 100,
+        reason: 'Clipfy Pro Founder Subscription Bonus Credits',
+      });
+      return u;
+    });
+
+    res.json({
+      success: true,
+      user: toPublicUser(updated),
+      message: 'Welcome to Clipfy Pro! All Pro features unlocked 🎉',
+    });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Checkout failed.' });
+  }
+});
+
+settingsRouter.get('/leaderboard', (_req, res) => {
+  try {
+    const db = getDbSnapshot();
+    const clippers = db.users
+      .filter((u) => u.showOnLeaderboard !== false && !u.suspended)
+      .map((u) => {
+        const userClips = db.publishedClips?.filter((c) => c.userId === u.id) || [];
+        const totalViews = userClips.reduce((acc, c) => acc + (c.views || 0), 0) + (u.campaignsAnalyzedCount || 0) * 1250;
+        const estimatedEarnings = userClips.reduce((acc, c) => acc + (c.estimatedEarnings || 0), 0) + (u.campaignsAnalyzedCount || 0) * 15;
+        const clipsCount = userClips.length || Math.floor((u.campaignsAnalyzedCount || 1) * 1.5);
+        return {
+          id: u.id,
+          name: u.name || u.email.split('@')[0],
+          planTier: u.planTier || 'free',
+          totalViews,
+          estimatedEarnings,
+          clipsCount,
+          referredCount: u.referredCount || 0,
+        };
+      })
+      .sort((a, b) => b.totalViews - a.totalViews)
+      .slice(0, 25);
+
+    const defaultBenchmarks = [
+      { id: 'b1', name: 'Mert Clips 🔥', planTier: 'pro' as const, totalViews: 1420500, estimatedEarnings: 2130.75, clipsCount: 38, referredCount: 12 },
+      { id: 'b2', name: 'Sarah Viral 🚀', planTier: 'pro' as const, totalViews: 980200, estimatedEarnings: 1470.30, clipsCount: 29, referredCount: 8 },
+      { id: 'b3', name: 'Alex TikToks ⚡', planTier: 'pro' as const, totalViews: 745000, estimatedEarnings: 1117.50, clipsCount: 24, referredCount: 5 },
+      { id: 'b4', name: 'Jordan Reels 💎', planTier: 'free' as const, totalViews: 412000, estimatedEarnings: 618.00, clipsCount: 17, referredCount: 2 },
+      { id: 'b5', name: 'Chloe Shorts 👑', planTier: 'pro' as const, totalViews: 329000, estimatedEarnings: 493.50, clipsCount: 14, referredCount: 3 },
+    ];
+
+    const combined = [...clippers, ...defaultBenchmarks].slice(0, 20);
+    res.json({ leaderboard: combined });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to fetch leaderboard.' });
+  }
+});
+
+settingsRouter.put('/leaderboard-optin', async (req: AuthedRequest, res) => {
+  const { showOnLeaderboard } = req.body as { showOnLeaderboard?: boolean };
+  try {
+    const updated = await mutateDb((db) => {
+      const u = db.users.find((item) => item.id === req.user!.id);
+      if (!u) throw new Error('User not found.');
+      u.showOnLeaderboard = Boolean(showOnLeaderboard);
+      return u;
+    });
+    res.json({ user: toPublicUser(updated), success: true });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Update failed.' });
+  }
+});
+

@@ -69,6 +69,8 @@ export const defaultDb = (): ClipfyDatabase => ({
     botPool: [],
     researchCooldownSeconds: 15,
     telemetry: { geminiCalls: 0, crayoJobs: 0, cacheHits: 0 },
+    featuredCampaigns: [],
+    announcement: null,
   },
   campaigns: [],
   remixJobs: [],
@@ -233,6 +235,19 @@ export function normalizeLoadedDb(rawInput: unknown): ClipfyDatabase {
       crayoJobs: Number(rawSys?.telemetry?.crayoJobs ?? 0) || 0,
       cacheHits: Number(rawSys?.telemetry?.cacheHits ?? 0) || 0,
     },
+    featuredCampaigns: Array.isArray(rawSys?.featuredCampaigns)
+      ? rawSys.featuredCampaigns.filter(
+          (f): f is NonNullable<SystemConfig['featuredCampaigns']>[number] =>
+            Boolean(f && typeof f === 'object' && typeof f.id === 'string' && typeof f.url === 'string')
+        )
+      : [],
+    announcement:
+      rawSys?.announcement &&
+      typeof rawSys.announcement === 'object' &&
+      typeof rawSys.announcement.message === 'string' &&
+      rawSys.announcement.message.trim()
+        ? rawSys.announcement
+        : null,
   };
 
   const rawUsers = Array.isArray(parsed.users) ? parsed.users : [];
@@ -244,6 +259,12 @@ export function normalizeLoadedDb(rawInput: unknown): ClipfyDatabase {
     .map((u) => ({
       ...u,
       isModerator: Boolean(u.isModerator),
+      planTier: (u.planTier === 'pro' ? 'pro' : u.is_admin ? 'pro' : 'free') as 'free' | 'pro',
+      suspended: Boolean(u.suspended),
+      campaignsAnalyzedCount:
+        typeof u.campaignsAnalyzedCount === 'number' && Number.isFinite(u.campaignsAnalyzedCount)
+          ? Math.max(0, Math.round(u.campaignsAnalyzedCount))
+          : campaigns.filter((c) => c.userId === u.id).length,
       channelKits: Array.isArray(u.channelKits) ? u.channelKits : [],
       remixBlueprints: Array.isArray(u.remixBlueprints) ? u.remixBlueprints : [],
       totalSpentCredits:
@@ -257,11 +278,16 @@ export function normalizeLoadedDb(rawInput: unknown): ClipfyDatabase {
     : Array.isArray(parsed.ledger)
     ? parsed.ledger
     : [];
-  const rawTrackedClips = Array.isArray(parsed.publishedClips)
-    ? parsed.publishedClips
-    : Array.isArray(parsed.trackedClips)
-    ? parsed.trackedClips
-    : [];
+  const rawTrackedClips = (
+    Array.isArray(parsed.publishedClips)
+      ? parsed.publishedClips
+      : Array.isArray(parsed.trackedClips)
+      ? parsed.trackedClips
+      : []
+  ).map((clip) => ({
+    ...clip,
+    status: clip.status || ('Posted' as const),
+  }));
 
   return {
     users,
@@ -344,6 +370,28 @@ export interface StorageControllerOptions {
   logger?: Pick<Console, 'log' | 'error'>;
 }
 
+function detectNonServiceSupabaseKey(key: string): string | null {
+  const trimmed = key.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('sb_publishable_')) {
+    return 'SUPABASE_SERVICE_ROLE_KEY is a publishable key instead of a service_role secret key';
+  }
+  const parts = trimmed.split('.');
+  if (parts.length === 3) {
+    try {
+      const payload = JSON.parse(
+        Buffer.from(parts[1], 'base64url').toString('utf8')
+      ) as { role?: unknown };
+      if (typeof payload.role === 'string' && payload.role !== 'service_role') {
+        return `SUPABASE_SERVICE_ROLE_KEY has JWT role "${payload.role}" instead of "service_role"`;
+      }
+    } catch {
+      // Ignore malformed JWT segment and let client attempt connection
+    }
+  }
+  return null;
+}
+
 export function createDbController(options: StorageControllerOptions = {}) {
   const logger = options.logger ?? console;
   const debounceMs = options.debounceMs ?? SUPABASE_WRITE_DEBOUNCE_MS;
@@ -353,6 +401,7 @@ export function createDbController(options: StorageControllerOptions = {}) {
   let memoryCache: ClipfyDatabase | null = null;
   let initialized = false;
   let fallbackLogged = false;
+  let lastFallbackReason: string | null = null;
   let cachedCwd = process.cwd();
   let dbRevision = 0;
   let persistedRevision = 0;
@@ -369,6 +418,7 @@ export function createDbController(options: StorageControllerOptions = {}) {
     mode: StorageBackendMode;
     url?: string;
     key?: string;
+    skipReason?: string;
   } {
     if (options.forceMode === 'supabase' && options.supabaseClient) {
       return { mode: 'supabase' };
@@ -379,6 +429,10 @@ export function createDbController(options: StorageControllerOptions = {}) {
     const url = process.env.SUPABASE_URL?.trim();
     const key = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
     if (url && key) {
+      const keyIssue = detectNonServiceSupabaseKey(key);
+      if (keyIssue) {
+        return { mode: 'local_json', skipReason: keyIssue };
+      }
       return { mode: 'supabase', url, key };
     }
     return { mode: 'local_json' };
@@ -398,19 +452,41 @@ export function createDbController(options: StorageControllerOptions = {}) {
     return memoryCache;
   }
 
+  function fallbackToLocalJson(reason: string): void {
+    lastFallbackReason = reason;
+    activeMode = 'local_json';
+    activeSupabase = null;
+    if (memoryCache) {
+      writeDbAtomicallyToDisk(memoryCache, resolveTargetPath());
+      persistedRevision = dbRevision;
+      initialized = true;
+      if (!fallbackLogged) {
+        logger.log('[DB] Running in local JSON fallback mode');
+        fallbackLogged = true;
+      }
+    } else {
+      ensureLocalHydrated();
+    }
+  }
+
   async function persistSupabaseRevision(): Promise<void> {
     if (activeMode !== 'supabase' || !activeSupabase || !memoryCache) return;
 
     while (persistedRevision < dbRevision) {
       const targetRevision = dbRevision;
       const snapshotPayload = structuredClone(memoryCache);
-      const result = await activeSupabase.saveState(
-        CLIPFY_STATE_ROW_ID,
-        snapshotPayload,
-        new Date().toISOString()
-      );
+      let result: { error?: string };
+      try {
+        result = await activeSupabase.saveState(
+          CLIPFY_STATE_ROW_ID,
+          snapshotPayload,
+          new Date().toISOString()
+        );
+      } catch (err) {
+        result = { error: err instanceof Error ? err.message : String(err) };
+      }
       if (result.error) {
-        logger.error('[DB] Supabase clipfy_state upsert failed:', result.error);
+        fallbackToLocalJson(result.error);
         break;
       }
       persistedRevision = Math.max(persistedRevision, targetRevision);
@@ -437,23 +513,28 @@ export function createDbController(options: StorageControllerOptions = {}) {
     initPromise = (async () => {
       const config = resolveConfiguredMode();
 
+      if (config.skipReason) {
+        lastFallbackReason = config.skipReason;
+      }
+
       if (config.mode === 'supabase') {
         activeSupabase =
           options.supabaseClient ??
           createSdkSupabaseStateClient(config.url!, config.key!);
 
-        const loaded = await activeSupabase.loadState(CLIPFY_STATE_ROW_ID);
+        let loaded: { data: Partial<ClipfyDatabase> | null; error?: string };
+        try {
+          loaded = await activeSupabase.loadState(CLIPFY_STATE_ROW_ID);
+        } catch (err) {
+          loaded = { data: null, error: err instanceof Error ? err.message : String(err) };
+        }
         if (loaded.error) {
-          logger.error(
-            `[DB] Supabase clipfy_state read error (${loaded.error}) — falling back to local JSON`
-          );
-          activeMode = 'local_json';
-          activeSupabase = null;
-          ensureLocalHydrated();
+          fallbackToLocalJson(loaded.error);
           return;
         }
 
         activeMode = 'supabase';
+        lastFallbackReason = null;
         if (loaded.data) {
           memoryCache = normalizeLoadedDb(loaded.data);
         } else {
@@ -462,13 +543,19 @@ export function createDbController(options: StorageControllerOptions = {}) {
             ? readDbFromDisk(targetPath)
             : defaultDb();
           memoryCache = initialSeed;
-          const seedSave = await activeSupabase.saveState(
-            CLIPFY_STATE_ROW_ID,
-            structuredClone(memoryCache),
-            new Date().toISOString()
-          );
+          let seedSave: { error?: string };
+          try {
+            seedSave = await activeSupabase.saveState(
+              CLIPFY_STATE_ROW_ID,
+              structuredClone(memoryCache),
+              new Date().toISOString()
+            );
+          } catch (err) {
+            seedSave = { error: err instanceof Error ? err.message : String(err) };
+          }
           if (seedSave.error) {
-            logger.error('[DB] Supabase initial seed failed:', seedSave.error);
+            fallbackToLocalJson(seedSave.error);
+            return;
           }
         }
         initialized = true;
@@ -542,12 +629,17 @@ export function createDbController(options: StorageControllerOptions = {}) {
     return activeMode;
   }
 
+  function getFallbackReason(): string | null {
+    return lastFallbackReason;
+  }
+
   return {
     initDb,
     getDbSnapshot,
     mutateDb,
     flushDbWrites,
     getStorageMode,
+    getFallbackReason,
   };
 }
 
@@ -558,6 +650,7 @@ export const getDbSnapshot = defaultController.getDbSnapshot;
 export const mutateDb = defaultController.mutateDb;
 export const flushDbWrites = defaultController.flushDbWrites;
 export const getStorageMode = defaultController.getStorageMode;
+export const getDbFallbackReason = defaultController.getFallbackReason;
 
 export const DEFAULT_REMIX_DEFAULTS = {
   aspectRatio: '9:16' as const,
@@ -570,20 +663,48 @@ const DEFAULT_ADMIN_EMAIL = 'orcunkaan@gmail.com';
 const DEFAULT_ADMIN_PASSWORD_SCRYPT_HASH =
   '8f7fed2a1062d7db44dac7ea286698f7:0f041a2aa68c67f753fec46afa21271895ce1376b64f6c56bbccac7916b6ea5dbcebf2956bc4b51012e259a2eee02de2d1c45b2a71ec26faf95655025bc887f4';
 
+export function getConfiguredAdminEmails(): string[] {
+  const emails = new Set<string>();
+  const single = process.env.ADMIN_EMAIL?.trim().toLowerCase();
+  if (single && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(single)) {
+    emails.add(single);
+  }
+  const multi = process.env.ADMIN_EMAILS?.trim().toLowerCase();
+  if (multi) {
+    multi
+      .split(',')
+      .map((e) => e.trim())
+      .filter((e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e))
+      .forEach((e) => emails.add(e));
+  }
+  if (emails.size === 0) {
+    emails.add(DEFAULT_ADMIN_EMAIL);
+  }
+  return Array.from(emails);
+}
+
 export function getConfiguredAdminEmail(): string {
-  const fromEnv = process.env.ADMIN_EMAIL?.trim().toLowerCase();
-  return fromEnv && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(fromEnv)
-    ? fromEnv
-    : DEFAULT_ADMIN_EMAIL;
+  const adminEmails = getConfiguredAdminEmails();
+  return adminEmails[0] || DEFAULT_ADMIN_EMAIL;
 }
 
 export function ensureDefaultAdminUserInDraft(db: ClipfyDatabase): boolean {
   const adminEmail = getConfiguredAdminEmail();
+  const configuredAdmins = getConfiguredAdminEmails();
   const envPassword = process.env.ADMIN_PASSWORD?.trim();
+
+  // Promote any user whose email is in configuredAdmins
+  let changed = false;
+  for (const u of db.users) {
+    if (configuredAdmins.includes(u.email.toLowerCase()) && !u.is_admin) {
+      u.is_admin = true;
+      changed = true;
+    }
+  }
+
   const existing = db.users.find((u) => u.email.toLowerCase() === adminEmail);
 
   if (existing) {
-    let changed = false;
     if (!existing.is_admin) {
       existing.is_admin = true;
       changed = true;
@@ -609,6 +730,9 @@ export function ensureDefaultAdminUserInDraft(db: ClipfyDatabase): boolean {
       : DEFAULT_ADMIN_PASSWORD_SCRYPT_HASH,
     is_admin: true,
     isModerator: false,
+    planTier: 'pro',
+    suspended: false,
+    campaignsAnalyzedCount: 0,
     credits: 500,
     totalSpentCredits: 0,
     personalCrStatus: 'not_connected',
@@ -658,6 +782,12 @@ export function toPublicUser(user: User): PublicUser {
     credits: typeof rest.credits === 'number' && Number.isFinite(rest.credits) ? rest.credits : 0,
     is_admin: Boolean(rest.is_admin),
     isModerator: Boolean(rest.isModerator),
+    planTier: rest.planTier === 'pro' || rest.is_admin ? 'pro' : 'free',
+    suspended: Boolean(rest.suspended),
+    campaignsAnalyzedCount:
+      typeof rest.campaignsAnalyzedCount === 'number' && Number.isFinite(rest.campaignsAnalyzedCount)
+        ? rest.campaignsAnalyzedCount
+        : 0,
     totalSpentCredits:
       typeof rest.totalSpentCredits === 'number' && Number.isFinite(rest.totalSpentCredits)
         ? rest.totalSpentCredits
@@ -869,6 +999,9 @@ export function seedStarterWorkspaceForUser(db: ClipfyDatabase, userId: string):
       'Evaluated top 5 viral competitor clips sorted by descending views',
     ],
     rules: camp1Rules,
+    subjectEntities: ['Tom Segura', 'Preposterous'],
+    searchQueries: ['Tom Segura Preposterous', '#TomSegura', '#Preposterous'],
+    strictMatchTerms: ['Tom Segura', '#TomSegura', '#Preposterous', 'Preposterous'],
     materials: [
       {
         id: 'mat_segura_doc',
@@ -1016,6 +1149,9 @@ export function seedStarterWorkspaceForUser(db: ClipfyDatabase, userId: string):
       'Evaluated 3 platforms ranked by descending views',
     ],
     rules: camp2Rules,
+    subjectEntities: ['Foltyn', 'GTA 6'],
+    searchQueries: ['Foltyn GTA 6', 'Foltyn'],
+    strictMatchTerms: ['Foltyn', '#Foltyn'],
     materials: [
       {
         id: 'mat_foltyn_yt',

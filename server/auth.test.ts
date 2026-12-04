@@ -102,26 +102,7 @@ test('auth endpoints always return { user, token } with valid user.id and struct
       const badJsonPayload = (await badJsonRes.json()) as { error?: string };
       assert.ok(badJsonPayload.error);
 
-      // 5. /api/auth/google and /api/auth/firebase return 400/401 JSON on missing or invalid token
-      const missingGoogleRes = await fetch(`${base}/api/auth/google`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({}),
-      });
-      assert.equal(missingGoogleRes.status, 400);
-      const missingGoogleJson = (await missingGoogleRes.json()) as { error?: string };
-      assert.ok(missingGoogleJson.error);
-
-      const invalidGoogleRes = await fetch(`${base}/api/auth/google`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ idToken: 'not-a-valid-firebase-token' }),
-      });
-      assert.equal(invalidGoogleRes.status, 401);
-      const invalidGoogleJson = (await invalidGoogleRes.json()) as { error?: string };
-      assert.ok(invalidGoogleJson.error);
-
-      // 6. GET /api/auth/me validates Bearer token and returns { user: { id, ... } }
+      // 5. GET /api/auth/me validates Bearer token and returns { user: { id, ... } }
       const unauthMe = await fetch(`${base}/api/auth/me`);
       assert.equal(unauthMe.status, 401);
       const unauthMeJson = (await unauthMe.json()) as { error?: string };

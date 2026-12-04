@@ -1,17 +1,22 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowRight,
-  CalendarCheck,
   Check,
-  ChevronDown,
-  FileText,
-  Filter,
+  Crown,
+  Gift,
   Link2,
-  ShieldCheck,
-  TrendingUp,
-  X,
+  Sparkles,
+  Trophy,
+  Zap,
 } from 'lucide-react';
 import type { PublicUser } from '../../shared/types';
+import { ClipfyLogo } from './ui/ClipfyLogo';
+import { PricingModal } from './PricingModal';
+import { CheckoutModal } from './CheckoutModal';
+import { ReferralModal } from './ReferralModal';
+import { LeaderboardModal } from './LeaderboardModal';
+import { LegalModal } from './LegalModal';
+import { PWAInstallBanner } from './PWAInstallBanner';
 
 interface LandingPageProps {
   user: PublicUser | null;
@@ -20,161 +25,11 @@ interface LandingPageProps {
   onAnalyzeFromHero: (url: string) => void;
   onEnterWorkspace: () => void;
   onSignOut: () => void;
+  onUserProUpgraded: (user: PublicUser) => void;
 }
 
-interface PreviewSample {
-  id: string;
-  tabLabel: string;
-  campaignUrl: string;
-  title: string;
-  startDate: string;
-  hashtags: string[];
-  requiredCaption: string;
-  bioUrl: string;
-  docSummary: string;
-  topVideos: {
-    rank: number;
-    platform: 'YouTube Shorts' | 'TikTok' | 'Instagram Reels';
-    handle: string;
-    caption: string;
-    publishedAt: string;
-    views: string;
-  }[];
-}
-
-const PREVIEW_SAMPLES: PreviewSample[] = [
-  {
-    id: 'tom-segura',
-    tabLabel: 'Tom Segura — Preposterous',
-    campaignUrl: 'https://contentrewards.com/c/campaigns/tom-segura-preposterous',
-    title: 'Tom Segura — Preposterous Comedy Clips',
-    startDate: '2026-11-15',
-    hashtags: ['#TomSegura', '#Preposterous'],
-    requiredCaption: '"Watch the full special on Netflix"',
-    bioUrl: 'https://tomsegura.com/special',
-    docSummary:
-      'Extracted 4 rules from linked Google Doc: 9:16 vertical, 18s–60s clip length, clean captions required, no generative AI faces.',
-    topVideos: [
-      {
-        rank: 1,
-        platform: 'YouTube Shorts',
-        handle: '@ComedyVaultClips',
-        caption: 'Tom Segura loses it talking about airport luggage fees — Watch the full special on Netflix',
-        publishedAt: '2026-11-18',
-        views: '684,200',
-      },
-      {
-        rank: 2,
-        platform: 'TikTok',
-        handle: '@standupdaily.tv',
-        caption: 'When your friend exaggerates every story — Watch the full special on Netflix',
-        publishedAt: '2026-11-20',
-        views: '512,900',
-      },
-      {
-        rank: 3,
-        platform: 'Instagram Reels',
-        handle: '@micdropmoments',
-        caption: 'Tom Segura crowd work gone sideways #TomSegura #Preposterous',
-        publishedAt: '2026-11-22',
-        views: '348,500',
-      },
-      {
-        rank: 4,
-        platform: 'YouTube Shorts',
-        handle: '@podcasthighlights',
-        caption: 'This 30 second bit had the whole theater crying — Watch the full special on Netflix',
-        publishedAt: '2026-11-24',
-        views: '289,400',
-      },
-      {
-        rank: 5,
-        platform: 'TikTok',
-        handle: '@lateclipclub',
-        caption: 'Tom Segura explains why hotel pillows are a trap #TomSegura',
-        publishedAt: '2026-11-26',
-        views: '214,800',
-      },
-    ],
-  },
-  {
-    id: 'jason-wojo',
-    tabLabel: 'Jason Wojo — Agency Clips',
-    campaignUrl: 'https://contentrewards.com/c/campaigns/jason-wojo-clips',
-    title: 'Jason Wojo — Business & Agency Clips',
-    startDate: '2026-11-10',
-    hashtags: ['#JasonWojo', '#WojoMedia'],
-    requiredCaption: 'Mention @JasonWojoOfficial in caption or audio hook',
-    bioUrl: 'https://wojomedia.com/apply',
-    docSummary:
-      'Extracted 3 rules from gated brief & Google Doc: strict subject anchor on Jason Wojo podcast moments, exclude unrelated generic mindset reposts.',
-    topVideos: [
-      {
-        rank: 1,
-        platform: 'TikTok',
-        handle: '@wojoclipvault',
-        caption: 'Jason Wojo breaks down why most local ad agencies stay broke at $10k/mo #JasonWojo',
-        publishedAt: '2026-11-14',
-        views: '428,600',
-      },
-      {
-        rank: 2,
-        platform: 'YouTube Shorts',
-        handle: '@agencyscaleclips',
-        caption: 'How Jason Wojo structures a high-converting 15-second cold offer hook #JasonWojo',
-        publishedAt: '2026-11-17',
-        views: '311,400',
-      },
-      {
-        rank: 3,
-        platform: 'Instagram Reels',
-        handle: '@founderbits',
-        caption: 'Jason Wojo on firing bad retainer clients on day one @JasonWojoOfficial',
-        publishedAt: '2026-11-19',
-        views: '264,900',
-      },
-      {
-        rank: 4,
-        platform: 'TikTok',
-        handle: '@dailyadstrategy',
-        caption: 'The exact pricing script Jason Wojo uses on discovery calls #WojoMedia',
-        publishedAt: '2026-11-21',
-        views: '198,200',
-      },
-      {
-        rank: 5,
-        platform: 'YouTube Shorts',
-        handle: '@shortformprofit',
-        caption: 'Why Jason Wojo tests 5 hooks on every organic ad #JasonWojo',
-        publishedAt: '2026-11-25',
-        views: '142,700',
-      },
-    ],
-  },
-];
-
-const FAQ_ITEMS = [
-  {
-    question: 'How does Clipfy read rules behind the "Join Campaign" button?',
-    answer:
-      'Clipfy authenticates through a backend Content Rewards session cookie (either your saved session cookie or the workspace environment session) so it retrieves the full joined campaign payload instead of stopping at a public preview wall.',
-  },
-  {
-    question: 'Which short-form platforms are scanned for Top 5 Videos?',
-    answer:
-      'Clipfy scans TikTok, YouTube Shorts, and Instagram Reels in parallel, filters candidates strictly against the campaign anchor subject and start date, and sorts compliant results by highest real view count.',
-  },
-  {
-    question: 'Why does the campaign start-date filter matter?',
-    answer:
-      'Generic hashtag searches often surface two-year-old viral clips uploaded long before the payout pool opened. Clipfy enforces the exact campaign start date cutoff so you only study angles performing inside the active payout window.',
-  },
-  {
-    question: 'Does Clipfy also read external Google Docs linked inside campaigns?',
-    answer:
-      'Yes. Whenever a Content Rewards campaign links out to Google Docs or Notion briefs, Clipfy automatically fetches and parses those linked documents for hidden caption phrases, required bio URLs, duration limits, and banned formats.',
-  },
-];
+const SAMPLE_CAMPAIGN_URL =
+  'https://contentrewards.com/c/campaigns/tom-segura-preposterous';
 
 export function LandingPage({
   user,
@@ -183,27 +38,50 @@ export function LandingPage({
   onAnalyzeFromHero,
   onEnterWorkspace,
   onSignOut,
+  onUserProUpgraded,
 }: LandingPageProps) {
   const [heroUrl, setHeroUrl] = useState(initialHeroUrl);
   const [heroError, setHeroError] = useState<string | null>(null);
-  const [activePreviewId, setActivePreviewId] = useState<string>(PREVIEW_SAMPLES[0].id);
-  const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
+  const [pricingOpen, setPricingOpen] = useState(false);
+  const [checkoutOpen, setCheckoutOpen] = useState(false);
+  const [checkoutCycle, setCheckoutCycle] = useState<'monthly' | 'yearly'>('monthly');
 
-  const activeSample =
-    PREVIEW_SAMPLES.find((s) => s.id === activePreviewId) || PREVIEW_SAMPLES[0];
+  const [referralOpen, setReferralOpen] = useState(false);
+  const [leaderboardOpen, setLeaderboardOpen] = useState(false);
+  const [legalType, setLegalType] = useState<'terms' | 'privacy' | 'refund' | null>(null);
 
-  function scrollToSection(id: string) {
-    const el = document.getElementById(id);
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  // Capture referral code from URL on load
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const refCode = params.get('ref');
+    if (refCode) {
+      try {
+        localStorage.setItem('clipfy_ref', refCode.trim());
+      } catch {
+        // Ignore storage error
+      }
     }
-  }
+  }, []);
+
+  // Countdown timer for Founder's Offer (14h 28m 45s)
+  const [timeLeft, setTimeLeft] = useState({ hours: 14, minutes: 28, seconds: 45 });
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setTimeLeft((prev) => {
+        if (prev.seconds > 0) return { ...prev, seconds: prev.seconds - 1 };
+        if (prev.minutes > 0) return { ...prev, minutes: prev.minutes - 1, seconds: 59 };
+        if (prev.hours > 0) return { hours: prev.hours - 1, minutes: 59, seconds: 59 };
+        return { hours: 14, minutes: 28, seconds: 45 };
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
 
   function handleHeroSubmit(e: React.FormEvent) {
     e.preventDefault();
     const cleaned = heroUrl.trim();
     if (!cleaned) {
-      setHeroError('Paste a contentrewards.com campaign URL to analyze.');
+      setHeroError('Paste a contentrewards.com campaign link to continue.');
       return;
     }
     try {
@@ -224,608 +102,344 @@ export function LandingPage({
     }
   }
 
-  function handleUseSampleUrl(url: string) {
-    setHeroUrl(url);
+  function handleSampleClick() {
+    setHeroUrl(SAMPLE_CAMPAIGN_URL);
     setHeroError(null);
     if (user?.id) {
-      onAnalyzeFromHero(url);
+      onAnalyzeFromHero(SAMPLE_CAMPAIGN_URL);
     } else {
-      onOpenAuth('register', url);
+      onOpenAuth('register', SAMPLE_CAMPAIGN_URL);
     }
   }
 
+  const isPro = user?.planTier === 'pro';
+
   return (
-    <div className="min-h-screen bg-[#090D16] text-[#FAFAFA] flex flex-col">
-      {/* Sticky Top Navbar */}
-      <header className="sticky top-0 z-40 h-14 bg-[#090D16]/95 backdrop-blur-md border-b border-white/10">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-full flex items-center justify-between gap-8">
+    <div className="relative min-h-screen bg-[#0B1020] text-[#FAFAFA] flex flex-col overflow-x-hidden">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 top-0 h-[620px] clipfy-ambient-glow"
+      />
+      <PWAInstallBanner />
+
+      {/* Persuasive Founder's Launch Offer Banner Strip */}
+      <div className="relative bg-gradient-to-r from-[#22D3EE] via-[#06B6D4] to-[#34D399] animate-gradient-shift text-[#0B1020] px-4 py-2.5 text-center text-xs sm:text-sm font-extrabold flex flex-wrap items-center justify-center gap-2 sm:gap-4 shadow-md z-50 overflow-hidden">
+        <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/35 to-transparent animate-shimmer-sweep pointer-events-none" />
+        <div className="relative z-10 inline-flex items-center gap-1.5">
+          <Zap className="w-4 h-4 fill-current animate-pulse text-[#0B1020]" />
+          <span>FOUNDER&apos;S LAUNCH OFFER: Clipfy Pro at 50% OFF ($9/mo instead of $19) for life!</span>
+        </div>
+        <div className="relative z-10 inline-flex items-center gap-2 bg-[#0B1020]/15 px-3 py-0.5 rounded-full font-mono-num text-xs">
+          <span className="inline-block w-2 h-2 rounded-full bg-amber-300 animate-ping" />
+          <span>⚡ 14 Spots Left</span>
+          <span>&bull;</span>
+          <span>
+            {String(timeLeft.hours).padStart(2, '0')}:{String(timeLeft.minutes).padStart(2, '0')}:{String(timeLeft.seconds).padStart(2, '0')}
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={() => setPricingOpen(true)}
+          className="relative z-10 bg-[#0B1020] text-cyan-300 rounded-full px-3.5 py-1 text-xs font-extrabold shadow-md hover:scale-105 transition-transform inline-flex items-center gap-1.5 cursor-pointer"
+        >
+          <span>Claim 50% Off</span>
+          <span className="inline-block animate-arrow-nudge">&rarr;</span>
+        </button>
+      </div>
+
+      {/* Seamless Infinite Scrolling Live Ticker */}
+      <div className="relative bg-[#070B12] border-b border-white/10 overflow-hidden py-2 text-xs font-medium text-slate-300 z-40">
+        <div className="absolute left-0 top-0 bottom-0 w-12 bg-gradient-to-r from-[#070B12] to-transparent z-10 pointer-events-none" />
+        <div className="absolute right-0 top-0 bottom-0 w-12 bg-gradient-to-l from-[#070B12] to-transparent z-10 pointer-events-none" />
+        <div className="absolute left-3 top-1/2 -translate-y-1/2 z-20 flex items-center gap-1 bg-[#131B31] border border-white/15 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold text-[#34D399] shadow-md">
+          <span className="w-1.5 h-1.5 rounded-full bg-[#34D399] animate-ping" />
+          <span>LIVE</span>
+        </div>
+        <div className="flex w-max animate-marquee hover:[animation-play-state:paused] whitespace-nowrap pl-20">
+          {[...Array(2)].map((_, i) => (
+            <div key={i} className="flex items-center gap-8 pr-8">
+              <span className="inline-flex items-center gap-1.5 text-emerald-400 font-bold hover:text-emerald-300 transition-colors cursor-default">
+                🔥 @mert_clips just verified a $135.00 payout
+              </span>
+              <span className="text-slate-600">&bull;</span>
+              <span className="inline-flex items-center gap-1.5 text-cyan-400 font-bold hover:text-cyan-300 transition-colors cursor-default">
+                ⚡ 42 campaigns unlocked today
+              </span>
+              <span className="text-slate-600">&bull;</span>
+              <span className="inline-flex items-center gap-1.5 text-amber-400 font-bold hover:text-amber-300 transition-colors cursor-default">
+                🏆 Sarah Viral unlocked Free Pro via referrals
+              </span>
+              <span className="text-slate-600">&bull;</span>
+              <span className="inline-flex items-center gap-1.5 text-emerald-400 font-bold hover:text-emerald-300 transition-colors cursor-default">
+                💎 Top clipper earned $2,130 this week
+              </span>
+              <span className="text-slate-600">&bull;</span>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Minimal Top Header */}
+      <header className="relative h-18 border-b border-white/10 bg-[#0B1020]/85 backdrop-blur-md sticky top-0 z-40">
+        <div className="max-w-6xl mx-auto px-4 sm:px-8 h-full flex items-center justify-between gap-6">
           <a
             href="#top"
             onClick={(e) => {
               e.preventDefault();
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
-            className="flex items-center gap-2 font-display font-bold text-base tracking-tight text-[#FAFAFA] whitespace-nowrap shrink-0"
+            className="focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#22D3EE] rounded-2xl"
           >
-            <span className="w-7 h-7 rounded-lg bg-[#06B6D4]/15 border border-[#06B6D4]/35 flex items-center justify-center text-[#06B6D4] text-xs font-bold">
-              C
-            </span>
-            <span>Clipfy</span>
+            <ClipfyLogo size="md" />
           </a>
 
-          <nav
-            aria-label="Primary Navigation"
-            className="hidden md:flex items-center gap-7 text-xs font-medium text-[#A1A1AA]"
-          >
+          <div className="flex items-center gap-2.5 sm:gap-3.5 shrink-0">
+            {/* Leaderboard & Referral Quick Buttons */}
             <button
               type="button"
-              onClick={() => scrollToSection('how-it-works')}
-              className="hover:text-[#FAFAFA] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={() => setLeaderboardOpen(true)}
+              className="hidden md:inline-flex min-h-[40px] px-3.5 py-1.5 rounded-2xl bg-[#131B31] border border-white/15 text-xs font-bold text-[#CBD5E1] hover:text-[#FAFAFA] hover:bg-[#192340] items-center gap-1.5 cursor-pointer transition-all shrink-0"
             >
-              How It Works
+              <Trophy className="w-3.5 h-3.5 text-amber-400" />
+              <span>Leaderboard</span>
             </button>
-            <button
-              type="button"
-              onClick={() => scrollToSection('features')}
-              className="hover:text-[#FAFAFA] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Features
-            </button>
-            <button
-              type="button"
-              onClick={() => scrollToSection('faq')}
-              className="hover:text-[#FAFAFA] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              FAQ
-            </button>
-          </nav>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+            {user?.id && (
+              <button
+                type="button"
+                onClick={() => setReferralOpen(true)}
+                className="min-h-[40px] px-3 py-1.5 rounded-2xl bg-[#131B31] border border-amber-500/30 text-xs font-bold text-amber-300 hover:bg-amber-500/20 flex items-center gap-1.5 cursor-pointer transition-all shrink-0"
+              >
+                <Gift className="w-3.5 h-3.5 text-amber-400" />
+                <span className="hidden sm:inline">Get Free Pro</span>
+              </button>
+            )}
+
+            {/* Live Plan Badge */}
             {user?.id ? (
-              <>
+              isPro ? (
+                <div className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-2xl bg-gradient-to-r from-[#34D399]/20 to-[#22D3EE]/20 border border-[#34D399]/40 text-xs font-extrabold text-[#34D399] shadow-sm shrink-0">
+                  <Crown className="w-3.5 h-3.5 text-[#FBBF24]" />
+                  <span>👑 PRO CREATOR</span>
+                </div>
+              ) : (
                 <button
                   type="button"
-                  onClick={onSignOut}
-                  className="px-3 py-1.5 rounded-lg text-xs font-medium text-[#A1A1AA] hover:text-[#FAFAFA] hover:bg-white/[0.06] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  onClick={() => setPricingOpen(true)}
+                  className="hidden sm:inline-flex animate-pulse px-3 py-1.5 rounded-2xl bg-[#FBBF24]/20 border-2 border-[#FBBF24]/60 text-xs font-extrabold text-[#FBBF24] hover:bg-[#FBBF24]/30 cursor-pointer shadow-[0_0_15px_rgba(251,191,36,0.3)] shrink-0"
                 >
-                  Sign Out
+                  👑 Upgrade — 50% OFF
                 </button>
-                <button
-                  type="button"
-                  onClick={onEnterWorkspace}
-                  className="px-4 py-2 rounded-lg bg-[#06B6D4] hover:bg-[#0891B2] text-[#090D16] text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <span>Open Analyzer</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              </>
+              )
+            ) : null}
+
+            {user?.id ? (
+              <button
+                type="button"
+                onClick={onEnterWorkspace}
+                className="min-h-[40px] sm:min-h-[44px] px-3.5 sm:px-5 py-2 sm:py-2.5 rounded-2xl btn-3d-cyan text-xs sm:text-sm font-extrabold cursor-pointer inline-flex items-center gap-1.5 sm:gap-2 shrink-0"
+              >
+                <span>Workspace</span>
+                <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              </button>
             ) : (
-              <>
+              <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={() => onOpenAuth('login')}
-                  className="px-3.5 py-2 rounded-lg border border-white/10 hover:bg-white/[0.06] text-xs font-medium text-[#FAFAFA] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="min-h-[40px] px-3 sm:px-4 py-2 rounded-2xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-white transition-all cursor-pointer whitespace-nowrap"
                 >
                   Sign In
                 </button>
                 <button
                   type="button"
                   onClick={() => onOpenAuth('register')}
-                  className="px-4 py-2 rounded-lg bg-[#06B6D4] hover:bg-[#0891B2] text-[#090D16] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="min-h-[40px] px-3.5 sm:px-5 py-2 rounded-2xl btn-3d-cyan text-xs font-extrabold cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap"
                 >
-                  Get Started Free
+                  <span>Get Started Free</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
                 </button>
-              </>
+              </div>
             )}
           </div>
         </div>
       </header>
 
-      <main id="top" className="flex-1">
-        {/* Hero Section */}
-        <section className="max-w-6xl mx-auto px-4 sm:px-6 pt-12 pb-16 sm:pt-16 sm:pb-20 space-y-12">
-          <div className="max-w-3xl mx-auto text-center space-y-5">
-            <p className="text-xs font-semibold tracking-wide text-[#06B6D4]">
-              Built for Content Rewards Clippers
-            </p>
+      {/* Main Hero Content */}
+      <main id="top" className="flex-1 flex flex-col items-center justify-center max-w-5xl mx-auto px-4 sm:px-8 py-16 sm:py-24 text-center">
+        <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#22D3EE]/10 border border-[#22D3EE]/30 text-xs font-bold text-[#22D3EE] mb-6 animate-bounce-subtle">
+          <Sparkles className="w-4 h-4" />
+          <span>The Ultimate Content Rewards Clipper Platform</span>
+        </div>
 
-            <h1
-              style={{
-                fontSize: 'clamp(2.25rem, 4.4vw, 3.6rem)',
-                lineHeight: 1.08,
-                textWrap: 'balance',
-              }}
-              className="font-display font-bold tracking-tight text-[#FAFAFA]"
-            >
-              Stop Guessing Campaign Rules. See What&apos;s Actually Going Viral.
-            </h1>
+        <h1 className="font-display text-4xl sm:text-6xl lg:text-7xl font-extrabold tracking-tight text-[#FAFAFA] max-w-4xl leading-[1.1]">
+          Paste a Campaign Link. <br className="hidden sm:inline" />
+          <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#22D3EE] via-[#34D399] to-[#FBBF24]">
+            See the Top 5 Viral Clips.
+          </span>
+        </h1>
 
-            <p className="text-sm sm:text-base text-[#A1A1AA] max-w-2xl mx-auto leading-relaxed">
-              Paste any contentrewards.com campaign link. Clipfy unlocks gated requirements and linked Google Docs, filters out pre-launch videos, and surfaces the Top 5 highest-viewed compliant clips across TikTok, YouTube Shorts, and Instagram Reels.
-            </p>
+        <p className="mt-6 text-base sm:text-xl text-[#CBD5E1] max-w-2xl leading-relaxed">
+          Clipfy unlocks Content Rewards campaign rules and shows you the highest-viewed TikTok, Shorts, and Reels clips posted after the campaign started.
+        </p>
 
-            {/* Interactive Hero Action Bar */}
-            <form
-              onSubmit={handleHeroSubmit}
-              className="max-w-2xl mx-auto pt-2 space-y-2.5"
-            >
-              <div className="flex flex-col sm:flex-row gap-2.5 p-2 rounded-xl bg-[#0F1623] border border-white/12">
-                <div className="relative flex-1">
-                  <Link2 className="w-4 h-4 text-[#71717A] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="url"
-                    value={heroUrl}
-                    onChange={(e) => {
-                      setHeroUrl(e.target.value);
-                      if (heroError) setHeroError(null);
-                    }}
-                    placeholder="https://contentrewards.com/c/campaigns/..."
-                    aria-label="Content Rewards campaign link"
-                    className="w-full pl-10 pr-4 py-2.5 rounded-lg bg-[#090D16] border border-white/10 focus:border-[#06B6D4] focus:outline-none text-sm text-[#FAFAFA] placeholder:text-[#71717A]"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  className="px-5 py-2.5 rounded-lg bg-[#06B6D4] hover:bg-[#0891B2] text-[#090D16] text-sm font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <span>Analyze Campaign</span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
-              </div>
-
-              {heroError && (
-                <p role="alert" className="text-xs text-[#F43F5E] text-left px-1">
-                  {heroError}
-                </p>
-              )}
-
-              <p className="text-xs text-[#71717A] font-mono-num">
-                Free to start · TikTok, Shorts &amp; Reels · Start-date verified
-              </p>
-            </form>
-          </div>
-
-          {/* Realistic Product Preview Card */}
-          <div
-            aria-label="Clipfy Output Preview"
-            className="rounded-2xl bg-[#0F1623] border border-white/10 overflow-hidden"
+        {/* Clean Hero Input Bar */}
+        <div className="mt-10 w-full max-w-2xl">
+          <form
+            onSubmit={handleHeroSubmit}
+            className="flex flex-col sm:flex-row gap-3 rounded-3xl bg-[#131B31]/95 border-2 border-white/15 p-3 shadow-[0_20px_50px_rgba(0,0,0,0.5)]"
           >
-            {/* Preview Toolbar */}
-            <div className="px-4 sm:px-6 py-3.5 border-b border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-center gap-1 p-1 rounded-lg bg-[#090D16] border border-white/10 self-start">
-                {PREVIEW_SAMPLES.map((sample) => {
-                  const active = sample.id === activeSample.id;
-                  return (
-                    <button
-                      key={sample.id}
-                      type="button"
-                      onClick={() => setActivePreviewId(sample.id)}
-                      className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                        active
-                          ? 'bg-white/10 text-[#FAFAFA]'
-                          : 'text-[#A1A1AA] hover:text-[#FAFAFA]'
-                      }`}
-                    >
-                      {sample.tabLabel}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <button
-                type="button"
-                onClick={() => handleUseSampleUrl(activeSample.campaignUrl)}
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#06B6D4] hover:text-[#22D3EE] transition-colors self-start sm:self-auto whitespace-nowrap cursor-pointer"
-              >
-                <span>Analyze this sample</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
+            <div className="relative flex-1">
+              <Link2 className="w-5 h-5 text-[#22D3EE] absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="url"
+                required
+                value={heroUrl}
+                onChange={(e) => setHeroUrl(e.target.value)}
+                placeholder="Paste contentrewards.com campaign link..."
+                aria-label="Content Rewards campaign URL"
+                className="w-full min-h-[52px] pl-12 pr-4 py-3 rounded-2xl bg-[#080D1A] border-2 border-white/10 focus:border-[#22D3EE] focus:outline-none text-sm text-[#FAFAFA] placeholder:text-[#64748B]"
+              />
             </div>
-
-            {/* Split Rules & Top 5 Leaderboard */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-white/10">
-              {/* Left: Extracted Campaign Brief */}
-              <div className="lg:col-span-5 p-5 sm:p-6 space-y-5">
-                <div className="space-y-1">
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-[#10B981]">
-                    Extracted Brief &amp; Linked Doc
-                  </div>
-                  <h2 className="text-base font-bold text-[#FAFAFA]">
-                    {activeSample.title}
-                  </h2>
-                </div>
-
-                <dl className="divide-y divide-white/10 text-xs">
-                  <div className="py-3 flex items-start justify-between gap-4">
-                    <dt className="text-[#A1A1AA] shrink-0">Start Date Cutoff</dt>
-                    <dd className="font-mono-num font-semibold text-[#FAFAFA] text-right">
-                      &gt;= {activeSample.startDate}
-                    </dd>
-                  </div>
-                  <div className="py-3 flex items-start justify-between gap-4">
-                    <dt className="text-[#A1A1AA] shrink-0">Mandatory Hashtags</dt>
-                    <dd className="font-mono-num text-[#06B6D4] text-right">
-                      {activeSample.hashtags.join(' · ')}
-                    </dd>
-                  </div>
-                  <div className="py-3 flex items-start justify-between gap-4">
-                    <dt className="text-[#A1A1AA] shrink-0">Required Caption</dt>
-                    <dd className="text-[#FAFAFA] text-right">
-                      {activeSample.requiredCaption}
-                    </dd>
-                  </div>
-                  <div className="py-3 flex items-start justify-between gap-4">
-                    <dt className="text-[#A1A1AA] shrink-0">Required Bio Link</dt>
-                    <dd className="font-mono-num text-[#A1A1AA] text-right truncate max-w-[210px]">
-                      {activeSample.bioUrl}
-                    </dd>
-                  </div>
-                </dl>
-
-                <div className="pt-1 text-xs text-[#A1A1AA] leading-relaxed">
-                  <span className="font-semibold text-[#FAFAFA]">Google Doc Brief Summary: </span>
-                  {activeSample.docSummary}
-                </div>
-              </div>
-
-              {/* Right: Top 5 Videos Ranked by Views */}
-              <div className="lg:col-span-7 p-5 sm:p-6 space-y-4">
-                <div className="flex items-center justify-between gap-3">
-                  <h3 className="text-sm font-semibold text-[#FAFAFA]">
-                    Top 5 Compliant Videos
-                  </h3>
-                  <span className="text-xs font-mono-num text-[#A1A1AA]">
-                    Sorted by views · Post-launch only
-                  </span>
-                </div>
-
-                <div className="divide-y divide-white/10">
-                  {activeSample.topVideos.map((vid) => (
-                    <div
-                      key={vid.rank}
-                      className="py-3 first:pt-1 last:pb-1 flex items-center justify-between gap-4"
-                    >
-                      <div className="flex items-start gap-3 min-w-0">
-                        <span className="font-mono-num text-xs font-semibold text-[#06B6D4] w-5 shrink-0 pt-0.5">
-                          #{vid.rank}
-                        </span>
-                        <div className="min-w-0 space-y-0.5">
-                          <p className="text-xs font-medium text-[#FAFAFA] truncate">
-                            {vid.caption}
-                          </p>
-                          <p className="text-[11px] text-[#A1A1AA] font-mono-num">
-                            {vid.platform} · {vid.handle} · {vid.publishedAt}
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="text-right shrink-0">
-                        <div className="font-mono-num text-sm font-bold text-[#FAFAFA]">
-                          {vid.views}
-                        </div>
-                        <div className="text-[11px] text-[#71717A]">views</div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* Problem vs. Clipfy Comparison */}
-        <section className="border-t border-white/10 bg-[#0C121E]">
-          <div className="max-w-6xl mx-auto px-4 sm:px-6 py-16 sm:py-20 space-y-10">
-            <div className="max-w-2xl space-y-2">
-              <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#FAFAFA]">
-                Why Most Clippers Waste Hours
-              </h2>
-              <p className="text-sm text-[#A1A1AA]">
-                Guessing campaign briefs or modeling outdated clips costs views and gets payouts rejected.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
-              <div className="rounded-xl bg-[#0F1623] border border-white/10 p-6 sm:p-7 space-y-5">
-                <div className="space-y-1">
-                  <div className="text-xs font-semibold text-[#F43F5E]">
-                    Without Clipfy
-                  </div>
-                  <h3 className="text-lg font-bold text-[#FAFAFA]">
-                    Manual Clipping Research
-                  </h3>
-                </div>
-                <ul className="space-y-3.5 text-sm text-[#A1A1AA]">
-                  <li className="flex items-start gap-2.5">
-                    <X className="w-4 h-4 text-[#F43F5E] shrink-0 mt-0.5" />
-                    <span>
-                      Blocked by &ldquo;Join Campaign&rdquo; walls before seeing full submission rules or example channels.
-                    </span>
-                  </li>
-                  <li className="flex items-start gap-2.5">
-                    <X className="w-4 h-4 text-[#F43F5E] shrink-0 mt-0.5" />
-                    <span>
-                      Digging through 5-page Google Docs just to catch one required bio link or caption phrase.
-                    </span>
-                  </li>
-                  <li className="flex items-start gap-2.5">
-                    <X className="w-4 h-4 text-[#F43F5E] shrink-0 mt-0.5" />
-                    <span>
-                      Scrolling TikTok and Reels blindly with generic tags that return unrelated reposts.
-                    </span>
-                  </li>
-                  <li className="flex items-start gap-2.5">
-                    <X className="w-4 h-4 text-[#F43F5E] shrink-0 mt-0.5" />
-                    <span>
-                      Accidentally copying viral clips uploaded weeks before the campaign even launched.
-                    </span>
-                  </li>
-                </ul>
-              </div>
-
-              <div className="rounded-xl bg-[#0F1623] border border-[#06B6D4]/30 p-6 sm:p-7 space-y-5">
-                <div className="space-y-1">
-                  <div className="text-xs font-semibold text-[#10B981]">
-                    With Clipfy
-                  </div>
-                  <h3 className="text-lg font-bold text-[#FAFAFA]">
-                    Verified Briefs &amp; Top 5 Leaderboard
-                  </h3>
-                </div>
-                <ul className="space-y-3.5 text-sm text-[#FAFAFA]">
-                  <li className="flex items-start gap-2.5">
-                    <Check className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
-                    <span>
-                      Instant rule and linked Google Doc extraction on a single clean screen.
-                    </span>
-                  </li>
-                  <li className="flex items-start gap-2.5">
-                    <Check className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
-                    <span>
-                      Every mandatory hashtag, required caption phrase, bio URL, and prohibited format highlighted.
-                    </span>
-                  </li>
-                  <li className="flex items-start gap-2.5">
-                    <Check className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
-                    <span>
-                      Automatic pre-launch date cutoff discards clips posted before the campaign start date.
-                    </span>
-                  </li>
-                  <li className="flex items-start gap-2.5">
-                    <Check className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
-                    <span>
-                      Ranked Top 5 leaderboard of clips across TikTok, Shorts, and Reels that actually follow the brief.
-                    </span>
-                  </li>
-                </ul>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* 3-Step "How It Works" */}
-        <section
-          id="how-it-works"
-          className="border-t border-white/10 max-w-6xl mx-auto px-4 sm:px-6 py-16 sm:py-20 space-y-10 scroll-mt-14"
-        >
-          <div className="max-w-2xl space-y-2">
-            <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#FAFAFA]">
-              From Campaign Link to Winning Clips in 3 Steps
-            </h2>
-            <p className="text-sm text-[#A1A1AA]">
-              No bloated dashboards. Just the exact brief and the top-performing competitor clips.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            <div className="rounded-xl bg-[#0F1623] border border-white/10 p-6 space-y-3">
-              <div className="font-mono-num text-xs font-semibold text-[#06B6D4]">
-                01. Paste Campaign URL
-              </div>
-              <h3 className="text-base font-bold text-[#FAFAFA]">
-                Drop Any contentrewards.com Link
-              </h3>
-              <p className="text-sm text-[#A1A1AA] leading-relaxed">
-                Paste the campaign URL straight into Clipfy. Our backend session accesses the campaign page past the Join Campaign gate.
-              </p>
-            </div>
-
-            <div className="rounded-xl bg-[#0F1623] border border-white/10 p-6 space-y-3">
-              <div className="font-mono-num text-xs font-semibold text-[#06B6D4]">
-                02. Extract Rules &amp; Start Date
-              </div>
-              <h3 className="text-base font-bold text-[#FAFAFA]">
-                Parse Briefs &amp; Google Docs
-              </h3>
-              <p className="text-sm text-[#A1A1AA] leading-relaxed">
-                Clipfy reads verbatim requirements, linked Google Docs, mandatory hashtags, caption mentions, and the exact campaign launch date.
-              </p>
-            </div>
-
-            <div className="rounded-xl bg-[#0F1623] border border-white/10 p-6 space-y-3">
-              <div className="font-mono-num text-xs font-semibold text-[#06B6D4]">
-                03. Study the Top 5 Winners
-              </div>
-              <h3 className="text-base font-bold text-[#FAFAFA]">
-                Inspect Highest-Viewed Clips
-              </h3>
-              <p className="text-sm text-[#A1A1AA] leading-relaxed">
-                See the 5 highest-viewed clips across TikTok, Shorts, and Reels published after the start date so you can model proven hooks.
-              </p>
-            </div>
-          </div>
-        </section>
-
-        {/* Core Capabilities Grid */}
-        <section
-          id="features"
-          className="border-t border-white/10 bg-[#0C121E] scroll-mt-14"
-        >
-          <div className="max-w-6xl mx-auto px-4 sm:px-6 py-16 sm:py-20 space-y-10">
-            <div className="max-w-2xl space-y-2">
-              <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#FAFAFA]">
-                Built Around Real Campaign Compliance
-              </h2>
-              <p className="text-sm text-[#A1A1AA]">
-                Every filter is anchored directly to the campaign&apos;s rules so irrelevant viral clips never slip into your research.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <article className="rounded-xl bg-[#0F1623] border border-white/10 p-6 space-y-3">
-                <FileText className="w-5 h-5 text-[#06B6D4]" />
-                <h3 className="text-base font-bold text-[#FAFAFA]">
-                  Gated Rule &amp; Google Doc Extractor
-                </h3>
-                <p className="text-sm text-[#A1A1AA] leading-relaxed">
-                  Automatically pulls verbatim requirements, mandatory hashtags, required bio links, and prohibited content warnings from both the campaign page and external docs.
-                </p>
-              </article>
-
-              <article className="rounded-xl bg-[#0F1623] border border-white/10 p-6 space-y-3">
-                <CalendarCheck className="w-5 h-5 text-[#10B981]" />
-                <h3 className="text-base font-bold text-[#FAFAFA]">
-                  Strict Start-Date Cutoff Filter
-                </h3>
-                <p className="text-sm text-[#A1A1AA] leading-relaxed">
-                  Eliminates every video published before the campaign launch date so outdated viral videos never skew your research or hook selection.
-                </p>
-              </article>
-
-              <article className="rounded-xl bg-[#0F1623] border border-white/10 p-6 space-y-3">
-                <TrendingUp className="w-5 h-5 text-[#06B6D4]" />
-                <h3 className="text-base font-bold text-[#FAFAFA]">
-                  Cross-Platform Top 5 Leaderboard
-                </h3>
-                <p className="text-sm text-[#A1A1AA] leading-relaxed">
-                  Scans TikTok, YouTube Shorts, and Instagram Reels and ranks compliant clips strictly by real view count—with automatic free fallback discovery.
-                </p>
-              </article>
-
-              <article className="rounded-xl bg-[#0F1623] border border-white/10 p-6 space-y-3">
-                <Filter className="w-5 h-5 text-[#10B981]" />
-                <h3 className="text-base font-bold text-[#FAFAFA]">
-                  Rule-Anchored Relevance Filter
-                </h3>
-                <p className="text-sm text-[#A1A1AA] leading-relaxed">
-                  Locks onto the campaign&apos;s actual creator, brand, and required tags—filtering out unrelated generic mindset or motivational noise.
-                </p>
-              </article>
-            </div>
-          </div>
-        </section>
-
-        {/* FAQ Accordion */}
-        <section
-          id="faq"
-          className="border-t border-white/10 max-w-4xl mx-auto px-4 sm:px-6 py-16 sm:py-20 space-y-8 scroll-mt-14"
-        >
-          <div className="space-y-2">
-            <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#FAFAFA]">
-              Frequently Asked Questions
-            </h2>
-            <p className="text-sm text-[#A1A1AA]">
-              How Clipfy extracts briefs and filters compliant competitor clips.
-            </p>
-          </div>
-
-          <div className="rounded-xl bg-[#0F1623] border border-white/10 divide-y divide-white/10">
-            {FAQ_ITEMS.map((item, idx) => {
-              const isOpen = openFaqIdx === idx;
-              return (
-                <div key={item.question}>
-                  <button
-                    type="button"
-                    aria-expanded={isOpen}
-                    onClick={() => setOpenFaqIdx(isOpen ? null : idx)}
-                    className="w-full px-5 py-4 text-left flex items-center justify-between gap-4 hover:bg-white/[0.02] transition-colors cursor-pointer"
-                  >
-                    <span className="text-sm font-semibold text-[#FAFAFA]">
-                      {item.question}
-                    </span>
-                    <ChevronDown
-                      className={`w-4 h-4 text-[#A1A1AA] shrink-0 transition-transform duration-200 ${
-                        isOpen ? 'rotate-180 text-[#06B6D4]' : ''
-                      }`}
-                    />
-                  </button>
-                  {isOpen && (
-                    <div className="px-5 pb-4 text-sm text-[#A1A1AA] leading-relaxed">
-                      {item.answer}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </section>
-
-        {/* Bottom CTA Banner */}
-        <section className="border-t border-white/10 bg-[#0C121E]">
-          <div className="max-w-4xl mx-auto px-4 sm:px-6 py-14 sm:py-16 text-center space-y-5">
-            <div className="inline-flex items-center gap-2 text-xs font-medium text-[#10B981]">
-              <ShieldCheck className="w-4 h-4" />
-              <span>Start-date verified · Cross-platform rankings</span>
-            </div>
-            <h2
-              style={{ textWrap: 'balance' }}
-              className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#FAFAFA]"
+            <button
+              type="submit"
+              className="min-h-[52px] px-8 py-3 rounded-2xl btn-3d-cyan text-sm font-extrabold flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap shadow-xl"
             >
-              Ready to find winning angles in 10 seconds?
-            </h2>
-            <div>
-              <button
-                type="button"
-                onClick={() =>
-                  user?.id ? onEnterWorkspace() : onOpenAuth('register', heroUrl.trim() || undefined)
-                }
-                className="px-6 py-3 rounded-lg bg-[#06B6D4] hover:bg-[#0891B2] text-[#090D16] text-sm font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer"
-              >
-                <span>{user?.id ? 'Open Analyzer' : 'Launch Clipfy Free'}</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            </div>
+              <span>Analyze &rarr;</span>
+            </button>
+          </form>
+
+          {heroError && (
+            <p role="alert" className="mt-3 text-xs font-semibold text-[#FDA4AF]">
+              {heroError}
+            </p>
+          )}
+
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-3 text-xs text-slate-400">
+            <span>Try sample campaign:</span>
+            <button
+              type="button"
+              onClick={handleSampleClick}
+              className="font-bold text-[#22D3EE] hover:underline cursor-pointer"
+            >
+              Tom Segura Preposterous &rarr;
+            </button>
           </div>
-        </section>
+        </div>
+
+        {/* 3-Step Simple Flow */}
+        <div className="mt-24 grid grid-cols-1 md:grid-cols-3 gap-6 w-full text-left">
+          <div className="rounded-3xl border border-white/10 bg-[#131B31]/60 p-6 backdrop-blur-md">
+            <div className="w-10 h-10 rounded-2xl bg-[#22D3EE]/15 border border-[#22D3EE]/30 flex items-center justify-center text-lg font-bold text-[#22D3EE] mb-4">
+              1
+            </div>
+            <h3 className="font-bold text-base text-white">Paste Campaign Link</h3>
+            <p className="mt-2 text-xs text-slate-400 leading-relaxed">
+              Drop any contentrewards.com campaign link to instantly ingest briefing docs and requirements.
+            </p>
+          </div>
+          <div className="rounded-3xl border border-white/10 bg-[#131B31]/60 p-6 backdrop-blur-md">
+            <div className="w-10 h-10 rounded-2xl bg-[#A78BFA]/15 border border-[#A78BFA]/30 flex items-center justify-center text-lg font-bold text-[#A78BFA] mb-4">
+              2
+            </div>
+            <h3 className="font-bold text-base text-white">Unlock Exact Rules</h3>
+            <p className="mt-2 text-xs text-slate-400 leading-relaxed">
+              Get mandatory hashtags, bio URLs, payout CPM, remaining budget, and AI compliance audit.
+            </p>
+          </div>
+          <div className="rounded-3xl border border-white/10 bg-[#131B31]/60 p-6 backdrop-blur-md">
+            <div className="w-10 h-10 rounded-2xl bg-[#34D399]/15 border border-[#34D399]/30 flex items-center justify-center text-lg font-bold text-[#34D399] mb-4">
+              3
+            </div>
+            <h3 className="font-bold text-base text-white">Model Top 5 Winners</h3>
+            <p className="mt-2 text-xs text-slate-400 leading-relaxed">
+              Inspect the highest-viewed TikTok, Shorts, and Reels clips posted after campaign launch.
+            </p>
+          </div>
+        </div>
       </main>
 
-      {/* Minimal Footer */}
-      <footer className="border-t border-white/10 bg-[#090D16]">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#71717A]">
-          <div className="flex items-center gap-2 text-[#FAFAFA] font-display font-bold">
-            <span className="w-6 h-6 rounded-md bg-[#06B6D4]/15 border border-[#06B6D4]/30 flex items-center justify-center text-[#06B6D4] text-[11px]">
-              C
-            </span>
-            <span>Clipfy</span>
+      {/* Clean Footer */}
+      <footer className="relative border-t border-white/10 bg-[#070B12]">
+        <div className="max-w-6xl mx-auto px-4 sm:px-8 py-8 flex flex-col sm:flex-row items-center justify-between gap-6 text-xs text-[#94A3B8]">
+          <div className="flex items-center gap-3">
+            <ClipfyLogo size="sm" />
+            <span>&copy; 2026 Clipfy. All rights reserved.</span>
           </div>
-
-          <div className="flex items-center gap-6">
+          <div className="flex flex-wrap items-center gap-6">
             <button
               type="button"
-              onClick={() => scrollToSection('how-it-works')}
-              className="hover:text-[#FAFAFA] transition-colors cursor-pointer"
+              onClick={() => setLegalType('terms')}
+              className="hover:text-white transition-colors cursor-pointer"
             >
-              How It Works
+              Terms of Service
             </button>
             <button
               type="button"
-              onClick={() => scrollToSection('features')}
-              className="hover:text-[#FAFAFA] transition-colors cursor-pointer"
+              onClick={() => setLegalType('privacy')}
+              className="hover:text-white transition-colors cursor-pointer"
             >
-              Features
+              Privacy Policy
             </button>
             <button
               type="button"
-              onClick={() => scrollToSection('faq')}
-              className="hover:text-[#FAFAFA] transition-colors cursor-pointer"
+              onClick={() => setLegalType('refund')}
+              className="hover:text-white transition-colors cursor-pointer"
             >
-              FAQ
+              Refund Policy
+            </button>
+            <button
+              type="button"
+              onClick={() => setPricingOpen(true)}
+              className="text-[#22D3EE] font-bold hover:underline cursor-pointer"
+            >
+              Pricing Plans
             </button>
           </div>
-
-          <div>&copy; {new Date().getFullYear()} Clipfy. All rights reserved.</div>
         </div>
       </footer>
+
+      {/* Modals */}
+      <PricingModal
+        open={pricingOpen}
+        onClose={() => setPricingOpen(false)}
+        onSelectPlan={(cycle) => {
+          setPricingOpen(false);
+          setCheckoutCycle(cycle);
+          setCheckoutOpen(true);
+        }}
+      />
+
+      <CheckoutModal
+        open={checkoutOpen}
+        onClose={() => setCheckoutOpen(false)}
+        onUserProUpgraded={(u) => {
+          onUserProUpgraded(u);
+          setCheckoutOpen(false);
+        }}
+        initialBillingCycle={checkoutCycle}
+      />
+
+      {user && (
+        <ReferralModal
+          user={user}
+          isOpen={referralOpen}
+          onClose={() => setReferralOpen(false)}
+        />
+      )}
+
+      <LeaderboardModal
+        user={user}
+        isOpen={leaderboardOpen}
+        onClose={() => setLeaderboardOpen(false)}
+        onUserUpdated={onUserProUpgraded}
+      />
+
+      <LegalModal
+        type={legalType}
+        isOpen={Boolean(legalType)}
+        onClose={() => setLegalType(null)}
+      />
     </div>
   );
 }

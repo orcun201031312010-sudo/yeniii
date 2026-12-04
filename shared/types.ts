@@ -46,6 +46,8 @@ export interface CreditLedgerEntry {
   createdAt: string;
 }
 
+export type PublishedClipStatus = 'Drafting' | 'Posted' | 'Submitted' | 'Paid';
+
 export interface PublishedClip {
   id: string;
   userId: string;
@@ -59,8 +61,25 @@ export interface PublishedClip {
   cpmRate: number;
   maxPayoutPerClip: number;
   estimatedEarnings: number;
+  status?: PublishedClipStatus;
+  notes?: string;
   lastSyncedAt: string;
   createdAt: string;
+}
+
+export interface FeaturedCampaignItem {
+  id: string;
+  title: string;
+  url: string;
+  cpmBadge: string;
+  tag: string;
+  createdAt: string;
+}
+
+export interface GlobalAnnouncement {
+  message: string;
+  updatedAt: string;
+  updatedBy?: string;
 }
 
 export interface RadarCampaign {
@@ -84,13 +103,29 @@ export interface RadarCampaign {
   isPublicDiscovery?: boolean;
 }
 
+export interface BillingReceipt {
+  id: string;
+  userId: string;
+  amount: number;
+  currency: string;
+  plan: string;
+  billingCycle: 'monthly' | 'yearly';
+  status: 'paid';
+  provider: 'stripe' | 'launch_promo';
+  createdAt: string;
+}
+
 export interface User {
   id: string;
   email: string;
   name: string;
+  handle?: string;
   passwordHash: string;
   is_admin: boolean;
   isModerator?: boolean;
+  planTier?: 'free' | 'pro';
+  suspended?: boolean;
+  campaignsAnalyzedCount?: number;
   credits: number;
   totalSpentCredits?: number;
   personalCrCookiesEncrypted?: string;
@@ -102,6 +137,12 @@ export interface User {
   remixDefaults: RemixDefaults;
   channelKits?: ChannelKit[];
   remixBlueprints?: RemixBlueprint[];
+  referralCode?: string;
+  referredBy?: string;
+  referredCount?: number;
+  referredUsers?: { email: string; createdAt: string; planTier?: string }[];
+  showOnLeaderboard?: boolean;
+  receipts?: BillingReceipt[];
   createdAt: string;
 }
 
@@ -110,6 +151,7 @@ export type PublicUser = Omit<
   'passwordHash' | 'personalCrCookiesEncrypted' | 'crayoApiKeyEncrypted'
 > & {
   remixedCount?: number;
+  savedClipsCount?: number;
 };
 
 export interface SystemTelemetry {
@@ -132,6 +174,8 @@ export interface SystemConfig {
   botPool?: BotSessionEntry[];
   researchCooldownSeconds?: number;
   telemetry?: SystemTelemetry;
+  featuredCampaigns?: FeaturedCampaignItem[];
+  announcement?: GlobalAnnouncement | null;
 }
 
 export interface ProvidedMaterial {
@@ -199,6 +243,10 @@ export interface CandidateVideo {
   videoUrl: string;
   directMp4Url?: string;
   thumbnailUrl?: string;
+  title?: string;
+  description?: string;
+  channelName?: string;
+  tags?: string[];
   caption: string;
   hashtags: string[];
   publishedAt: string;
@@ -250,7 +298,63 @@ export interface Campaign {
   adminBudgetStatus?: string;
   cachedAt?: string;
   servedFromCache?: boolean;
+  isPinned?: boolean;
+  subjectEntities?: string[];
+  searchQueries?: string[];
+  strictMatchTerms?: string[];
   updatedAt: string;
+}
+
+export interface StudioHookItem {
+  id: string;
+  angle: string;
+  hookText: string;
+  whyItWorks: string;
+}
+
+export interface CapCutBlueprintItem {
+  id: string;
+  title: string;
+  targetFormat: string;
+  timeline: {
+    hook: string;
+    pacingAndBroll: string;
+    payoffAndLoop: string;
+  };
+  captionSuggestion: string;
+}
+
+export interface HookAndBlueprintStudioResult {
+  hooks: StudioHookItem[];
+  blueprints: CapCutBlueprintItem[];
+  modelUsed: string;
+}
+
+export interface RejectionShieldCheck {
+  rule: string;
+  status: 'pass' | 'fail' | 'warning';
+  detail: string;
+}
+
+export interface RejectionShieldResult {
+  verdict: 'PASS' | 'REJECTION_RISK';
+  verdictLabel: string;
+  summary: string;
+  checks: RejectionShieldCheck[];
+  fixesNeeded: string[];
+  modelUsed: string;
+}
+
+export interface CookieHealthCheckResult {
+  status: 'healthy' | 'expiring_blocked' | 'missing';
+  message: string;
+  checkedAt: string;
+  source: 'admin_override' | 'env' | 'bot_pool' | 'none';
+}
+
+export interface WorkspaceMetaPayload {
+  featuredCampaigns: FeaturedCampaignItem[];
+  announcement: GlobalAnnouncement | null;
 }
 
 export interface RemixJob {
@@ -361,6 +465,8 @@ export interface AdminOverview {
   };
   botPool: PublicBotSessionEntry[];
   cachedCampaigns: RadarCampaign[];
+  featuredCampaigns?: FeaturedCampaignItem[];
+  announcement?: GlobalAnnouncement | null;
   totalCampaigns: number;
   totalRemixJobs: number;
   activities?: AdminActivityItem[];

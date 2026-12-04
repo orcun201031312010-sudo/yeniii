@@ -443,12 +443,29 @@ export function inspectCrJwtExpiry(cookieMap: Record<string, string>): {
   return { status: 'active' };
 }
 
+export function unwrapGoogleRedirectUrl(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    if (host === 'google.com' && parsed.pathname === '/url') {
+      const target = parsed.searchParams.get('q') || parsed.searchParams.get('url');
+      if (target && /^https?:\/\//i.test(target)) {
+        return target;
+      }
+    }
+  } catch {
+    // Ignore invalid URL
+  }
+  return rawUrl;
+}
+
 export function cleanExtractedUrl(rawUrl: string): string {
-  return rawUrl
+  const trimmed = rawUrl
     .trim()
     .replace(/\\+$/g, '')
     .replace(/["'`,;)\]>]+$/g, '')
     .replace(/^["'<(\[]+/g, '');
+  return unwrapGoogleRedirectUrl(trimmed);
 }
 
 export function classifyMaterialUrl(
@@ -507,16 +524,28 @@ export function classifyMaterialUrl(
     };
   }
 
-  // Google Drive / Dropbox Video Folders & Files
+  // Google Drive / Dropbox / MEGA Raw Footage Folders & Files
   if (
-    host === 'dropbox.com' ||
-    host.endsWith('.dropbox.com') ||
-    (host === 'drive.google.com' && /\/(drive|file|folders|open)/.test(lowerPath))
+    ((host === 'dropbox.com' || host.endsWith('.dropbox.com')) &&
+      path.length > 1 &&
+      !/^\/(login|register|signup|plans|pricing|features|about|help|terms|privacy)\b/i.test(lowerPath)) ||
+    (host === 'drive.google.com' &&
+      (/\/(drive|file|folders|open|uc)/.test(lowerPath) || parsed.searchParams.has('id'))) ||
+    host === 'mega.nz' ||
+    host === 'mega.co.nz'
   ) {
+    const label =
+      host.includes('dropbox')
+        ? 'Dropbox Footage Folder'
+        : host.includes('mega.')
+        ? lowerPath.includes('/folder')
+          ? 'MEGA Footage Folder'
+          : 'MEGA Source Asset'
+        : 'Google Drive Clips Folder';
     return {
       id: `mat_${stableUrlHash(cleaned)}`,
       type: 'Video',
-      label: host.includes('dropbox') ? 'Dropbox Footage Folder' : 'Google Drive Clips Folder',
+      label,
       url: cleaned,
       source,
     };
@@ -651,12 +680,84 @@ export function findRawFootageFolderMaterials(
       return (
         host === 'dropbox.com' ||
         host.endsWith('.dropbox.com') ||
-        host === 'drive.google.com'
+        host === 'drive.google.com' ||
+        host === 'mega.nz' ||
+        host === 'mega.co.nz'
       );
     } catch {
       return false;
     }
   });
+}
+
+export function isSourceFootageAssetUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    const lowerPath = parsed.pathname.toLowerCase();
+    if (host === 'drive.google.com') {
+      return /\/(drive|file|folders|open|uc)/.test(lowerPath) || parsed.searchParams.has('id');
+    }
+    if (host === 'dropbox.com' || host.endsWith('.dropbox.com')) {
+      return (
+        lowerPath.length > 1 &&
+        !/^\/(login|register|signup|plans|pricing|features|about|help|terms|privacy)\b/i.test(lowerPath)
+      );
+    }
+    if (host === 'mega.nz' || host === 'mega.co.nz') {
+      return lowerPath.length > 1;
+    }
+    if (host === 'youtu.be') {
+      return lowerPath.length > 1;
+    }
+    if (host === 'youtube.com' || host === 'm.youtube.com') {
+      return lowerPath.startsWith('/watch') && Boolean(parsed.searchParams.get('v'));
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export function findSourceFootageAssets(
+  materials: ProvidedMaterial[]
+): ProvidedMaterial[] {
+  const seen = new Set<string>();
+  const out: ProvidedMaterial[] = [];
+  for (const m of materials || []) {
+    if (!m?.url || !isSourceFootageAssetUrl(m.url)) continue;
+    const key = m.url.trim();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(m);
+  }
+  return out;
+}
+
+export function resolveVideoThumbnailUrl(
+  videoUrl: string,
+  explicitThumbnailUrl?: string
+): string | undefined {
+  const trimmed = explicitThumbnailUrl?.trim();
+  if (trimmed && /^https?:\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+  try {
+    const parsed = new URL(videoUrl);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    if (host === 'youtube.com' || host === 'm.youtube.com' || host === 'youtu.be') {
+      const shortsMatch = parsed.pathname.match(/\/shorts\/([a-zA-Z0-9_-]{6,})/);
+      const watchId = parsed.searchParams.get('v');
+      const shortHostId = host === 'youtu.be' ? parsed.pathname.slice(1).split('/')[0] : null;
+      const ytId = shortsMatch?.[1] || watchId || shortHostId;
+      if (ytId && /^[a-zA-Z0-9_-]{6,}$/.test(ytId)) {
+        return `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`;
+      }
+    }
+  } catch {
+    // Ignore invalid URL
+  }
+  return undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -2560,17 +2661,29 @@ export function extractCampaignEconomicsFromHtml(html: string): {
   };
 
   // Look for JSON hydration numbers first, then visible dollar copy
-  const cpmJson = html.match(/"(?:cpm|rpm|payoutPer1k|ratePer1000Views)"\s*:\s*(\d+(?:\.\d+)?)/i);
-  const cpmText = cleanText.match(/\$\s*(\d+(?:\.\d{1,2})?)\s*(?:\/\s*1k|\s*per\s*1,?000|\s*cpm)/i);
+  const cpmJson = html.match(
+    /"(?:cpm|cpmRate|rpm|payoutPer1k|ratePer1000Views|rewardPerThousand)"\s*:\s*(\d+(?:\.\d+)?)/i
+  );
+  const cpmText = cleanText.match(
+    /\$\s*(\d+(?:\.\d{1,2})?)\s*(?:\/\s*1k(?:\s*views)?|\s*per\s*1,?000(?:\s*views)?|\s*per\s*1k|\s*cpm)/i
+  );
   const cpmRate = parseMoney(cpmJson?.[1] || cpmText?.[1]) ?? 1.5;
 
-  const maxJson = html.match(/"(?:maxPayout|maxPayoutPerClip|payoutCap)"\s*:\s*(\d+(?:\.\d+)?)/i);
-  const maxText = cleanText.match(/max(?:imum)?\s*payout[^$]{0,20}\$\s*([\d,]+(?:\.\d{1,2})?)/i);
+  const maxJson = html.match(
+    /"(?:maxPayout|maxPayoutPerClip|payoutCap|maxReward|maxEarnings)"\s*:\s*(\d+(?:\.\d+)?)/i
+  );
+  const maxText = cleanText.match(
+    /(?:max(?:imum)?\s*(?:payout|reward|earnings?)|up\s+to)[^$]{0,25}\$\s*([\d,]+(?:\.\d{1,2})?)/i
+  );
   const maxPayoutPerClip = parseMoney(maxJson?.[1] || maxText?.[1]) ?? 500;
 
-  const remJson = html.match(/"(?:budgetRemaining|remainingBudget)"\s*:\s*(\d+(?:\.\d+)?)/i);
-  const remText = cleanText.match(/(?:remaining|left)\s*(?:budget)?[^$]{0,20}\$\s*([\d,]+(?:\.\d{1,2})?)/i);
-  const totJson = html.match(/"(?:totalBudget|budget)"\s*:\s*(\d+(?:\.\d+)?)/i);
+  const remJson = html.match(
+    /"(?:budgetRemaining|remainingBudget|budgetLeft)"\s*:\s*(\d+(?:\.\d+)?)/i
+  );
+  const remText =
+    cleanText.match(/(?:remaining|left)\s*(?:budget)?[^$]{0,20}\$\s*([\d,]+(?:\.\d{1,2})?)/i) ||
+    cleanText.match(/\$\s*([\d,]+(?:\.\d{1,2})?)\s*(?:remaining|left)/i);
+  const totJson = html.match(/"(?:totalBudget|budget|budgetPool)"\s*:\s*(\d+(?:\.\d+)?)/i);
   const totText = cleanText.match(/(?:total\s*)?budget[^$]{0,20}\$\s*([\d,]+(?:\.\d{1,2})?)/i);
 
   const totalBudget = parseMoney(totJson?.[1] || totText?.[1]) ?? 5000;
@@ -2666,5 +2779,162 @@ export function buildRadarCampaignSummary(c: Campaign): import('./types').RadarC
     cachedAt: c.cachedAt || c.updatedAt,
   };
 }
+
+export function computeVideoViewsPerDay(
+  video: { views?: number; publishedAt?: string },
+  nowMs: number = Date.now()
+): number {
+  const views = Math.max(0, Number(video.views) || 0);
+  if (!video.publishedAt) return views;
+  const pubMs = Date.parse(video.publishedAt);
+  if (!Number.isFinite(pubMs)) return views;
+  const days = Math.max(1, (nowMs - pubMs) / (1000 * 60 * 60 * 24));
+  return Math.round(views / days);
+}
+
+export function computeEnhancedOpportunityScore(
+  params: {
+    budgetRemaining?: number;
+    budgetRemainingPercent?: number;
+    cpmRate?: number;
+    startDate?: string;
+    videos?: Array<{ views?: number; publishedAt?: string }>;
+    viewsToBeatTop5?: number;
+    aiBanned?: boolean;
+  },
+  nowMs: number = Date.now()
+): {
+  score: number;
+  tier: 'High Opportunity' | 'Competitive' | 'Low Budget';
+  avgViewsPerDay: number;
+  ageDays: number;
+} {
+  const budgetPct =
+    typeof params.budgetRemainingPercent === 'number' && Number.isFinite(params.budgetRemainingPercent)
+      ? Math.max(0, Math.min(100, params.budgetRemainingPercent))
+      : typeof params.budgetRemaining === 'number' && params.budgetRemaining > 0
+      ? 65
+      : 50;
+
+  let ageDays = 14;
+  if (params.startDate) {
+    const startMs = Date.parse(params.startDate);
+    if (Number.isFinite(startMs)) {
+      ageDays = Math.max(1, Math.round((nowMs - startMs) / (1000 * 60 * 60 * 24)));
+    }
+  }
+
+  const vids = Array.isArray(params.videos) ? params.videos.slice(0, 5) : [];
+  const avgViewsPerDay =
+    vids.length > 0
+      ? Math.round(
+          vids.reduce((sum, v) => sum + computeVideoViewsPerDay(v, nowMs), 0) /
+            vids.length
+        )
+      : 0;
+
+  const baseScore = calculateCampaignOpportunityScore({
+    budgetRemaining: params.budgetRemaining,
+    budgetRemainingPercent: budgetPct,
+    cpmRate: params.cpmRate,
+    viewsToBeatTop5: params.viewsToBeatTop5,
+    aiBanned: params.aiBanned,
+  });
+
+  // Fresh campaigns (<= 14 days) and strong velocity boost score; depleted budget (< 20%) lowers it
+  const freshnessBonus = ageDays <= 7 ? 8 : ageDays <= 21 ? 4 : ageDays > 60 ? -5 : 0;
+  const velocityBonus =
+    avgViewsPerDay >= 25_000
+      ? 8
+      : avgViewsPerDay >= 8_000
+      ? 5
+      : avgViewsPerDay >= 1_500
+      ? 2
+      : 0;
+
+  let score = Math.max(5, Math.min(100, Math.round(baseScore + freshnessBonus + velocityBonus)));
+  if (budgetPct < 15) {
+    score = Math.min(score, 44);
+  }
+
+  const tier: 'High Opportunity' | 'Competitive' | 'Low Budget' =
+    budgetPct < 20 || (typeof params.budgetRemaining === 'number' && params.budgetRemaining > 0 && params.budgetRemaining < 300)
+      ? 'Low Budget'
+      : score >= 70
+      ? 'High Opportunity'
+      : 'Competitive';
+
+  return {
+    score,
+    tier,
+    avgViewsPerDay,
+    ageDays,
+  };
+}
+
+export function buildReadyToPostCaption(
+  campaign: Campaign,
+  platform: 'TikTok' | 'YouTube Shorts' | 'Instagram Reels',
+  customLine?: string
+): {
+  caption: string;
+  bioUrl: string;
+  missingNotes: string[];
+} {
+  const rules = campaign.rules;
+  const parts: string[] = [];
+  const cleanIntro = (customLine || '').trim();
+  if (cleanIntro) {
+    parts.push(cleanIntro);
+  }
+
+  const phrases = (rules?.requiredPhrases || [])
+    .map((p) => cleanPhraseForCaption(stripTrailingSourceLabel(p.text)))
+    .filter((t) => t && !isStandaloneSourceLabelNoise(t));
+  for (const p of phrases) {
+    if (!parts.some((existing) => existing.toLowerCase().includes(p.toLowerCase()))) {
+      parts.push(p);
+    }
+  }
+
+  const handles = (rules?.requiredHandles || []).filter((h) => h.startsWith('@'));
+  if (handles.length > 0) {
+    parts.push(handles.join(' '));
+  }
+
+  const baseTags =
+    campaign.adminOverrideHashtags && campaign.adminOverrideHashtags.length > 0
+      ? campaign.adminOverrideHashtags
+      : rules?.mandatoryHashtags || [];
+
+  const platformTag =
+    platform === 'YouTube Shorts'
+      ? '#shorts'
+      : platform === 'Instagram Reels'
+      ? '#reels'
+      : '';
+  const allTags = Array.from(
+    new Set([...baseTags, ...(platformTag ? [platformTag] : [])])
+  );
+  if (allTags.length > 0) {
+    parts.push(allTags.join(' '));
+  }
+
+  const bioUrl = rules?.requiredBioUrls?.[0]?.url || '';
+  const missingNotes: string[] = [];
+  if (bioUrl) {
+    missingNotes.push(`Add ${bioUrl} to your ${platform} profile bio.`);
+  }
+  if (rules?.aiBanned) {
+    missingNotes.push('Original footage only — no AI avatars or AI voiceovers.');
+  }
+
+  return {
+    caption: parts.join('\n').trim() || `${campaign.title} clip`,
+    bioUrl,
+    missingNotes,
+  };
+}
+
 
 

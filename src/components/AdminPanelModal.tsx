@@ -1,16 +1,21 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  Ban,
   Bot,
   CheckCircle2,
   Coins,
+  Cookie,
   Database,
   Download,
+  Flame,
   KeyRound,
   LayoutDashboard,
   Loader2,
+  Megaphone,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   Shield,
   SlidersHorizontal,
@@ -20,6 +25,8 @@ import {
 } from 'lucide-react';
 import type {
   AdminOverview,
+  CookieHealthCheckResult,
+  FeaturedCampaignItem,
   PublicUser,
   RadarCampaign,
 } from '../../shared/types';
@@ -131,6 +138,22 @@ export function AdminPanelModal({
   const [logView, setLogView] = useState<'activities' | 'ledger'>('activities');
   const [logSearch, setLogSearch] = useState('');
 
+  // Cookie health, announcement & featured campaigns state
+  const [cookieHealth, setCookieHealth] = useState<CookieHealthCheckResult | null>(null);
+  const [testingCookieHealth, setTestingCookieHealth] = useState(false);
+  const [quickCookieInput, setQuickCookieInput] = useState('');
+  const [updatingQuickCookie, setUpdatingQuickCookie] = useState(false);
+
+  const [announcementDraft, setAnnouncementDraft] = useState('');
+  const [savingAnnouncement, setSavingAnnouncement] = useState(false);
+
+  const [editingFeaturedId, setEditingFeaturedId] = useState<string | null>(null);
+  const [featuredTitle, setFeaturedTitle] = useState('');
+  const [featuredUrl, setFeaturedUrl] = useState('');
+  const [featuredCpm, setFeaturedCpm] = useState('');
+  const [featuredTag, setFeaturedTag] = useState('');
+  const [savingFeatured, setSavingFeatured] = useState(false);
+
   const isFullAdmin = Boolean(currentUser.is_admin);
 
   const loadOverview = useCallback(async () => {
@@ -141,6 +164,7 @@ export function AdminPanelModal({
       setOverview(data);
       setApifyActorInput(data.systemStatus.apifyMp4ActorId || 'apify~social-media-video-downloader');
       setCooldownInput(String(data.systemStatus.researchCooldownSeconds ?? 15));
+      setAnnouncementDraft(data.announcement?.message || '');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load admin overview.');
     } finally {
@@ -601,6 +625,179 @@ export function AdminPanelModal({
     URL.revokeObjectURL(url);
   }
 
+  async function handleManageUser(
+    userId: string,
+    payload: { planTier?: 'free' | 'pro'; suspended?: boolean; resetUsage?: boolean }
+  ) {
+    setBusyUserId(userId);
+    try {
+      const res = await api.adminManageUser(userId, payload);
+      if (res.user.id === currentUser.id) {
+        onCurrentUserUpdated(res.user);
+      }
+      pushToast({
+        kind: 'success',
+        title: 'Account Updated',
+        detail: `${res.user.email} updated (${res.user.planTier === 'pro' ? 'Pro' : 'Free'}${res.user.suspended ? ', Suspended' : ''}).`,
+      });
+      await loadOverview();
+    } catch (err) {
+      pushToast({
+        kind: 'error',
+        title: 'User Update Failed',
+        detail: err instanceof Error ? err.message : 'Unable to update user account.',
+      });
+    } finally {
+      setBusyUserId(null);
+    }
+  }
+
+  async function handleTestCookieHealth() {
+    setTestingCookieHealth(true);
+    try {
+      const res = await api.adminTestCookieHealth();
+      setCookieHealth(res.cookieHealth);
+      pushToast({
+        kind: res.cookieHealth.status === 'healthy' ? 'success' : 'info',
+        title: 'Session Diagnostic Complete',
+        detail: res.cookieHealth.message,
+      });
+    } catch (err) {
+      pushToast({
+        kind: 'error',
+        title: 'Diagnostic Failed',
+        detail: err instanceof Error ? err.message : 'Unable to test ContentRewards cookie.',
+      });
+    } finally {
+      setTestingCookieHealth(false);
+    }
+  }
+
+  async function handleUpdateQuickCookie(e: React.FormEvent) {
+    e.preventDefault();
+    if (!quickCookieInput.trim()) return;
+    setUpdatingQuickCookie(true);
+    try {
+      const res = await api.adminUpdateCookieHealth(quickCookieInput.trim());
+      setCookieHealth(res.cookieHealth);
+      setQuickCookieInput('');
+      pushToast({
+        kind: res.cookieHealth.status === 'healthy' ? 'success' : 'info',
+        title: 'Session Cookie Updated',
+        detail: res.message,
+      });
+      await loadOverview();
+    } catch (err) {
+      pushToast({
+        kind: 'error',
+        title: 'Cookie Update Failed',
+        detail: err instanceof Error ? err.message : 'Unable to save session cookie.',
+      });
+    } finally {
+      setUpdatingQuickCookie(false);
+    }
+  }
+
+  async function handleSaveAnnouncement(messageText: string) {
+    setSavingAnnouncement(true);
+    try {
+      await api.adminSaveAnnouncement(messageText);
+      setAnnouncementDraft(messageText);
+      pushToast({
+        kind: 'success',
+        title: messageText.trim() ? 'Announcement Published' : 'Announcement Cleared',
+        detail: messageText.trim()
+          ? 'Live banner is now visible to all clippers.'
+          : 'Global announcement banner removed.',
+      });
+      await loadOverview();
+      onCampaignsMutated?.();
+    } catch (err) {
+      pushToast({
+        kind: 'error',
+        title: 'Announcement Update Failed',
+        detail: err instanceof Error ? err.message : 'Unable to update announcement banner.',
+      });
+    } finally {
+      setSavingAnnouncement(false);
+    }
+  }
+
+  function startEditFeatured(item: FeaturedCampaignItem) {
+    setEditingFeaturedId(item.id);
+    setFeaturedTitle(item.title);
+    setFeaturedUrl(item.url);
+    setFeaturedCpm(item.cpmBadge || '');
+    setFeaturedTag(item.tag || '');
+  }
+
+  function resetFeaturedForm() {
+    setEditingFeaturedId(null);
+    setFeaturedTitle('');
+    setFeaturedUrl('');
+    setFeaturedCpm('');
+    setFeaturedTag('');
+  }
+
+  async function handleSaveFeaturedCampaign(e: React.FormEvent) {
+    e.preventDefault();
+    if (!featuredTitle.trim() || !featuredUrl.trim()) return;
+    setSavingFeatured(true);
+    try {
+      if (editingFeaturedId) {
+        await api.adminUpdateFeaturedCampaign(editingFeaturedId, {
+          title: featuredTitle.trim(),
+          url: featuredUrl.trim(),
+          cpmBadge: featuredCpm.trim(),
+          tag: featuredTag.trim(),
+        });
+      } else {
+        await api.adminCreateFeaturedCampaign({
+          title: featuredTitle.trim(),
+          url: featuredUrl.trim(),
+          cpmBadge: featuredCpm.trim(),
+          tag: featuredTag.trim(),
+        });
+      }
+      resetFeaturedForm();
+      pushToast({
+        kind: 'success',
+        title: editingFeaturedId ? 'Featured Campaign Updated' : 'Featured Campaign Added',
+        detail: 'Workspace Hot Campaigns strip updated.',
+      });
+      await loadOverview();
+      onCampaignsMutated?.();
+    } catch (err) {
+      pushToast({
+        kind: 'error',
+        title: 'Save Featured Failed',
+        detail: err instanceof Error ? err.message : 'Unable to save featured campaign.',
+      });
+    } finally {
+      setSavingFeatured(false);
+    }
+  }
+
+  async function handleDeleteFeatured(id: string) {
+    try {
+      await api.adminDeleteFeaturedCampaign(id);
+      if (editingFeaturedId === id) resetFeaturedForm();
+      pushToast({
+        kind: 'info',
+        title: 'Featured Campaign Removed',
+        detail: 'Removed from workspace Hot Campaigns strip.',
+      });
+      await loadOverview();
+      onCampaignsMutated?.();
+    } catch (err) {
+      pushToast({
+        kind: 'error',
+        title: 'Remove Failed',
+        detail: err instanceof Error ? err.message : 'Unable to remove featured campaign.',
+      });
+    }
+  }
+
   const navItems: { id: AdminTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
     { id: 'users', label: 'Users & Credits', icon: Users },
@@ -614,7 +811,7 @@ export function AdminPanelModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-50 bg-[#0B1020]/85 backdrop-blur-md flex items-center justify-center p-0 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="admin-console-title"
@@ -622,20 +819,20 @@ export function AdminPanelModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full h-full sm:h-[90vh] sm:max-w-7xl bg-[#09090B] border border-white/15 sm:rounded-2xl flex flex-col overflow-hidden shadow-[0_28px_90px_rgba(0,0,0,0.9)]"
+        className="w-full h-full sm:h-[90vh] sm:max-w-7xl bg-[#0B1020] border-2 border-white/15 sm:rounded-3xl flex flex-col overflow-hidden shadow-[0_28px_90px_rgba(0,0,0,0.9)] animate-pop"
       >
         {/* Top Bar */}
-        <header className="h-14 px-4 sm:px-6 border-b border-white/10 bg-[#121216] flex items-center justify-between gap-4 shrink-0">
+        <header className="h-16 px-4 sm:px-6 border-b border-white/10 bg-[#131B31] flex items-center justify-between gap-4 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-[#06B6D4]/15 border border-[#06B6D4]/30 flex items-center justify-center text-[#06B6D4] shrink-0">
-              <Shield className="w-4 h-4" />
+            <div className="w-10 h-10 rounded-2xl bg-[#22D3EE]/15 border-2 border-[#22D3EE]/35 flex items-center justify-center text-[#22D3EE] shrink-0">
+              <Shield className="w-5 h-5" />
             </div>
             <div className="min-w-0">
               <h2
                 id="admin-console-title"
-                className="text-sm font-bold text-[#FAFAFA] truncate"
+                className="font-display text-sm sm:text-base font-extrabold text-[#FAFAFA] truncate"
               >
-                Clipfy Admin Console
+                Clipfy Admin Console 🛡️
               </h2>
               <p className="text-[11px] text-[#A1A1AA] truncate font-mono-num">
                 {currentUser.email} · {isFullAdmin ? 'Full Admin' : 'Moderator'}
@@ -643,30 +840,30 @@ export function AdminPanelModal({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
             <button
               type="button"
               onClick={handleExportAuditJson}
               disabled={!overview}
-              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 text-xs font-medium text-[#FAFAFA] disabled:opacity-50 cursor-pointer"
+              className="hidden sm:inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-1.5 rounded-2xl btn-3d-surface text-xs font-bold text-[#FAFAFA] disabled:opacity-50 cursor-pointer"
             >
-              <Download className="w-3.5 h-3.5" />
+              <Download className="w-3.5 h-3.5 text-[#22D3EE]" />
               Export Audit
             </button>
             <button
               type="button"
               onClick={loadOverview}
               disabled={loading}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 text-xs font-medium text-[#FAFAFA] disabled:opacity-50 cursor-pointer"
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-1.5 rounded-2xl btn-3d-surface text-xs font-bold text-[#FAFAFA] disabled:opacity-50 cursor-pointer"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`w-3.5 h-3.5 text-[#34D399] ${loading ? 'animate-spin' : ''}`} />
               <span className="hidden sm:inline">Refresh</span>
             </button>
             <button
               type="button"
               onClick={onClose}
               aria-label="Close Admin Panel"
-              className="p-2 rounded-lg text-[#A1A1AA] hover:text-[#FAFAFA] hover:bg-white/10 cursor-pointer"
+              className="w-9 h-9 rounded-xl text-[#A1A1AA] hover:text-[#FAFAFA] hover:bg-white/10 flex items-center justify-center cursor-pointer transition-colors"
             >
               <X className="w-4 h-4" />
             </button>
@@ -678,7 +875,7 @@ export function AdminPanelModal({
           {/* Navigation Sidebar / Mobile Bar */}
           <nav
             aria-label="Admin Console Sections"
-            className="w-full md:w-56 shrink-0 border-b md:border-b-0 md:border-r border-white/10 bg-[#121216]/60 p-2 md:p-3 flex md:flex-col gap-1 overflow-x-auto"
+            className="w-full md:w-60 shrink-0 border-b md:border-b-0 md:border-r border-white/10 bg-[#131B31]/65 p-2.5 md:p-3.5 flex md:flex-col gap-1.5 overflow-x-auto"
           >
             {navItems.map((item) => {
               const Icon = item.icon;
@@ -688,10 +885,10 @@ export function AdminPanelModal({
                   key={item.id}
                   type="button"
                   onClick={() => setActiveTab(item.id)}
-                  className={`flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                  className={`flex items-center gap-2.5 min-h-[42px] px-3.5 py-2 rounded-2xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
                     active
-                      ? 'bg-[#06B6D4]/15 text-[#06B6D4] border border-[#06B6D4]/30'
-                      : 'text-[#A1A1AA] hover:text-[#FAFAFA] hover:bg-white/[0.04] border border-transparent'
+                      ? 'bg-[#22D3EE]/15 text-[#22D3EE] border-2 border-[#22D3EE]/40 shadow-[0_6px_18px_rgba(34,211,238,0.12)]'
+                      : 'text-[#A1A1AA] hover:text-[#FAFAFA] hover:bg-white/[0.05] border-2 border-transparent'
                   }`}
                 >
                   <Icon className="w-4 h-4 shrink-0" />
@@ -729,12 +926,12 @@ export function AdminPanelModal({
                 {/* OVERVIEW TAB */}
                 {activeTab === 'overview' && (
                   <div className="space-y-6">
-                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-                      <div className="p-4 rounded-xl bg-[#121216] border border-white/10 space-y-1">
-                        <div className="text-[11px] uppercase tracking-wider text-[#71717A]">
-                          Registered Users
+                    <div className="grid grid-cols-2 lg:grid-cols-5 gap-3.5">
+                      <div className="p-4 sm:p-5 rounded-3xl bg-[#131B31] border-2 border-white/15 space-y-1">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-[#A1A1AA]">
+                          👥 Registered Users
                         </div>
-                        <div className="text-2xl font-bold font-mono-num text-[#FAFAFA]">
+                        <div className="text-2xl font-extrabold font-mono-num text-[#FAFAFA]">
                           {formatNumber(overview.users.length)}
                         </div>
                         <div className="text-xs text-[#A1A1AA] font-mono-num">
@@ -742,11 +939,23 @@ export function AdminPanelModal({
                         </div>
                       </div>
 
-                      <div className="p-4 rounded-xl bg-[#121216] border border-white/10 space-y-1">
-                        <div className="text-[11px] uppercase tracking-wider text-[#71717A]">
-                          Cached Campaigns
+                      <div className="p-4 sm:p-5 rounded-3xl bg-[#131B31] border-2 border-white/15 space-y-1">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-[#A1A1AA]">
+                          👑 Pro Subscribers
                         </div>
-                        <div className="text-2xl font-bold font-mono-num text-[#FAFAFA]">
+                        <div className="text-2xl font-extrabold font-mono-num text-[#34D399]">
+                          {formatNumber(overview.users.filter((u) => u.planTier === 'pro').length)}
+                        </div>
+                        <div className="text-xs text-[#34D399] font-mono-num">
+                          Est. MRR: ${overview.users.filter((u) => u.planTier === 'pro').length * 9}/mo
+                        </div>
+                      </div>
+
+                      <div className="p-4 sm:p-5 rounded-3xl bg-[#131B31] border-2 border-white/15 space-y-1">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-[#A1A1AA]">
+                          📦 Cached Campaigns
+                        </div>
+                        <div className="text-2xl font-extrabold font-mono-num text-[#FAFAFA]">
                           {formatNumber(overview.cachedCampaigns.length)}
                         </div>
                         <div className="text-xs text-[#A1A1AA] font-mono-num">
@@ -754,21 +963,29 @@ export function AdminPanelModal({
                         </div>
                       </div>
 
-                      <div className="p-4 rounded-xl bg-[#121216] border border-white/10 space-y-1">
-                        <div className="text-[11px] uppercase tracking-wider text-[#71717A]">
-                          Bot Pool Health
+                      <div className="p-4 sm:p-5 rounded-3xl bg-[#131B31] border-2 border-white/15 space-y-1">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-[#A1A1AA]">
+                          🤖 Bot Pool Health
                         </div>
-                        <div className="text-2xl font-bold font-mono-num text-[#FAFAFA]">
+                        <div className="text-2xl font-extrabold font-mono-num text-[#FAFAFA]">
                           {activeBotsCount}/{overview.botPool.length}
                         </div>
                         <div
-                          className={`text-xs font-medium ${
+                          className={`text-xs font-bold inline-flex items-center gap-1.5 ${
                             overview.systemStatus.botStatus === 'active' ||
                             overview.systemStatus.hasEnvContentRewardsCookie
-                              ? 'text-[#10B981]'
-                              : 'text-[#F59E0B]'
+                              ? 'text-[#34D399]'
+                              : 'text-[#FBBF24]'
                           }`}
                         >
+                          <span
+                            className={`inline-block w-2 h-2 rounded-full ${
+                              overview.systemStatus.botStatus === 'active' ||
+                              overview.systemStatus.hasEnvContentRewardsCookie
+                                ? 'bg-[#34D399]'
+                                : 'bg-[#FBBF24]'
+                            }`}
+                          />
                           {overview.systemStatus.hasEnvContentRewardsCookie
                             ? 'Env Cookie + Pool Active'
                             : overview.systemStatus.botStatus === 'active'
@@ -777,11 +994,11 @@ export function AdminPanelModal({
                         </div>
                       </div>
 
-                      <div className="p-4 rounded-xl bg-[#121216] border border-white/10 space-y-1">
-                        <div className="text-[11px] uppercase tracking-wider text-[#71717A]">
-                          Cache Hits & AI Calls
+                      <div className="p-4 sm:p-5 rounded-3xl bg-[#131B31] border-2 border-white/15 space-y-1">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-[#A1A1AA]">
+                          ⚡ Cache Hits &amp; AI Calls
                         </div>
-                        <div className="text-2xl font-bold font-mono-num text-[#FAFAFA]">
+                        <div className="text-2xl font-extrabold font-mono-num text-[#22D3EE]">
                           {formatNumber(overview.systemStatus.telemetry.cacheHits)}
                         </div>
                         <div className="text-xs text-[#A1A1AA] font-mono-num">
@@ -793,13 +1010,13 @@ export function AdminPanelModal({
 
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                       {/* System Health & Storage */}
-                      <section className="rounded-xl bg-[#121216] border border-white/10 p-5 space-y-4">
+                      <section className="rounded-3xl bg-[#131B31] border-2 border-white/15 p-5 space-y-4">
                         <div className="flex items-center justify-between">
-                          <h3 className="text-sm font-semibold text-[#FAFAFA] flex items-center gap-2">
-                            <Database className="w-4 h-4 text-[#06B6D4]" />
-                            Infrastructure & Keys
+                          <h3 className="font-display text-sm font-extrabold text-[#FAFAFA] flex items-center gap-2">
+                            <Database className="w-4 h-4 text-[#22D3EE]" />
+                            Infrastructure &amp; Keys
                           </h3>
-                          <span className="text-xs font-mono-num text-[#A1A1AA]">
+                          <span className="px-2.5 py-0.5 rounded-xl bg-[#080D1A] border border-white/10 text-xs font-mono-num text-[#CBD5E1]">
                             Uptime {formatUptime(overview.systemStatus.uptimeSeconds)}
                           </span>
                         </div>
@@ -807,7 +1024,7 @@ export function AdminPanelModal({
                         <dl className="divide-y divide-white/10 text-xs">
                           <div className="py-2.5 flex items-center justify-between gap-4">
                             <dt className="text-[#A1A1AA]">Database Engine</dt>
-                            <dd className="font-mono-num font-medium text-[#FAFAFA]">
+                            <dd className="font-mono-num font-semibold text-[#FAFAFA]">
                               {overview.systemStatus.storageMode === 'supabase'
                                 ? 'Supabase Postgres (clipfy_state)'
                                 : 'Local JSON (/data/clipfy-db.json)'}
@@ -816,9 +1033,9 @@ export function AdminPanelModal({
                           <div className="py-2.5 flex items-center justify-between gap-4">
                             <dt className="text-[#A1A1AA]">YouTube Data API</dt>
                             <dd
-                              className={`font-mono-num ${
+                              className={`font-mono-num font-semibold ${
                                 overview.systemStatus.hasYoutubeKey
-                                  ? 'text-[#10B981]'
+                                  ? 'text-[#34D399]'
                                   : 'text-[#71717A]'
                               }`}
                             >
@@ -830,9 +1047,9 @@ export function AdminPanelModal({
                           <div className="py-2.5 flex items-center justify-between gap-4">
                             <dt className="text-[#A1A1AA]">Apify Token (TikTok/Reels)</dt>
                             <dd
-                              className={`font-mono-num ${
+                              className={`font-mono-num font-semibold ${
                                 overview.systemStatus.hasApifyToken
-                                  ? 'text-[#10B981]'
+                                  ? 'text-[#34D399]'
                                   : 'text-[#71717A]'
                               }`}
                             >
@@ -842,11 +1059,11 @@ export function AdminPanelModal({
                             </dd>
                           </div>
                           <div className="py-2.5 flex items-center justify-between gap-4">
-                            <dt className="text-[#A1A1AA]">Gemini API</dt>
+                            <dt className="text-[#A1A1AA]">Gemini AI (gemini-3.5-flash-lite)</dt>
                             <dd
-                              className={`font-mono-num ${
+                              className={`font-mono-num font-semibold ${
                                 overview.systemStatus.hasGeminiKey
-                                  ? 'text-[#10B981]'
+                                  ? 'text-[#34D399]'
                                   : 'text-[#71717A]'
                               }`}
                             >
@@ -857,7 +1074,7 @@ export function AdminPanelModal({
                           </div>
                           <div className="py-2.5 flex items-center justify-between gap-4">
                             <dt className="text-[#A1A1AA]">Research Cooldown</dt>
-                            <dd className="font-mono-num text-[#FAFAFA]">
+                            <dd className="font-mono-num font-semibold text-[#FAFAFA]">
                               {overview.systemStatus.researchCooldownSeconds}s
                             </dd>
                           </div>
@@ -865,9 +1082,9 @@ export function AdminPanelModal({
                       </section>
 
                       {/* Quick Maintenance Actions */}
-                      <section className="rounded-xl bg-[#121216] border border-white/10 p-5 space-y-4">
-                        <h3 className="text-sm font-semibold text-[#FAFAFA]">
-                          Quick Operations
+                      <section className="rounded-3xl bg-[#131B31] border-2 border-white/15 p-5 space-y-4">
+                        <h3 className="font-display text-sm font-extrabold text-[#FAFAFA]">
+                          Quick Operations ⚡
                         </h3>
                         <p className="text-xs text-[#A1A1AA]">
                           Run session verification, refresh cached discovery buckets, or jump directly to user and campaign moderation.
@@ -878,12 +1095,12 @@ export function AdminPanelModal({
                             type="button"
                             onClick={handleHealthCheckBots}
                             disabled={checkingBots || !isFullAdmin}
-                            className="px-3.5 py-2.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.09] border border-white/10 text-xs font-medium text-[#FAFAFA] flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                            className="min-h-[44px] px-3.5 py-2.5 rounded-2xl btn-3d-surface text-xs font-bold text-[#FAFAFA] flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
                           >
                             {checkingBots ? (
                               <Loader2 className="w-3.5 h-3.5 animate-spin" />
                             ) : (
-                              <Bot className="w-3.5 h-3.5 text-[#06B6D4]" />
+                              <Bot className="w-3.5 h-3.5 text-[#22D3EE]" />
                             )}
                             Verify All Bot Cookies
                           </button>
@@ -892,12 +1109,12 @@ export function AdminPanelModal({
                             type="button"
                             onClick={() => handleClearCache('videos_only')}
                             disabled={clearingCache || !isFullAdmin}
-                            className="px-3.5 py-2.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.09] border border-white/10 text-xs font-medium text-[#FAFAFA] flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                            className="min-h-[44px] px-3.5 py-2.5 rounded-2xl btn-3d-surface text-xs font-bold text-[#FAFAFA] flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
                           >
                             {clearingCache ? (
                               <Loader2 className="w-3.5 h-3.5 animate-spin" />
                             ) : (
-                              <RefreshCw className="w-3.5 h-3.5 text-[#F59E0B]" />
+                              <RefreshCw className="w-3.5 h-3.5 text-[#FBBF24]" />
                             )}
                             Expire Video Cache
                           </button>
@@ -909,7 +1126,7 @@ export function AdminPanelModal({
                               setShowCreateUser(true);
                             }}
                             disabled={!isFullAdmin}
-                            className="px-3.5 py-2.5 rounded-lg bg-[#06B6D4] hover:bg-[#0891B2] text-[#09090B] text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                            className="min-h-[44px] px-3.5 py-2.5 rounded-2xl btn-3d-cyan text-xs font-extrabold flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
                           >
                             <Plus className="w-3.5 h-3.5" />
                             Create User Account
@@ -918,22 +1135,153 @@ export function AdminPanelModal({
                           <button
                             type="button"
                             onClick={() => setActiveTab('campaigns')}
-                            className="px-3.5 py-2.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.09] border border-white/10 text-xs font-medium text-[#FAFAFA] flex items-center justify-center gap-2 cursor-pointer"
+                            className="min-h-[44px] px-3.5 py-2.5 rounded-2xl btn-3d-surface text-xs font-bold text-[#FAFAFA] flex items-center justify-center gap-2 cursor-pointer"
                           >
-                            <SlidersHorizontal className="w-3.5 h-3.5 text-[#A1A1AA]" />
+                            <SlidersHorizontal className="w-3.5 h-3.5 text-[#A78BFA]" />
                             Inspect Campaigns ({overview.cachedCampaigns.length})
                           </button>
                         </div>
 
                         {overview.systemStatus.trackedClipsSummary && (
-                          <div className="pt-2 border-t border-white/10 flex items-center justify-between text-xs text-[#A1A1AA]">
+                          <div className="pt-2.5 border-t border-white/10 flex items-center justify-between text-xs text-[#A1A1AA]">
                             <span>Tracked Clips Across Creators</span>
-                            <span className="font-mono-num text-[#FAFAFA]">
+                            <span className="font-mono-num font-bold text-[#FAFAFA]">
                               {overview.systemStatus.trackedClipsSummary.totalClips} clips ·{' '}
                               {formatNumber(overview.systemStatus.trackedClipsSummary.totalViews)} views
                             </span>
                           </div>
                         )}
+                      </section>
+                    </div>
+
+                    {/* Live Cookie Health Diagnostics & Global Announcement */}
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                      {/* Live ContentRewards Session Diagnostics */}
+                      <section className="rounded-3xl bg-[#131B31] border-2 border-white/15 p-5 space-y-3.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <h3 className="font-display text-sm font-extrabold text-[#FAFAFA] flex items-center gap-2">
+                            <Cookie className="w-4 h-4 text-[#22D3EE]" />
+                            Live ContentRewards Cookie Health
+                          </h3>
+                          {cookieHealth && (
+                            <span
+                              className={`px-2.5 py-0.5 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1.5 ${
+                                cookieHealth.status === 'healthy'
+                                  ? 'bg-[#34D399]/15 border-[#34D399]/40 text-[#34D399]'
+                                  : cookieHealth.status === 'expiring_blocked'
+                                  ? 'bg-[#FBBF24]/15 border-[#FBBF24]/40 text-[#FBBF24]'
+                                  : 'bg-[#F43F5E]/15 border-[#F43F5E]/40 text-[#F43F5E]'
+                              }`}
+                            >
+                              <span
+                                className={`inline-block w-2 h-2 rounded-full ${
+                                  cookieHealth.status === 'healthy'
+                                    ? 'bg-[#34D399]'
+                                    : cookieHealth.status === 'expiring_blocked'
+                                    ? 'bg-[#FBBF24]'
+                                    : 'bg-[#F43F5E]'
+                                }`}
+                              />
+                              {cookieHealth.status === 'healthy'
+                                ? 'Healthy'
+                                : cookieHealth.status === 'expiring_blocked'
+                                ? 'Expiring / Blocked'
+                                : 'Missing'}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex items-center justify-between gap-3">
+                          <p className="text-xs text-[#A1A1AA]">
+                            {cookieHealth
+                              ? `${cookieHealth.message} (source: ${cookieHealth.source})`
+                              : 'Test live reachability of contentrewards.com with active session cookies.'}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={handleTestCookieHealth}
+                            disabled={testingCookieHealth || !isFullAdmin}
+                            className="min-h-[40px] px-3.5 py-2 rounded-2xl btn-3d-cyan text-xs font-extrabold flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                          >
+                            {testingCookieHealth && (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            )}
+                            <span>Test Cookie Health 🔍</span>
+                          </button>
+                        </div>
+
+                        {isFullAdmin && (
+                          <form onSubmit={handleUpdateQuickCookie} className="flex gap-2 pt-1">
+                            <input
+                              type="text"
+                              value={quickCookieInput}
+                              onChange={(e) => setQuickCookieInput(e.target.value)}
+                              placeholder="Quick override: paste Cookie header or JSON..."
+                              aria-label="Quick update ContentRewards cookie"
+                              className="flex-1 min-h-[44px] px-3.5 py-2 rounded-2xl bg-[#080D1A] border-2 border-white/15 focus:border-[#22D3EE] focus:outline-none text-xs font-mono-num text-[#FAFAFA]"
+                            />
+                            <button
+                              type="submit"
+                              disabled={updatingQuickCookie || !quickCookieInput.trim()}
+                              className="min-h-[44px] px-4 py-2 rounded-2xl btn-3d-emerald disabled:opacity-50 text-xs font-extrabold shrink-0 cursor-pointer whitespace-nowrap"
+                            >
+                              {updatingQuickCookie ? 'Saving...' : 'Update Cookie'}
+                            </button>
+                          </form>
+                        )}
+                      </section>
+
+                      {/* Global Announcement Banner Control */}
+                      <section className="rounded-3xl bg-[#131B31] border-2 border-white/15 p-5 space-y-3.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <h3 className="font-display text-sm font-extrabold text-[#FAFAFA] flex items-center gap-2">
+                            <Megaphone className="w-4 h-4 text-[#22D3EE]" />
+                            Global Announcement Banner
+                          </h3>
+                          {overview.announcement?.message && (
+                            <span className="px-2.5 py-0.5 rounded-xl bg-[#34D399]/15 border border-[#34D399]/35 text-[11px] font-mono-num font-bold text-[#34D399] inline-flex items-center gap-1.5">
+                              <span className="inline-block w-2 h-2 rounded-full bg-[#34D399]" />
+                              Live
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-[#A1A1AA]">
+                          Broadcast a dismissible notice across every clipper&apos;s workspace (e.g., new high-CPM drop or maintenance alert).
+                        </p>
+
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          <input
+                            type="text"
+                            disabled={!isFullAdmin}
+                            value={announcementDraft}
+                            onChange={(e) => setAnnouncementDraft(e.target.value)}
+                            placeholder="e.g. New $2.00 CPM campaign added in Hot Campaigns!"
+                            aria-label="Global announcement message"
+                            className="flex-1 min-h-[44px] px-3.5 py-2 rounded-2xl bg-[#080D1A] border-2 border-white/15 focus:border-[#22D3EE] focus:outline-none text-xs text-[#FAFAFA]"
+                          />
+                          {isFullAdmin && (
+                            <div className="flex items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                disabled={savingAnnouncement || !announcementDraft.trim()}
+                                onClick={() => handleSaveAnnouncement(announcementDraft.trim())}
+                                className="min-h-[44px] px-4 py-2 rounded-2xl btn-3d-cyan disabled:opacity-50 text-xs font-extrabold cursor-pointer whitespace-nowrap"
+                              >
+                                {savingAnnouncement ? 'Saving...' : 'Broadcast Banner 📢'}
+                              </button>
+                              {overview.announcement?.message && (
+                                <button
+                                  type="button"
+                                  disabled={savingAnnouncement}
+                                  onClick={() => handleSaveAnnouncement('')}
+                                  className="min-h-[44px] px-3.5 py-2 rounded-2xl btn-3d-surface text-xs font-bold text-[#F43F5E] cursor-pointer whitespace-nowrap"
+                                >
+                                  Clear
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
                       </section>
                     </div>
                   </div>
@@ -945,14 +1293,14 @@ export function AdminPanelModal({
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div className="flex flex-1 items-center gap-2">
                         <div className="relative flex-1 max-w-sm">
-                          <Search className="w-3.5 h-3.5 text-[#71717A] absolute left-3 top-1/2 -translate-y-1/2" />
+                          <Search className="w-3.5 h-3.5 text-[#71717A] absolute left-3.5 top-1/2 -translate-y-1/2" />
                           <input
                             type="text"
                             value={userSearch}
                             onChange={(e) => setUserSearch(e.target.value)}
                             placeholder="Search name or email..."
                             aria-label="Search users"
-                            className="w-full pl-8 pr-3 py-2 rounded-lg bg-[#121216] border border-white/10 focus:border-[#06B6D4] focus:outline-none text-xs text-[#FAFAFA]"
+                            className="w-full min-h-[42px] pl-9 pr-3 py-2 rounded-2xl bg-[#131B31] border-2 border-white/15 focus:border-[#22D3EE] focus:outline-none text-xs text-[#FAFAFA]"
                           />
                         </div>
                         <select
@@ -963,7 +1311,7 @@ export function AdminPanelModal({
                             )
                           }
                           aria-label="Filter users by role"
-                          className="px-3 py-2 rounded-lg bg-[#121216] border border-white/10 text-xs text-[#FAFAFA] focus:outline-none focus:border-[#06B6D4]"
+                          className="min-h-[42px] px-3 py-2 rounded-2xl bg-[#131B31] border-2 border-white/15 text-xs text-[#FAFAFA] focus:outline-none focus:border-[#22D3EE]"
                         >
                           <option value="all">All Roles</option>
                           <option value="admin">Admins</option>
@@ -976,7 +1324,7 @@ export function AdminPanelModal({
                         <button
                           type="button"
                           onClick={() => setShowCreateUser((v) => !v)}
-                          className="px-3.5 py-2 rounded-lg bg-[#06B6D4] hover:bg-[#0891B2] text-[#09090B] text-xs font-semibold flex items-center gap-1.5 cursor-pointer self-start sm:self-auto"
+                          className="min-h-[42px] px-4 py-2 rounded-2xl btn-3d-cyan text-xs font-extrabold flex items-center gap-1.5 cursor-pointer self-start sm:self-auto"
                         >
                           <Plus className="w-3.5 h-3.5" />
                           {showCreateUser ? 'Close Form' : 'New User'}
@@ -987,10 +1335,10 @@ export function AdminPanelModal({
                     {showCreateUser && isFullAdmin && (
                       <form
                         onSubmit={handleCreateUser}
-                        className="rounded-xl bg-[#121216] border border-[#06B6D4]/30 p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end"
+                        className="rounded-3xl bg-[#131B31] border-2 border-[#22D3EE]/35 p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end animate-pop"
                       >
                         <div className="space-y-1">
-                          <label htmlFor="new-user-name" className="block text-[11px] text-[#A1A1AA]">
+                          <label htmlFor="new-user-name" className="block text-[11px] font-bold text-[#A1A1AA]">
                             Full Name
                           </label>
                           <input
@@ -1000,11 +1348,11 @@ export function AdminPanelModal({
                             value={newUserName}
                             onChange={(e) => setNewUserName(e.target.value)}
                             placeholder="Alex Creator"
-                            className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/10 text-xs text-[#FAFAFA]"
+                            className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-[#080D1A] border-2 border-white/10 text-xs text-[#FAFAFA]"
                           />
                         </div>
                         <div className="space-y-1">
-                          <label htmlFor="new-user-email" className="block text-[11px] text-[#A1A1AA]">
+                          <label htmlFor="new-user-email" className="block text-[11px] font-bold text-[#A1A1AA]">
                             Email
                           </label>
                           <input
@@ -1014,11 +1362,11 @@ export function AdminPanelModal({
                             value={newUserEmail}
                             onChange={(e) => setNewUserEmail(e.target.value)}
                             placeholder="creator@domain.com"
-                            className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/10 text-xs text-[#FAFAFA]"
+                            className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-[#080D1A] border-2 border-white/10 text-xs text-[#FAFAFA]"
                           />
                         </div>
                         <div className="space-y-1">
-                          <label htmlFor="new-user-pw" className="block text-[11px] text-[#A1A1AA]">
+                          <label htmlFor="new-user-pw" className="block text-[11px] font-bold text-[#A1A1AA]">
                             Initial Password
                           </label>
                           <input
@@ -1029,11 +1377,11 @@ export function AdminPanelModal({
                             value={newUserPassword}
                             onChange={(e) => setNewUserPassword(e.target.value)}
                             placeholder="Min 6 chars"
-                            className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/10 text-xs text-[#FAFAFA]"
+                            className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-[#080D1A] border-2 border-white/10 text-xs text-[#FAFAFA]"
                           />
                         </div>
                         <div className="space-y-1">
-                          <label htmlFor="new-user-credits" className="block text-[11px] text-[#A1A1AA]">
+                          <label htmlFor="new-user-credits" className="block text-[11px] font-bold text-[#A1A1AA]">
                             Credits
                           </label>
                           <input
@@ -1041,11 +1389,11 @@ export function AdminPanelModal({
                             type="number"
                             value={newUserCredits}
                             onChange={(e) => setNewUserCredits(e.target.value)}
-                            className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/10 text-xs font-mono-num text-[#FAFAFA]"
+                            className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-[#080D1A] border-2 border-white/10 text-xs font-mono-num text-[#FAFAFA]"
                           />
                         </div>
                         <div className="space-y-1">
-                          <label htmlFor="new-user-role" className="block text-[11px] text-[#A1A1AA]">
+                          <label htmlFor="new-user-role" className="block text-[11px] font-bold text-[#A1A1AA]">
                             Role
                           </label>
                           <select
@@ -1056,7 +1404,7 @@ export function AdminPanelModal({
                                 e.target.value as 'creator' | 'moderator' | 'admin'
                               )
                             }
-                            className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/10 text-xs text-[#FAFAFA]"
+                            className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-[#080D1A] border-2 border-white/10 text-xs text-[#FAFAFA]"
                           >
                             <option value="creator">Creator</option>
                             <option value="moderator">Moderator</option>
@@ -1066,23 +1414,23 @@ export function AdminPanelModal({
                         <button
                           type="submit"
                           disabled={creatingUser}
-                          className="px-4 py-2 rounded-lg bg-[#06B6D4] hover:bg-[#0891B2] disabled:opacity-50 text-[#09090B] text-xs font-semibold cursor-pointer"
+                          className="min-h-[42px] px-4 py-2 rounded-xl btn-3d-cyan disabled:opacity-50 text-xs font-extrabold cursor-pointer"
                         >
                           {creatingUser ? 'Creating...' : 'Create Account'}
                         </button>
                       </form>
                     )}
 
-                    <div className="rounded-xl bg-[#121216] border border-white/10 overflow-hidden">
+                    <div className="rounded-3xl bg-[#131B31] border-2 border-white/15 overflow-hidden">
                       <div className="overflow-x-auto">
                         <table className="w-full text-left border-collapse text-xs">
                           <thead>
-                            <tr className="border-b border-white/10 text-[11px] uppercase tracking-wider text-[#71717A] bg-[#09090B]/60">
-                              <th className="py-3 px-4 font-medium">Account</th>
-                              <th className="py-3 px-4 font-medium">Role</th>
-                              <th className="py-3 px-4 font-medium">Credits</th>
-                              <th className="py-3 px-4 font-medium">CR Session</th>
-                              <th className="py-3 px-4 font-medium">Actions</th>
+                            <tr className="border-b border-white/10 text-[11px] uppercase tracking-wider text-[#A1A1AA] bg-[#080D1A]/80">
+                              <th className="py-3 px-4 font-bold">Account</th>
+                              <th className="py-3 px-4 font-bold">Role &amp; Plan</th>
+                              <th className="py-3 px-4 font-bold">Credits &amp; Usage</th>
+                              <th className="py-3 px-4 font-bold">Status &amp; Session</th>
+                              <th className="py-3 px-4 font-bold">Actions</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-white/10">
@@ -1095,6 +1443,7 @@ export function AdminPanelModal({
                               const draft = creditDrafts[u.id] || { delta: '25', note: '' };
                               const isSelf = u.id === currentUser.id;
                               const isBusy = busyUserId === u.id;
+                              const planTier = u.planTier === 'pro' ? 'pro' : 'free';
 
                               return (
                                 <tr key={u.id} className="hover:bg-white/[0.02]">
@@ -1106,7 +1455,7 @@ export function AdminPanelModal({
                                       {formatNumber(u.totalSpentCredits)}
                                     </div>
                                   </td>
-                                  <td className="py-3.5 px-4 align-top">
+                                  <td className="py-3.5 px-4 align-top space-y-2">
                                     {isFullAdmin ? (
                                       <select
                                         value={roleValue}
@@ -1127,11 +1476,40 @@ export function AdminPanelModal({
                                     ) : (
                                       <span className="capitalize text-[#FAFAFA]">{roleValue}</span>
                                     )}
+
+                                    <div>
+                                      {isFullAdmin ? (
+                                        <button
+                                          type="button"
+                                          disabled={isBusy}
+                                          onClick={() =>
+                                            handleManageUser(u.id, {
+                                              planTier: planTier === 'pro' ? 'free' : 'pro',
+                                            })
+                                          }
+                                          className={`px-2 py-0.5 rounded border text-[11px] font-mono-num uppercase cursor-pointer ${
+                                            planTier === 'pro'
+                                              ? 'bg-[#06B6D4]/15 border-[#06B6D4]/40 text-[#06B6D4]'
+                                              : 'bg-white/[0.04] border-white/10 text-[#A1A1AA]'
+                                          }`}
+                                          title="Click to toggle Free / Pro tier"
+                                        >
+                                          Plan: {planTier}
+                                        </button>
+                                      ) : (
+                                        <span className="text-[11px] font-mono-num uppercase text-[#A1A1AA]">
+                                          {planTier}
+                                        </span>
+                                      )}
+                                    </div>
                                   </td>
                                   <td className="py-3.5 px-4 align-top space-y-2">
                                     <div className="font-mono-num font-semibold text-sm text-[#FAFAFA] flex items-center gap-1.5">
                                       <Coins className="w-3.5 h-3.5 text-[#06B6D4]" />
                                       {formatNumber(u.credits)}
+                                    </div>
+                                    <div className="text-[11px] font-mono-num text-[#A1A1AA]">
+                                      {u.campaignsAnalyzedCount ?? 0} analyzed · {u.savedClipsCount ?? 0} clips
                                     </div>
                                     {isFullAdmin && (
                                       <div className="flex items-center gap-1.5 flex-wrap">
@@ -1166,26 +1544,68 @@ export function AdminPanelModal({
                                       </div>
                                     )}
                                   </td>
-                                  <td className="py-3.5 px-4 align-top">
-                                    <span
-                                      className={
+                                  <td className="py-3.5 px-4 align-top space-y-1.5">
+                                    <div>
+                                      <span
+                                        className={`px-2 py-0.5 rounded border text-[11px] font-semibold ${
+                                          u.suspended
+                                            ? 'bg-[#F43F5E]/15 border-[#F43F5E]/35 text-[#F43F5E]'
+                                            : 'bg-[#10B981]/12 border-[#10B981]/30 text-[#10B981]'
+                                        }`}
+                                      >
+                                        {u.suspended ? 'Suspended' : 'Active'}
+                                      </span>
+                                    </div>
+                                    <div
+                                      className={`text-[11px] ${
                                         u.personalCrStatus === 'connected'
                                           ? 'text-[#10B981]'
                                           : u.personalCrStatus === 'expired'
                                           ? 'text-[#F59E0B]'
                                           : 'text-[#71717A]'
-                                      }
+                                      }`}
                                     >
+                                      CR:{' '}
                                       {u.personalCrStatus === 'connected'
                                         ? 'Connected'
                                         : u.personalCrStatus === 'expired'
                                         ? 'Expired'
                                         : 'Not Connected'}
-                                    </span>
+                                    </div>
                                   </td>
                                   <td className="py-3.5 px-4 align-top space-y-2">
                                     {isFullAdmin ? (
                                       <div className="flex flex-col gap-1.5 items-start">
+                                        {!isSelf && (
+                                          <button
+                                            type="button"
+                                            disabled={isBusy}
+                                            onClick={() =>
+                                              handleManageUser(u.id, {
+                                                suspended: !u.suspended,
+                                              })
+                                            }
+                                            className={`inline-flex items-center gap-1 hover:underline cursor-pointer ${
+                                              u.suspended ? 'text-[#10B981]' : 'text-[#F59E0B]'
+                                            }`}
+                                          >
+                                            <Ban className="w-3 h-3" />
+                                            <span>{u.suspended ? 'Activate' : 'Suspend'}</span>
+                                          </button>
+                                        )}
+
+                                        <button
+                                          type="button"
+                                          disabled={isBusy}
+                                          onClick={() =>
+                                            handleManageUser(u.id, { resetUsage: true })
+                                          }
+                                          className="inline-flex items-center gap-1 text-[#A1A1AA] hover:text-[#FAFAFA] hover:underline cursor-pointer"
+                                        >
+                                          <RotateCcw className="w-3 h-3" />
+                                          <span>Reset Usage</span>
+                                        </button>
+
                                         {passwordDraftUserId === u.id ? (
                                           <div className="flex items-center gap-1.5">
                                             <input
@@ -1279,10 +1699,10 @@ export function AdminPanelModal({
                 {/* BOT POOL & SESSIONS TAB */}
                 {activeTab === 'bots' && (
                   <div className="space-y-6">
-                    <div className="rounded-xl bg-[#121216] border border-white/10 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="rounded-3xl bg-[#131B31] border-2 border-white/15 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                       <div className="space-y-1">
-                        <h3 className="text-sm font-semibold text-[#FAFAFA]">
-                          Content Rewards Auto-Join & Bot Pool
+                        <h3 className="font-display text-sm font-extrabold text-[#FAFAFA]">
+                          Content Rewards Auto-Join &amp; Bot Pool 🤖
                         </h3>
                         <p className="text-xs text-[#A1A1AA]">
                           Shared bot cookies bypass &ldquo;Join Campaign&rdquo; gates cleanly across all workspace searches.
@@ -1293,10 +1713,10 @@ export function AdminPanelModal({
                           type="button"
                           onClick={handleToggleAutoJoin}
                           disabled={togglingAutoJoin || !isFullAdmin}
-                          className={`px-3.5 py-2 rounded-lg border text-xs font-medium cursor-pointer disabled:opacity-50 ${
+                          className={`min-h-[42px] px-4 py-2 rounded-2xl border-2 text-xs font-bold cursor-pointer disabled:opacity-50 ${
                             overview.systemStatus.auto_join_enabled
-                              ? 'bg-[#10B981]/15 border-[#10B981]/30 text-[#10B981]'
-                              : 'bg-white/[0.04] border-white/10 text-[#A1A1AA]'
+                              ? 'bg-[#34D399]/15 border-[#34D399]/40 text-[#34D399]'
+                              : 'bg-[#080D1A] border-white/15 text-[#A1A1AA]'
                           }`}
                         >
                           Auto-Join:{' '}
@@ -1306,7 +1726,7 @@ export function AdminPanelModal({
                           type="button"
                           onClick={handleHealthCheckBots}
                           disabled={checkingBots || !isFullAdmin}
-                          className="px-3.5 py-2 rounded-lg bg-[#06B6D4] hover:bg-[#0891B2] disabled:opacity-50 text-[#09090B] text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                          className="min-h-[42px] px-4 py-2 rounded-2xl btn-3d-cyan disabled:opacity-50 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
                         >
                           {checkingBots && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                           Run Health Check
@@ -1317,9 +1737,9 @@ export function AdminPanelModal({
                     {isFullAdmin && (
                       <form
                         onSubmit={handleAddBot}
-                        className="rounded-xl bg-[#121216] border border-white/10 p-5 space-y-3"
+                        className="rounded-3xl bg-[#131B31] border-2 border-white/15 p-5 space-y-3"
                       >
-                        <h4 className="text-xs font-semibold uppercase tracking-wider text-[#A1A1AA]">
+                        <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#A1A1AA]">
                           Add Shared Bot Session
                         </h4>
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -1329,7 +1749,7 @@ export function AdminPanelModal({
                             onChange={(e) => setBotLabel(e.target.value)}
                             placeholder="Label (e.g. Primary Scraper #2)"
                             aria-label="Bot label"
-                            className="px-3 py-2 rounded-lg bg-[#09090B] border border-white/10 text-xs text-[#FAFAFA]"
+                            className="min-h-[44px] px-3.5 py-2 rounded-2xl bg-[#080D1A] border-2 border-white/15 focus:border-[#22D3EE] focus:outline-none text-xs text-[#FAFAFA]"
                           />
                           <div className="sm:col-span-2 flex gap-2">
                             <input
@@ -1339,12 +1759,12 @@ export function AdminPanelModal({
                               onChange={(e) => setBotRawCookies(e.target.value)}
                               placeholder="Paste Cookie-Editor JSON export or raw Cookie header..."
                               aria-label="Bot raw cookies"
-                              className="flex-1 px-3 py-2 rounded-lg bg-[#09090B] border border-white/10 text-xs font-mono-num text-[#FAFAFA]"
+                              className="flex-1 min-h-[44px] px-3.5 py-2 rounded-2xl bg-[#080D1A] border-2 border-white/15 focus:border-[#22D3EE] focus:outline-none text-xs font-mono-num text-[#FAFAFA]"
                             />
                             <button
                               type="submit"
                               disabled={addingBot || !botRawCookies.trim()}
-                              className="px-4 py-2 rounded-lg bg-[#06B6D4] hover:bg-[#0891B2] disabled:opacity-50 text-[#09090B] text-xs font-semibold shrink-0 cursor-pointer"
+                              className="min-h-[44px] px-4 py-2 rounded-2xl btn-3d-cyan disabled:opacity-50 text-xs font-extrabold shrink-0 cursor-pointer"
                             >
                               {addingBot ? 'Verifying...' : 'Verify & Add'}
                             </button>
@@ -1353,7 +1773,7 @@ export function AdminPanelModal({
                       </form>
                     )}
 
-                    <div className="rounded-xl bg-[#121216] border border-white/10 divide-y divide-white/10">
+                    <div className="rounded-3xl bg-[#131B31] border-2 border-white/15 divide-y divide-white/10 overflow-hidden">
                       {overview.botPool.length === 0 ? (
                         <div className="p-8 text-center text-xs text-[#71717A]">
                           No shared bots saved in pool yet. Environment cookie (`CONTENTREWARDS_COOKIE`) status:{' '}
@@ -1367,18 +1787,27 @@ export function AdminPanelModal({
                           >
                             <div className="space-y-1 min-w-0">
                               <div className="flex items-center gap-2.5">
-                                <span className="text-sm font-semibold text-[#FAFAFA]">
+                                <span className="text-sm font-bold text-[#FAFAFA]">
                                   {bot.label}
                                 </span>
                                 <span
-                                  className={`text-xs font-medium ${
+                                  className={`text-xs font-bold inline-flex items-center gap-1.5 ${
                                     bot.status === 'active'
-                                      ? 'text-[#10B981]'
+                                      ? 'text-[#34D399]'
                                       : bot.status === 'rate_limited'
-                                      ? 'text-[#F59E0B]'
+                                      ? 'text-[#FBBF24]'
                                       : 'text-[#F43F5E]'
                                   }`}
                                 >
+                                  <span
+                                    className={`inline-block w-2 h-2 rounded-full ${
+                                      bot.status === 'active'
+                                        ? 'bg-[#34D399]'
+                                        : bot.status === 'rate_limited'
+                                        ? 'bg-[#FBBF24]'
+                                        : 'bg-[#F43F5E]'
+                                    }`}
+                                  />
                                   {bot.status === 'active'
                                     ? 'Active'
                                     : bot.status === 'rate_limited'
@@ -1399,7 +1828,7 @@ export function AdminPanelModal({
                               <button
                                 type="button"
                                 onClick={() => handleDeleteBot(bot.id)}
-                                className="px-3 py-1.5 rounded-lg bg-white/[0.04] hover:bg-[#F43F5E]/15 border border-white/10 hover:border-[#F43F5E]/30 text-xs text-[#F43F5E] flex items-center gap-1.5 self-start sm:self-auto cursor-pointer"
+                                className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white/[0.04] hover:bg-[#F43F5E]/20 border border-white/15 hover:border-[#F43F5E]/40 text-xs font-bold text-[#F43F5E] flex items-center gap-1.5 self-start sm:self-auto cursor-pointer"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                                 Remove
@@ -1417,11 +1846,11 @@ export function AdminPanelModal({
                   <div className="space-y-6">
                     <form
                       onSubmit={handleSaveIntegrations}
-                      className="rounded-xl bg-[#121216] border border-white/10 p-5 space-y-4"
+                      className="rounded-3xl bg-[#131B31] border-2 border-white/15 p-5 space-y-4"
                     >
                       <div>
-                        <h3 className="text-sm font-semibold text-[#FAFAFA]">
-                          Encrypted Vault API Keys & Runtime Limits
+                        <h3 className="font-display text-sm font-extrabold text-[#FAFAFA]">
+                          Encrypted Vault API Keys &amp; Runtime Limits 🔐
                         </h3>
                         <p className="text-xs text-[#A1A1AA] mt-0.5">
                           Keys are encrypted at rest with AES-256-GCM (`CLIPFY_VAULT_SECRET`). Leave blank to preserve current key.
@@ -1431,14 +1860,14 @@ export function AdminPanelModal({
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div className="space-y-1.5">
                           <div className="flex items-center justify-between text-xs">
-                            <label htmlFor="admin-yt-key" className="text-[#A1A1AA] font-medium">
+                            <label htmlFor="admin-yt-key" className="text-[#A1A1AA] font-bold">
                               YouTube Data API Key
                             </label>
                             <div className="flex items-center gap-2 font-mono-num">
                               <span
                                 className={
                                   overview.systemStatus.hasYoutubeKey
-                                    ? 'text-[#10B981]'
+                                    ? 'text-[#34D399]'
                                     : 'text-[#71717A]'
                                 }
                               >
@@ -1464,20 +1893,20 @@ export function AdminPanelModal({
                             value={ytKeyInput}
                             onChange={(e) => setYtKeyInput(e.target.value)}
                             placeholder="AIza..."
-                            className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/10 text-xs font-mono-num text-[#FAFAFA]"
+                            className="w-full min-h-[42px] px-3.5 py-2 rounded-2xl bg-[#080D1A] border-2 border-white/15 text-xs font-mono-num text-[#FAFAFA]"
                           />
                         </div>
 
                         <div className="space-y-1.5">
                           <div className="flex items-center justify-between text-xs">
-                            <label htmlFor="admin-apify-key" className="text-[#A1A1AA] font-medium">
+                            <label htmlFor="admin-apify-key" className="text-[#A1A1AA] font-bold">
                               Apify API Token
                             </label>
                             <div className="flex items-center gap-2 font-mono-num">
                               <span
                                 className={
                                   overview.systemStatus.hasApifyToken
-                                    ? 'text-[#10B981]'
+                                    ? 'text-[#34D399]'
                                     : 'text-[#71717A]'
                                 }
                               >
@@ -1503,20 +1932,20 @@ export function AdminPanelModal({
                             value={apifyTokenInput}
                             onChange={(e) => setApifyTokenInput(e.target.value)}
                             placeholder="apify_api_..."
-                            className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/10 text-xs font-mono-num text-[#FAFAFA]"
+                            className="w-full min-h-[42px] px-3.5 py-2 rounded-2xl bg-[#080D1A] border-2 border-white/15 text-xs font-mono-num text-[#FAFAFA]"
                           />
                         </div>
 
                         <div className="space-y-1.5">
                           <div className="flex items-center justify-between text-xs">
-                            <label htmlFor="admin-gemini-key" className="text-[#A1A1AA] font-medium">
+                            <label htmlFor="admin-gemini-key" className="text-[#A1A1AA] font-bold">
                               Gemini API Key
                             </label>
                             <div className="flex items-center gap-2 font-mono-num">
                               <span
                                 className={
                                   overview.systemStatus.hasGeminiKey
-                                    ? 'text-[#10B981]'
+                                    ? 'text-[#34D399]'
                                     : 'text-[#71717A]'
                                 }
                               >
@@ -1542,13 +1971,13 @@ export function AdminPanelModal({
                             value={geminiKeyInput}
                             onChange={(e) => setGeminiKeyInput(e.target.value)}
                             placeholder="AIza..."
-                            className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/10 text-xs font-mono-num text-[#FAFAFA]"
+                            className="w-full min-h-[42px] px-3.5 py-2 rounded-2xl bg-[#080D1A] border-2 border-white/15 text-xs font-mono-num text-[#FAFAFA]"
                           />
                         </div>
 
                         <div className="grid grid-cols-2 gap-3">
                           <div className="space-y-1.5">
-                            <label htmlFor="admin-actor-id" className="block text-xs text-[#A1A1AA] font-medium">
+                            <label htmlFor="admin-actor-id" className="block text-xs text-[#A1A1AA] font-bold">
                               Apify MP4 Actor ID
                             </label>
                             <input
@@ -1557,11 +1986,11 @@ export function AdminPanelModal({
                               disabled={!isFullAdmin}
                               value={apifyActorInput}
                               onChange={(e) => setApifyActorInput(e.target.value)}
-                              className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/10 text-xs font-mono-num text-[#FAFAFA]"
+                              className="w-full min-h-[42px] px-3 py-2 rounded-2xl bg-[#080D1A] border-2 border-white/15 text-xs font-mono-num text-[#FAFAFA]"
                             />
                           </div>
                           <div className="space-y-1.5">
-                            <label htmlFor="admin-cooldown" className="block text-xs text-[#A1A1AA] font-medium">
+                            <label htmlFor="admin-cooldown" className="block text-xs text-[#A1A1AA] font-bold">
                               Cooldown (0-300s)
                             </label>
                             <input
@@ -1572,7 +2001,7 @@ export function AdminPanelModal({
                               disabled={!isFullAdmin}
                               value={cooldownInput}
                               onChange={(e) => setCooldownInput(e.target.value)}
-                              className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/10 text-xs font-mono-num text-[#FAFAFA]"
+                              className="w-full min-h-[42px] px-3 py-2 rounded-2xl bg-[#080D1A] border-2 border-white/15 text-xs font-mono-num text-[#FAFAFA]"
                             />
                           </div>
                         </div>
@@ -1583,20 +2012,20 @@ export function AdminPanelModal({
                           <button
                             type="submit"
                             disabled={savingIntegrations}
-                            className="px-4 py-2 rounded-lg bg-[#06B6D4] hover:bg-[#0891B2] disabled:opacity-50 text-[#09090B] text-xs font-semibold cursor-pointer flex items-center gap-1.5"
+                            className="min-h-[44px] px-5 py-2 rounded-2xl btn-3d-cyan disabled:opacity-50 text-xs font-extrabold cursor-pointer flex items-center gap-1.5"
                           >
                             {savingIntegrations && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                            Save Integrations & Limits
+                            Save Integrations &amp; Limits
                           </button>
                         </div>
                       )}
                     </form>
 
                     {/* Global Cache Control */}
-                    <section className="rounded-xl bg-[#121216] border border-white/10 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <section className="rounded-3xl bg-[#131B31] border-2 border-white/15 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                       <div className="space-y-1">
-                        <h3 className="text-sm font-semibold text-[#FAFAFA]">
-                          Campaign & Top 5 Video Cache Control
+                        <h3 className="font-display text-sm font-extrabold text-[#FAFAFA]">
+                          Campaign &amp; Top 5 Video Cache Control
                         </h3>
                         <p className="text-xs text-[#A1A1AA]">
                           Expire video caches to force fresh live scrapes, or purge all stored campaign briefs.
@@ -1608,7 +2037,7 @@ export function AdminPanelModal({
                             type="button"
                             disabled={clearingCache}
                             onClick={() => handleClearCache('videos_only')}
-                            className="px-3.5 py-2 rounded-lg bg-white/[0.05] hover:bg-white/[0.09] border border-white/10 text-xs font-medium text-[#FAFAFA] cursor-pointer"
+                            className="min-h-[42px] px-4 py-2 rounded-2xl btn-3d-surface text-xs font-bold text-[#FAFAFA] cursor-pointer"
                           >
                             Expire Video Buckets
                           </button>
@@ -1618,7 +2047,7 @@ export function AdminPanelModal({
                                 type="button"
                                 disabled={clearingCache}
                                 onClick={() => handleClearCache('all')}
-                                className="px-3.5 py-2 rounded-lg bg-[#F43F5E] text-white text-xs font-semibold cursor-pointer"
+                                className="min-h-[42px] px-4 py-2 rounded-2xl bg-[#F43F5E] text-white text-xs font-extrabold cursor-pointer"
                               >
                                 Confirm Purge All
                               </button>
@@ -1634,7 +2063,7 @@ export function AdminPanelModal({
                             <button
                               type="button"
                               onClick={() => setConfirmPurgeAllCache(true)}
-                              className="px-3.5 py-2 rounded-lg bg-[#F43F5E]/15 hover:bg-[#F43F5E]/25 border border-[#F43F5E]/30 text-xs font-medium text-[#F43F5E] cursor-pointer"
+                              className="min-h-[42px] px-4 py-2 rounded-2xl bg-[#F43F5E]/15 hover:bg-[#F43F5E]/25 border-2 border-[#F43F5E]/35 text-xs font-bold text-[#F43F5E] cursor-pointer"
                             >
                               Purge All Cached Campaigns
                             </button>
@@ -1648,16 +2077,161 @@ export function AdminPanelModal({
                 {/* CAMPAIGNS & OVERRIDES TAB */}
                 {activeTab === 'campaigns' && (
                   <div className="space-y-5">
+                    {/* Featured Campaigns Manager ("Hot Campaigns") */}
+                    <section className="rounded-3xl bg-[#131B31] border-2 border-white/15 p-5 space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="space-y-0.5">
+                          <h3 className="font-display text-sm font-extrabold text-[#FAFAFA] flex items-center gap-2">
+                            <Flame className="w-4 h-4 text-[#FBBF24]" />
+                            Featured Campaigns (&ldquo;Hot Campaigns&rdquo; Strip)
+                          </h3>
+                          <p className="text-xs text-[#A1A1AA]">
+                            Pin high-CPM campaigns so clippers can analyze them in 1 tap from their workspace.
+                          </p>
+                        </div>
+                        {editingFeaturedId && (
+                          <button
+                            type="button"
+                            onClick={resetFeaturedForm}
+                            className="text-xs text-[#A1A1AA] hover:text-[#FAFAFA] cursor-pointer"
+                          >
+                            Cancel Edit
+                          </button>
+                        )}
+                      </div>
+
+                      {isFullAdmin && (
+                        <form
+                          onSubmit={handleSaveFeaturedCampaign}
+                          className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end"
+                        >
+                          <div className="md:col-span-3 space-y-1">
+                            <label htmlFor="feat-title" className="block text-[11px] font-bold text-[#A1A1AA]">
+                              Campaign Name
+                            </label>
+                            <input
+                              id="feat-title"
+                              type="text"
+                              required
+                              value={featuredTitle}
+                              onChange={(e) => setFeaturedTitle(e.target.value)}
+                              placeholder="ForgeGUI Showcase"
+                              className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-[#080D1A] border-2 border-white/15 text-xs text-[#FAFAFA]"
+                            />
+                          </div>
+                          <div className="md:col-span-4 space-y-1">
+                            <label htmlFor="feat-url" className="block text-[11px] font-bold text-[#A1A1AA]">
+                              Content Rewards URL
+                            </label>
+                            <input
+                              id="feat-url"
+                              type="url"
+                              required
+                              value={featuredUrl}
+                              onChange={(e) => setFeaturedUrl(e.target.value)}
+                              placeholder="https://contentrewards.com/c/campaigns/..."
+                              className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-[#080D1A] border-2 border-white/15 text-xs text-[#FAFAFA]"
+                            />
+                          </div>
+                          <div className="md:col-span-2 space-y-1">
+                            <label htmlFor="feat-cpm" className="block text-[11px] font-bold text-[#A1A1AA]">
+                              CPM Badge
+                            </label>
+                            <input
+                              id="feat-cpm"
+                              type="text"
+                              value={featuredCpm}
+                              onChange={(e) => setFeaturedCpm(e.target.value)}
+                              placeholder="$1.50 CPM"
+                              className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-[#080D1A] border-2 border-white/15 text-xs font-mono-num text-[#FAFAFA]"
+                            />
+                          </div>
+                          <div className="md:col-span-2 space-y-1">
+                            <label htmlFor="feat-tag" className="block text-[11px] font-bold text-[#A1A1AA]">
+                              Tag
+                            </label>
+                            <input
+                              id="feat-tag"
+                              type="text"
+                              value={featuredTag}
+                              onChange={(e) => setFeaturedTag(e.target.value)}
+                              placeholder="Hot"
+                              className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-[#080D1A] border-2 border-white/15 text-xs text-[#FAFAFA]"
+                            />
+                          </div>
+                          <div className="md:col-span-1">
+                            <button
+                              type="submit"
+                              disabled={savingFeatured}
+                              className="w-full min-h-[42px] px-3 py-2 rounded-xl btn-3d-cyan disabled:opacity-50 text-xs font-extrabold cursor-pointer whitespace-nowrap"
+                            >
+                              {savingFeatured ? '...' : editingFeaturedId ? 'Save' : 'Add'}
+                            </button>
+                          </div>
+                        </form>
+                      )}
+
+                      <div className="divide-y divide-white/10 rounded-2xl border-2 border-white/10 bg-[#080D1A]">
+                        {(overview.featuredCampaigns || []).length === 0 ? (
+                          <div className="p-4 text-xs text-[#71717A]">
+                            No featured campaigns pinned yet.
+                          </div>
+                        ) : (
+                          (overview.featuredCampaigns || []).map((item) => (
+                            <div
+                              key={item.id}
+                              className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                            >
+                              <div className="min-w-0 space-y-0.5">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="font-bold text-[#FAFAFA]">{item.title}</span>
+                                  {item.cpmBadge && (
+                                    <span className="font-mono-num font-bold text-[#34D399]">{item.cpmBadge}</span>
+                                  )}
+                                  {item.tag && (
+                                    <span className="px-2 py-0.5 rounded-lg bg-[#22D3EE]/15 text-[10px] font-bold text-[#22D3EE]">
+                                      {item.tag}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[11px] font-mono-num text-[#71717A] truncate">
+                                  {item.url}
+                                </div>
+                              </div>
+                              {isFullAdmin && (
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => startEditFeatured(item)}
+                                    className="px-3 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-xs font-bold text-[#FAFAFA] cursor-pointer"
+                                  >
+                                    Edit
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteFeatured(item.id)}
+                                    className="px-3 py-1.5 rounded-xl bg-[#F43F5E]/15 hover:bg-[#F43F5E]/25 border border-[#F43F5E]/35 text-xs font-bold text-[#F43F5E] cursor-pointer"
+                                  >
+                                    Remove
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </section>
+
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div className="relative flex-1 max-w-md">
-                        <Search className="w-3.5 h-3.5 text-[#71717A] absolute left-3 top-1/2 -translate-y-1/2" />
+                        <Search className="w-3.5 h-3.5 text-[#71717A] absolute left-3.5 top-1/2 -translate-y-1/2" />
                         <input
                           type="text"
                           value={campaignSearch}
                           onChange={(e) => setCampaignSearch(e.target.value)}
                           placeholder="Filter cached campaigns by title, slug, or hashtag..."
                           aria-label="Search cached campaigns"
-                          className="w-full pl-8 pr-3 py-2 rounded-lg bg-[#121216] border border-white/10 focus:border-[#06B6D4] focus:outline-none text-xs text-[#FAFAFA]"
+                          className="w-full min-h-[42px] pl-9 pr-3 py-2 rounded-2xl bg-[#131B31] border-2 border-white/15 focus:border-[#22D3EE] focus:outline-none text-xs text-[#FAFAFA]"
                         />
                       </div>
                       <div className="text-xs font-mono-num text-[#A1A1AA]">
@@ -1668,10 +2242,10 @@ export function AdminPanelModal({
                     {editingCampaign && (
                       <form
                         onSubmit={handleSaveCampaignOverride}
-                        className="rounded-xl bg-[#121216] border border-[#06B6D4]/30 p-5 space-y-4"
+                        className="rounded-3xl bg-[#131B31] border-2 border-[#22D3EE]/40 p-5 space-y-4 animate-pop"
                       >
                         <div className="flex items-center justify-between">
-                          <h4 className="text-sm font-semibold text-[#FAFAFA]">
+                          <h4 className="font-display text-sm font-extrabold text-[#FAFAFA]">
                             Override Brief: {editingCampaign.title}
                           </h4>
                           <button
@@ -1685,7 +2259,7 @@ export function AdminPanelModal({
 
                         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                           <div className="space-y-1">
-                            <label htmlFor="ov-tags" className="block text-[11px] text-[#A1A1AA]">
+                            <label htmlFor="ov-tags" className="block text-[11px] font-bold text-[#A1A1AA]">
                               Mandatory Hashtags (comma separated)
                             </label>
                             <input
@@ -1693,11 +2267,11 @@ export function AdminPanelModal({
                               type="text"
                               value={overrideHashtags}
                               onChange={(e) => setOverrideHashtags(e.target.value)}
-                              className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/10 text-xs font-mono-num text-[#FAFAFA]"
+                              className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-[#080D1A] border-2 border-white/15 text-xs font-mono-num text-[#FAFAFA]"
                             />
                           </div>
                           <div className="space-y-1">
-                            <label htmlFor="ov-status" className="block text-[11px] text-[#A1A1AA]">
+                            <label htmlFor="ov-status" className="block text-[11px] font-bold text-[#A1A1AA]">
                               Admin Budget Status Label
                             </label>
                             <input
@@ -1706,11 +2280,11 @@ export function AdminPanelModal({
                               value={overrideBudgetStatus}
                               onChange={(e) => setOverrideBudgetStatus(e.target.value)}
                               placeholder="Active / High Budget"
-                              className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/10 text-xs text-[#FAFAFA]"
+                              className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-[#080D1A] border-2 border-white/15 text-xs text-[#FAFAFA]"
                             />
                           </div>
                           <div className="space-y-1">
-                            <label htmlFor="ov-note" className="block text-[11px] text-[#A1A1AA]">
+                            <label htmlFor="ov-note" className="block text-[11px] font-bold text-[#A1A1AA]">
                               Admin Pinned Note
                             </label>
                             <input
@@ -1719,11 +2293,11 @@ export function AdminPanelModal({
                               value={overrideNote}
                               onChange={(e) => setOverrideNote(e.target.value)}
                               placeholder="Pinned verification guidance..."
-                              className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/10 text-xs text-[#FAFAFA]"
+                              className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-[#080D1A] border-2 border-white/15 text-xs text-[#FAFAFA]"
                             />
                           </div>
                           <div className="space-y-1">
-                            <label htmlFor="ov-budget" className="block text-[11px] text-[#A1A1AA]">
+                            <label htmlFor="ov-budget" className="block text-[11px] font-bold text-[#A1A1AA]">
                               Budget Remaining ($)
                             </label>
                             <input
@@ -1731,11 +2305,11 @@ export function AdminPanelModal({
                               type="number"
                               value={overrideBudget}
                               onChange={(e) => setOverrideBudget(e.target.value)}
-                              className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/10 text-xs font-mono-num text-[#FAFAFA]"
+                              className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-[#080D1A] border-2 border-white/15 text-xs font-mono-num text-[#FAFAFA]"
                             />
                           </div>
                           <div className="space-y-1">
-                            <label htmlFor="ov-pct" className="block text-[11px] text-[#A1A1AA]">
+                            <label htmlFor="ov-pct" className="block text-[11px] font-bold text-[#A1A1AA]">
                               Budget Remaining (%)
                             </label>
                             <input
@@ -1743,12 +2317,12 @@ export function AdminPanelModal({
                               type="number"
                               value={overrideBudgetPct}
                               onChange={(e) => setOverrideBudgetPct(e.target.value)}
-                              className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/10 text-xs font-mono-num text-[#FAFAFA]"
+                              className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-[#080D1A] border-2 border-white/15 text-xs font-mono-num text-[#FAFAFA]"
                             />
                           </div>
                           <div className="grid grid-cols-2 gap-2">
                             <div className="space-y-1">
-                              <label htmlFor="ov-cpm" className="block text-[11px] text-[#A1A1AA]">
+                              <label htmlFor="ov-cpm" className="block text-[11px] font-bold text-[#A1A1AA]">
                                 CPM ($)
                               </label>
                               <input
@@ -1757,11 +2331,11 @@ export function AdminPanelModal({
                                 step="0.05"
                                 value={overrideCpm}
                                 onChange={(e) => setOverrideCpm(e.target.value)}
-                                className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/10 text-xs font-mono-num text-[#FAFAFA]"
+                                className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-[#080D1A] border-2 border-white/15 text-xs font-mono-num text-[#FAFAFA]"
                               />
                             </div>
                             <div className="space-y-1">
-                              <label htmlFor="ov-max" className="block text-[11px] text-[#A1A1AA]">
+                              <label htmlFor="ov-max" className="block text-[11px] font-bold text-[#A1A1AA]">
                                 Max/Clip ($)
                               </label>
                               <input
@@ -1769,7 +2343,7 @@ export function AdminPanelModal({
                                 type="number"
                                 value={overrideMaxPayout}
                                 onChange={(e) => setOverrideMaxPayout(e.target.value)}
-                                className="w-full px-3 py-2 rounded-lg bg-[#09090B] border border-white/10 text-xs font-mono-num text-[#FAFAFA]"
+                                className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-[#080D1A] border-2 border-white/15 text-xs font-mono-num text-[#FAFAFA]"
                               />
                             </div>
                           </div>
@@ -1779,7 +2353,7 @@ export function AdminPanelModal({
                           <button
                             type="submit"
                             disabled={savingCampaign}
-                            className="px-4 py-2 rounded-lg bg-[#06B6D4] hover:bg-[#0891B2] disabled:opacity-50 text-[#09090B] text-xs font-semibold cursor-pointer"
+                            className="min-h-[42px] px-5 py-2 rounded-2xl btn-3d-cyan disabled:opacity-50 text-xs font-extrabold cursor-pointer"
                           >
                             {savingCampaign ? 'Saving...' : 'Save Campaign Override'}
                           </button>
@@ -1787,7 +2361,7 @@ export function AdminPanelModal({
                       </form>
                     )}
 
-                    <div className="rounded-xl bg-[#121216] border border-white/10 divide-y divide-white/10">
+                    <div className="rounded-3xl bg-[#131B31] border-2 border-white/15 divide-y divide-white/10 overflow-hidden">
                       {filteredCampaigns.length === 0 ? (
                         <div className="p-8 text-center text-xs text-[#71717A]">
                           No cached campaigns match your search.
@@ -1796,19 +2370,19 @@ export function AdminPanelModal({
                         filteredCampaigns.map((c) => (
                           <div
                             key={c.id}
-                            className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                            className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-white/[0.02]"
                           >
                             <div className="space-y-1 min-w-0">
                               <div className="flex items-center gap-2.5 flex-wrap">
-                                <span className="text-sm font-semibold text-[#FAFAFA]">
+                                <span className="text-sm font-bold text-[#FAFAFA]">
                                   {c.title}
                                 </span>
-                                <span className="text-xs font-mono-num text-[#06B6D4]">
+                                <span className="text-xs font-mono-num font-bold text-[#22D3EE]">
                                   Score {c.opportunityScore}/100
                                 </span>
                                 <span
-                                  className={`text-xs font-medium ${
-                                    c.aiBanned ? 'text-[#F43F5E]' : 'text-[#10B981]'
+                                  className={`text-xs font-bold ${
+                                    c.aiBanned ? 'text-[#F43F5E]' : 'text-[#34D399]'
                                   }`}
                                 >
                                   {c.aiBanned ? 'Original Footage Only' : 'AI Allowed'}
@@ -1830,7 +2404,7 @@ export function AdminPanelModal({
                               <button
                                 type="button"
                                 onClick={() => startEditCampaign(c)}
-                                className="px-3 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.09] border border-white/10 text-xs font-medium text-[#FAFAFA] cursor-pointer"
+                                className="min-h-[38px] px-3.5 py-1.5 rounded-xl btn-3d-surface text-xs font-bold text-[#FAFAFA] cursor-pointer"
                               >
                                 Edit Brief
                               </button>
@@ -1839,7 +2413,7 @@ export function AdminPanelModal({
                                   <button
                                     type="button"
                                     onClick={() => handleDeleteCampaign(c.id)}
-                                    className="px-3 py-1.5 rounded-lg bg-[#F43F5E] text-white text-xs font-semibold cursor-pointer"
+                                    className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#F43F5E] text-white text-xs font-extrabold cursor-pointer"
                                   >
                                     Confirm Purge
                                   </button>
@@ -1855,7 +2429,7 @@ export function AdminPanelModal({
                                 <button
                                   type="button"
                                   onClick={() => setConfirmDeleteCampaignId(c.id)}
-                                  className="px-3 py-1.5 rounded-lg bg-[#F43F5E]/10 hover:bg-[#F43F5E]/20 border border-[#F43F5E]/30 text-xs text-[#F43F5E] cursor-pointer"
+                                  className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#F43F5E]/15 hover:bg-[#F43F5E]/25 border border-[#F43F5E]/35 text-xs font-bold text-[#F43F5E] cursor-pointer"
                                 >
                                   Purge
                                 </button>
@@ -1872,13 +2446,13 @@ export function AdminPanelModal({
                 {activeTab === 'logs' && (
                   <div className="space-y-4">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                      <div className="inline-flex p-1 rounded-lg bg-[#121216] border border-white/10 self-start">
+                      <div className="inline-flex p-1.5 rounded-2xl bg-[#131B31] border-2 border-white/15 self-start">
                         <button
                           type="button"
                           onClick={() => setLogView('activities')}
-                          className={`px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer ${
+                          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
                             logView === 'activities'
-                              ? 'bg-white/10 text-[#FAFAFA]'
+                              ? 'bg-[#22D3EE]/20 text-[#22D3EE]'
                               : 'text-[#A1A1AA] hover:text-[#FAFAFA]'
                           }`}
                         >
@@ -1887,9 +2461,9 @@ export function AdminPanelModal({
                         <button
                           type="button"
                           onClick={() => setLogView('ledger')}
-                          className={`px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer ${
+                          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
                             logView === 'ledger'
-                              ? 'bg-white/10 text-[#FAFAFA]'
+                              ? 'bg-[#22D3EE]/20 text-[#22D3EE]'
                               : 'text-[#A1A1AA] hover:text-[#FAFAFA]'
                           }`}
                         >
@@ -1898,20 +2472,20 @@ export function AdminPanelModal({
                       </div>
 
                       <div className="relative flex-1 max-w-sm">
-                        <Search className="w-3.5 h-3.5 text-[#71717A] absolute left-3 top-1/2 -translate-y-1/2" />
+                        <Search className="w-3.5 h-3.5 text-[#71717A] absolute left-3.5 top-1/2 -translate-y-1/2" />
                         <input
                           type="text"
                           value={logSearch}
                           onChange={(e) => setLogSearch(e.target.value)}
                           placeholder="Filter logs by email, event, or reason..."
                           aria-label="Filter audit logs"
-                          className="w-full pl-8 pr-3 py-2 rounded-lg bg-[#121216] border border-white/10 focus:border-[#06B6D4] focus:outline-none text-xs text-[#FAFAFA]"
+                          className="w-full min-h-[42px] pl-9 pr-3 py-2 rounded-2xl bg-[#131B31] border-2 border-white/15 focus:border-[#22D3EE] focus:outline-none text-xs text-[#FAFAFA]"
                         />
                       </div>
                     </div>
 
                     {logView === 'activities' ? (
-                      <div className="rounded-xl bg-[#121216] border border-white/10 divide-y divide-white/10">
+                      <div className="rounded-3xl bg-[#131B31] border-2 border-white/15 divide-y divide-white/10 overflow-hidden">
                         {filteredActivities.length === 0 ? (
                           <div className="p-8 text-center text-xs text-[#71717A]">
                             No system audit events match your filter.
@@ -1920,12 +2494,12 @@ export function AdminPanelModal({
                           filteredActivities.map((item) => (
                             <div
                               key={item.id}
-                              className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                              className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs hover:bg-white/[0.02]"
                             >
                               <div className="space-y-0.5 min-w-0">
                                 <div className="flex items-center gap-2 flex-wrap">
-                                  <CheckCircle2 className="w-3.5 h-3.5 text-[#06B6D4] shrink-0" />
-                                  <span className="font-semibold text-[#FAFAFA]">
+                                  <CheckCircle2 className="w-3.5 h-3.5 text-[#22D3EE] shrink-0" />
+                                  <span className="font-bold text-[#FAFAFA]">
                                     {item.title}
                                   </span>
                                   <span className="text-[11px] font-mono-num text-[#71717A]">
@@ -1943,32 +2517,32 @@ export function AdminPanelModal({
                         )}
                       </div>
                     ) : (
-                      <div className="rounded-xl bg-[#121216] border border-white/10 overflow-hidden">
+                      <div className="rounded-3xl bg-[#131B31] border-2 border-white/15 overflow-hidden">
                         <div className="overflow-x-auto">
                           <table className="w-full text-left border-collapse text-xs">
                             <thead>
-                              <tr className="border-b border-white/10 text-[11px] uppercase tracking-wider text-[#71717A] bg-[#09090B]/60">
-                                <th className="py-2.5 px-4 font-medium">User</th>
-                                <th className="py-2.5 px-4 font-medium">Delta</th>
-                                <th className="py-2.5 px-4 font-medium">Reason</th>
-                                <th className="py-2.5 px-4 font-medium">Timestamp</th>
+                              <tr className="border-b border-white/10 text-[11px] uppercase tracking-wider text-[#A1A1AA] bg-[#080D1A]/80">
+                                <th className="py-3 px-4 font-bold">User</th>
+                                <th className="py-3 px-4 font-bold">Delta</th>
+                                <th className="py-3 px-4 font-bold">Reason</th>
+                                <th className="py-3 px-4 font-bold">Timestamp</th>
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-white/10">
                               {filteredLedger.map((entry) => (
-                                <tr key={entry.id}>
-                                  <td className="py-2.5 px-4 font-mono-num text-[#FAFAFA]">
+                                <tr key={entry.id} className="hover:bg-white/[0.02]">
+                                  <td className="py-3 px-4 font-mono-num text-[#FAFAFA]">
                                     {entry.userEmail || entry.userId}
                                   </td>
                                   <td
-                                    className={`py-2.5 px-4 font-mono-num font-semibold ${
-                                      entry.delta >= 0 ? 'text-[#10B981]' : 'text-[#F43F5E]'
+                                    className={`py-3 px-4 font-mono-num font-extrabold ${
+                                      entry.delta >= 0 ? 'text-[#34D399]' : 'text-[#F43F5E]'
                                     }`}
                                   >
                                     {entry.delta >= 0 ? `+${entry.delta}` : entry.delta}
                                   </td>
-                                  <td className="py-2.5 px-4 text-[#A1A1AA]">{entry.reason}</td>
-                                  <td className="py-2.5 px-4 font-mono-num text-[#71717A]">
+                                  <td className="py-3 px-4 text-[#A1A1AA]">{entry.reason}</td>
+                                  <td className="py-3 px-4 font-mono-num text-[#71717A]">
                                     {formatDateTime(entry.createdAt)}
                                   </td>
                                 </tr>

@@ -3,25 +3,56 @@ import type {
   AdminOverview,
   Campaign,
   ChannelKit,
+  CookieHealthCheckResult,
   CreditLedgerEntry,
+  FeaturedCampaignItem,
+  GlobalAnnouncement,
+  HookAndBlueprintStudioResult,
   PreflightCheckInput,
   PreflightResult,
   PublicBotSessionEntry,
   PublicUser,
   PublishedClip,
+  PublishedClipStatus,
   RadarCampaign,
+  RejectionShieldResult,
   RemixBlueprint,
   RemixDefaults,
   RemixJob,
+  WorkspaceMetaPayload,
 } from '../../shared/types';
 
-let inMemoryAuthToken: string | null = null;
+const AUTH_STORAGE_KEY = 'clipfy_auth_token';
+
+function readStoredToken(): string | null {
+  try {
+    return typeof window !== 'undefined' ? window.localStorage.getItem(AUTH_STORAGE_KEY) : null;
+  } catch {
+    return null;
+  }
+}
+
+let inMemoryAuthToken: string | null = readStoredToken();
 
 export function setAuthToken(token: string | null): void {
   inMemoryAuthToken = token;
+  try {
+    if (typeof window !== 'undefined') {
+      if (token) {
+        window.localStorage.setItem(AUTH_STORAGE_KEY, token);
+      } else {
+        window.localStorage.removeItem(AUTH_STORAGE_KEY);
+      }
+    }
+  } catch {
+    // Ignore storage quota or iframe restrictions
+  }
 }
 
 export function getAuthToken(): string | null {
+  if (!inMemoryAuthToken) {
+    inMemoryAuthToken = readStoredToken();
+  }
   return inMemoryAuthToken;
 }
 
@@ -107,7 +138,12 @@ export const api = {
       ),
       'Demo admin sign-in did not return a valid session.'
     ),
-  register: async (payload: { name: string; email: string; password: string }) =>
+  register: async (payload: {
+    name: string;
+    email: string;
+    password: string;
+    refCode?: string;
+  }) =>
     assertAuthSessionPayload(
       await apiRequest<{ token?: string; user?: PublicUser; error?: string }>(
         '/api/auth/register',
@@ -129,28 +165,6 @@ export const api = {
       ),
       'Sign-in did not return a valid session.'
     ),
-  exchangeFirebaseToken: async (idToken: string) =>
-    assertAuthSessionPayload(
-      await apiRequest<{ token?: string; user?: PublicUser; error?: string }>(
-        '/api/auth/firebase',
-        {
-          method: 'POST',
-          body: JSON.stringify({ idToken }),
-        }
-      ),
-      'Google sign-in did not return a valid session.'
-    ),
-  googleLogin: async (idToken: string) =>
-    assertAuthSessionPayload(
-      await apiRequest<{ token?: string; user?: PublicUser; error?: string }>(
-        '/api/auth/google',
-        {
-          method: 'POST',
-          body: JSON.stringify({ idToken }),
-        }
-      ),
-      'Google sign-in did not return a valid session.'
-    ),
   me: async () => {
     const data = await apiRequest<{ user?: PublicUser; error?: string }>(
       '/api/auth/me'
@@ -162,6 +176,8 @@ export const api = {
   },
 
   listCampaigns: () => apiRequest<{ campaigns: Campaign[] }>('/api/campaigns'),
+  getWorkspaceMeta: () =>
+    apiRequest<WorkspaceMetaPayload>('/api/campaigns/workspace-meta'),
   getCampaignRadar: () =>
     apiRequest<{ radarCampaigns: RadarCampaign[] }>('/api/campaigns/radar'),
   discoverPublicRadar: () =>
@@ -198,6 +214,43 @@ export const api = {
         body: JSON.stringify(input),
       }
     ),
+  generateHookStudio: (
+    id: string,
+    payload: { customAngle?: string; focusVideoUrl?: string }
+  ) =>
+    apiRequest<{ studio: HookAndBlueprintStudioResult }>(
+      `/api/campaigns/${id}/hook-studio`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+  runRejectionShield: (
+    id: string,
+    payload: {
+      draftCaption: string;
+      bioUrl: string;
+      durationAndFormatNotes: string;
+    }
+  ) =>
+    apiRequest<{ audit: RejectionShieldResult }>(
+      `/api/campaigns/${id}/rejection-shield`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+  togglePinCampaign: (id: string, isPinned?: boolean) =>
+    apiRequest<{ campaign: Campaign }>(`/api/campaigns/${id}/pin`, {
+      method: 'PATCH',
+      body: JSON.stringify(
+        typeof isPinned === 'boolean' ? { isPinned } : {}
+      ),
+    }),
+  deleteSavedCampaign: (id: string) =>
+    apiRequest<{ deletedId: string }>(`/api/campaigns/${id}`, {
+      method: 'DELETE',
+    }),
 
   resolveMp4: (sourceVideoUrl: string, directMp4Url?: string) =>
     apiRequest<{
@@ -410,9 +463,23 @@ export const api = {
     channelKitId?: string;
     postUrl: string;
     initialViews?: number;
+    status?: PublishedClipStatus;
+    notes?: string;
   }) =>
     apiRequest<TrackerPayload>('/api/tracker/clips', {
       method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateTrackerClip: (
+    id: string,
+    payload: {
+      views?: number;
+      status?: PublishedClipStatus;
+      notes?: string;
+    }
+  ) =>
+    apiRequest<TrackerPayload>(`/api/tracker/clips/${id}`, {
+      method: 'PATCH',
       body: JSON.stringify(payload),
     }),
   syncTrackerClips: () =>
@@ -550,5 +617,116 @@ export const api = {
     }>('/api/admin/cache/clear', {
       method: 'POST',
       body: JSON.stringify({ scope }),
+    }),
+  adminManageUser: (
+    userId: string,
+    payload: { planTier?: 'free' | 'pro'; suspended?: boolean; resetUsage?: boolean }
+  ) =>
+    apiRequest<{ user: PublicUser }>(`/api/admin/users/${userId}/manage`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  adminTestCookieHealth: (testUrl?: string) =>
+    apiRequest<{ cookieHealth: CookieHealthCheckResult }>(
+      '/api/admin/cookie-health/test',
+      {
+        method: 'POST',
+        body: JSON.stringify(testUrl ? { testUrl } : {}),
+      }
+    ),
+  adminUpdateCookieHealth: (rawCookies: string) =>
+    apiRequest<{
+      ok: boolean;
+      cookieHealth: CookieHealthCheckResult;
+      botStatus: string;
+      botCookieSummary: string;
+      message: string;
+    }>('/api/admin/cookie-health/update', {
+      method: 'POST',
+      body: JSON.stringify({ rawCookies }),
+    }),
+  adminCreateFeaturedCampaign: (payload: {
+    title: string;
+    url: string;
+    cpmBadge?: string;
+    tag?: string;
+  }) =>
+    apiRequest<{ featuredCampaigns: FeaturedCampaignItem[] }>(
+      '/api/admin/featured',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+  adminUpdateFeaturedCampaign: (
+    id: string,
+    payload: {
+      title?: string;
+      url?: string;
+      cpmBadge?: string;
+      tag?: string;
+    }
+  ) =>
+    apiRequest<{ featuredCampaigns: FeaturedCampaignItem[] }>(
+      `/api/admin/featured/${id}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }
+    ),
+  adminDeleteFeaturedCampaign: (id: string) =>
+    apiRequest<{ featuredCampaigns: FeaturedCampaignItem[] }>(
+      `/api/admin/featured/${id}`,
+      { method: 'DELETE' }
+    ),
+  adminSaveAnnouncement: (message: string) =>
+    apiRequest<{ announcement: GlobalAnnouncement | null }>(
+      '/api/admin/announcement',
+      {
+        method: 'PUT',
+        body: JSON.stringify({ message }),
+      }
+    ),
+  checkoutPro: (payload: { billingCycle: 'monthly' | 'yearly'; promoCode?: string }) =>
+    apiRequest<{
+      success?: boolean;
+      user: PublicUser;
+      message?: string;
+      url?: string;
+      provider?: 'stripe' | 'launch_promo';
+    }>('/api/billing/checkout', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getBillingStatus: () =>
+    apiRequest<{ stripeConfigured: boolean; mode: string }>('/api/billing/status'),
+  verifyBillingSession: (sessionId?: string) =>
+    apiRequest<{ success: boolean; user: PublicUser; message: string }>(
+      '/api/billing/verify-session',
+      {
+        method: 'POST',
+        body: JSON.stringify({ sessionId }),
+      }
+    ),
+  updateProfile: (payload: { name?: string; handle?: string; showOnLeaderboard?: boolean }) =>
+    apiRequest<{ success: boolean; user: PublicUser }>('/api/user/profile', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  updatePassword: (payload: { currentPassword: string; newPassword: string }) =>
+    apiRequest<{ success: boolean; message: string; user?: PublicUser }>(
+      '/api/user/password',
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }
+    ),
+  getBillingHistory: () =>
+    apiRequest<{ receipts: any[] }>('/api/user/billing-history'),
+  getLeaderboard: () => apiRequest<{ leaderboard: any[] }>('/api/leaderboard'),
+  updateLeaderboardOptIn: (showOnLeaderboard: boolean) =>
+    apiRequest<{ user: PublicUser; success: boolean }>('/api/leaderboard-optin', {
+      method: 'PUT',
+      body: JSON.stringify({ showOnLeaderboard }),
     }),
 };

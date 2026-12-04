@@ -16,6 +16,7 @@ import {
 } from './server/routes/remixAndAdmin';
 import { ensureDefaultAdminAccount, flushDbWrites, initDb } from './server/db';
 import { trackerRouter } from './server/routes/tracker';
+import { billingRouter } from './server/routes/billing';
 
 async function startServer() {
   await initDb();
@@ -36,6 +37,7 @@ async function startServer() {
   app.use('/api/auth', authRouter);
   app.use('/api/user', userRouter);
   app.use('/api/settings', settingsRouter);
+  app.use('/api/billing', billingRouter);
   app.use('/api/campaigns', campaignsRouter);
   app.use('/api/copilot', copilotRouter);
   app.use('/api/activities', activitiesRouter);

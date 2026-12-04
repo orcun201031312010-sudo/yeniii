@@ -3,14 +3,18 @@ import assert from 'node:assert/strict';
 import {
   buildCrayoProjectPayload,
   buildDiscoveryQueries,
+  buildReadyToPostCaption,
   classifyMaterialUrl,
   cleanDiscoveryKeyword,
+  computeEnhancedOpportunityScore,
+  computeVideoViewsPerDay,
   DEFAULT_CRAYO_BASE_URL,
   extractInstagramEmbedMp4Url,
   extractInstagramShortcode,
   extractMaterialsFromHtml,
   extractRulesDeterministically,
   extractYouTubeVideoId,
+  findSourceFootageAssets,
   inspectCrJwtExpiry,
   isSocialWebpageUrl,
   isValidVideoPostUrl,
@@ -23,9 +27,11 @@ import {
   pickBestApifyMp4Url,
   pickProgressiveMp4FromYoutubePlayer,
   pickTikwmMp4Url,
+  resolveVideoThumbnailUrl,
   runPreflightCheck,
   shouldUseCrayoAutoClip,
   stripAgencyNoiseFromTitle,
+  unwrapGoogleRedirectUrl,
   verifyAndRankVideos,
 } from './engine';
 import type { Campaign, CampaignRules } from './types';
@@ -594,6 +600,122 @@ test('boilerplate words like googledoc, google, doc, sent, apply, join, viralcli
     assert.ok(!joined.includes(banned), `Unexpected boilerplate "${banned}" in queries: ${joined}`);
   }
   assert.ok(queries.some((q) => /ninja/i.test(q)));
+});
+
+test('unwrapGoogleRedirectUrl, MEGA classification, findSourceFootageAssets, and resolveVideoThumbnailUrl', () => {
+  assert.equal(
+    unwrapGoogleRedirectUrl(
+      'https://www.google.com/url?q=https%3A%2F%2Fdrive.google.com%2Fdrive%2Ffolders%2F1abcXYZ&sa=D'
+    ),
+    'https://drive.google.com/drive/folders/1abcXYZ'
+  );
+
+  const html = `
+    <a href="https://www.google.com/url?q=https%3A%2F%2Fdrive.google.com%2Fdrive%2Ffolders%2F1abcXYZ&sa=D">Drive</a>
+    <a href="https://www.dropbox.com/sh/abc123/raw?dl=0">Dropbox</a>
+    <a href="https://mega.nz/folder/AbCdEf#12345">MEGA</a>
+    <a href="https://www.youtube.com/watch?v=dQw4w9WgXcQ">YT Source</a>
+    <a href="https://youtu.be/oHg5SJYRHA0">YT Short Link</a>
+    <a href="https://www.tiktok.com/@creator">Profile Only</a>
+    <a href="https://docs.google.com/document/d/1AbCdEfGhIjK/edit">Brief Doc</a>
+  `;
+  const materials = extractMaterialsFromHtml(html, 'Google Doc');
+  const assets = findSourceFootageAssets(materials);
+  assert.equal(assets.length, 5);
+  assert.ok(assets.some((a) => a.url.includes('drive.google.com/drive/folders/1abcXYZ')));
+  assert.ok(assets.some((a) => a.url.includes('dropbox.com/sh/abc123')));
+  assert.ok(assets.some((a) => a.label === 'MEGA Footage Folder'));
+  assert.ok(assets.some((a) => a.url.includes('youtube.com/watch?v=dQw4w9WgXcQ')));
+  assert.ok(assets.some((a) => a.url.includes('youtu.be/oHg5SJYRHA0')));
+
+  assert.equal(
+    resolveVideoThumbnailUrl('https://www.youtube.com/shorts/dQw4w9WgXcQ'),
+    'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg'
+  );
+  assert.equal(
+    resolveVideoThumbnailUrl('https://www.tiktok.com/@user/video/123', 'https://cdn.example.com/thumb.jpg'),
+    'https://cdn.example.com/thumb.jpg'
+  );
+  assert.equal(
+    resolveVideoThumbnailUrl('https://www.tiktok.com/@user/video/123'),
+    undefined
+  );
+});
+
+test('computeVideoViewsPerDay, computeEnhancedOpportunityScore, and buildReadyToPostCaption', () => {
+  const nowMs = Date.parse('2026-12-04T00:00:00.000Z');
+  const perDay = computeVideoViewsPerDay(
+    { views: 100_000, publishedAt: '2026-11-30T00:00:00.000Z' },
+    nowMs
+  );
+  assert.equal(perDay, 25_000);
+
+  const highOpp = computeEnhancedOpportunityScore(
+    {
+      budgetRemaining: 5000,
+      budgetRemainingPercent: 85,
+      cpmRate: 2.5,
+      startDate: '2026-12-01',
+      videos: [{ views: 100_000, publishedAt: '2026-11-30T00:00:00.000Z' }],
+      viewsToBeatTop5: 15_000,
+      aiBanned: false,
+    },
+    nowMs
+  );
+  assert.equal(highOpp.tier, 'High Opportunity');
+  assert.ok(highOpp.score >= 70);
+  assert.equal(highOpp.avgViewsPerDay, 25_000);
+
+  const lowBudget = computeEnhancedOpportunityScore(
+    {
+      budgetRemaining: 150,
+      budgetRemainingPercent: 10,
+      cpmRate: 1.0,
+      startDate: '2026-10-01',
+      videos: [],
+    },
+    nowMs
+  );
+  assert.equal(lowBudget.tier, 'Low Budget');
+  assert.ok(lowBudget.score <= 44);
+
+  const mockCampaign: Campaign = {
+    id: 'c_kit',
+    userId: 'u_1',
+    crCampaignId: 'kit-test',
+    url: 'https://contentrewards.com/c/campaigns/kit-test',
+    title: 'ForgeGUI Showcase',
+    summary: 'Showcase ForgeGUI MCP',
+    status: 'done',
+    startDateIsApprox: false,
+    materialsLocked: false,
+    diagnostics: [],
+    rules: {
+      aiBanned: true,
+      aiBanReasons: ['Original footage only'],
+      mandatoryHashtags: ['#forgegui', '#ai'],
+      requiredPhrases: [{ text: 'Built with ForgeGUI MCP', source: 'Brief' }],
+      requiredHandles: ['@forgegui'],
+      requiredBioUrls: [{ url: 'https://forgegui.com', source: 'Brief' }],
+      contentRules: [],
+      prohibitedContent: [],
+      otherRequirements: [],
+    },
+    materials: [],
+    platformStats: [],
+    videos: [],
+    kpis: { viewsToBeat5th: 0, medianViews: 0, bestVideoViews: 0, avgEngagement: 0 },
+    updatedAt: '2026-12-01T00:00:00.000Z',
+  };
+
+  const shortsKit = buildReadyToPostCaption(mockCampaign, 'YouTube Shorts');
+  assert.ok(shortsKit.caption.includes('Built with ForgeGUI MCP'));
+  assert.ok(shortsKit.caption.includes('@forgegui'));
+  assert.ok(shortsKit.caption.includes('#forgegui'));
+  assert.ok(shortsKit.caption.includes('#shorts'));
+  assert.equal(shortsKit.bioUrl, 'https://forgegui.com');
+  assert.ok(shortsKit.missingNotes.some((n) => n.includes('https://forgegui.com')));
+  assert.ok(shortsKit.missingNotes.some((n) => /original footage/i.test(n)));
 });
 
 

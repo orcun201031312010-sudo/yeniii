@@ -1,32 +1,27 @@
 import crypto from 'node:crypto';
 import type {
+  CampaignKPIs,
   CampaignRules,
   CandidateVideo,
   PlatformStats,
-  ProvidedMaterial,
   SystemConfig,
 } from '../../shared/types';
 import {
-  buildDiscoveryQueries,
-  cleanDiscoveryKeyword,
+  cleanPhraseForCaption,
   decodeHtmlAndEscapes,
-  extractCampaignSubjects,
   extractInstagramShortcode,
   extractYouTubeVideoId,
-  filterRelevantCandidateVideos,
-  isGenericBroadHashtag,
-  isQueryAnchoredToTerms,
   isValidVideoPostUrl,
   normalizeApifyActorId,
   sanitizeHashtagList,
-  selectTop5CompliantVideos,
+  selectApplicablePhrases,
 } from '../../shared/engine';
 import { decryptSecret } from '../vault';
 
 const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
-type RawCandidate = Omit<
+export type RawCandidate = Omit<
   CandidateVideo,
   'engagementRate' | 'verificationTier' | 'matchExplanation'
 >;
@@ -70,7 +65,6 @@ export function parseTikTokSnowflakeIso(videoUrlOrId: string): string | null {
   try {
     const idBig = BigInt(idMatch[1]);
     const unixSec = Number(idBig >> 32n);
-    // Valid TikTok timestamps: 2016-01-01 to 2035-01-01
     if (unixSec >= 1451606400 && unixSec <= 2051222400) {
       return new Date(unixSec * 1000).toISOString();
     }
@@ -106,10 +100,14 @@ export function parseDateFromSnippet(text: string): string | null {
     /\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+(\d{1,2}),?\s+(202[0-9])\b/i
   );
   if (monthDateMatch) {
-    const parsed = Date.parse(`${monthDateMatch[1]} ${monthDateMatch[2]}, ${monthDateMatch[3]} UTC`);
+    const parsed = Date.parse(
+      `${monthDateMatch[1]} ${monthDateMatch[2]}, ${monthDateMatch[3]} UTC`
+    );
     if (Number.isFinite(parsed)) return new Date(parsed).toISOString();
   }
-  const relMatch = cleaned.match(/\b(\d+)\s+(day|days|week|weeks|hour|hours)\s+ago\b/i);
+  const relMatch = cleaned.match(
+    /\b(\d+)\s+(day|days|week|weeks|hour|hours)\s+ago\b/i
+  );
   if (relMatch) {
     const qty = parseInt(relMatch[1], 10);
     const unit = relMatch[2].toLowerCase();
@@ -187,16 +185,16 @@ export function parseWebSearchHtmlLinks(
     });
   };
 
-  // DuckDuckGo HTML result blocks
   const ddgBlockRx =
     /<a[^>]+class="[^"]*result__a[^"]*"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>([\s\S]{0,900}?)(?=<div[^>]+class="[^"]*result\b|$)/gi;
   let m: RegExpExecArray | null;
   while ((m = ddgBlockRx.exec(cleanHtml)) !== null) {
-    const snippetMatch = m[3].match(/class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/(?:a|div|span)>/i);
+    const snippetMatch = m[3].match(
+      /class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/(?:a|div|span)>/i
+    );
     pushIfValid(m[1], m[2], snippetMatch?.[1] || m[3]);
   }
 
-  // Bing HTML result blocks
   const bingBlockRx =
     /<li[^>]+class="[^"]*b_algo[^"]*"[^>]*>[\s\S]*?<h2[^>]*>[\s\S]*?<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?<\/h2>([\s\S]{0,1000}?)<\/li>/gi;
   while ((m = bingBlockRx.exec(cleanHtml)) !== null) {
@@ -204,7 +202,6 @@ export function parseWebSearchHtmlLinks(
     pushIfValid(m[1], m[2], pMatch?.[1] || m[3]);
   }
 
-  // Fallback raw URL scan across anchor tags / text
   if (hits.length === 0) {
     const rawPattern =
       platform === 'TikTok'
@@ -225,6 +222,7 @@ export function parseInstagramEmbedDetails(html: string): {
   caption: string;
   authorHandle: string;
   publishedAt: string | null;
+  thumbnailUrl?: string;
 } {
   const decoded = decodeHtmlAndEscapes(html || '');
   const playMatch = decoded.match(/"video_play_count"\s*:\s*(\d+)/);
@@ -278,12 +276,19 @@ export function parseInstagramEmbedDetails(html: string): {
     }
   }
 
+  const thumbMatch =
+    decoded.match(/"display_url"\s*:\s*"(https?:\/\/[^"]+)"/) ||
+    decoded.match(/"thumbnail_src"\s*:\s*"(https?:\/\/[^"]+)"/) ||
+    decoded.match(/<meta[^>]+property=["']og:image["'][^>]+content=["'](https?:\/\/[^"']+)["']/i);
+  const thumbnailUrl = thumbMatch?.[1] || undefined;
+
   return {
     views: Number.isFinite(views) ? views : 0,
     likes: Number.isFinite(likes) ? likes : 0,
     caption: caption.trim(),
     authorHandle,
     publishedAt,
+    ...(thumbnailUrl ? { thumbnailUrl } : {}),
   };
 }
 
@@ -328,30 +333,10 @@ async function fetchSearchEngineHits(
 
 async function discoverTikTokWebFallback(params: {
   campaignId: string;
-  primarySubject: string;
-  anchorTerms: string[];
   queries: string[];
-  handles: string[];
 }): Promise<RawCandidate[]> {
-  const subject =
-    params.primarySubject ||
-    params.queries.find((q) => isQueryAnchoredToTerms(q, params.anchorTerms)) ||
-    '';
-  const searchTerms = Array.from(
-    new Set(
-      [
-        subject,
-        subject ? `${subject} clips` : '',
-        ...params.queries.filter((q) =>
-          params.anchorTerms.length > 0
-            ? isQueryAnchoredToTerms(q, params.anchorTerms)
-            : !q.startsWith('#') || !isGenericBroadHashtag(q)
-        ),
-        ...params.handles,
-      ].filter((s) => s && s.trim().length >= 2)
-    )
-  ).slice(0, 4);
-  if (searchTerms.length === 0) return [];
+  const queryList = params.queries.map((q) => q.trim()).filter(Boolean).slice(0, 5);
+  if (queryList.length === 0) return [];
 
   const candidates: RawCandidate[] = [];
   const seenUrls = new Set<string>();
@@ -363,8 +348,8 @@ async function discoverTikTokWebFallback(params: {
     candidates.push(cand);
   };
 
-  // Source 1: TikWM public search endpoint (returns real play_count, create_time, caption, author)
-  for (const kw of searchTerms.slice(0, 3)) {
+  // Source 1: TikWM public search using ONLY Gemini searchQueries
+  for (const kw of queryList) {
     try {
       const searchUrl = `https://www.tikwm.com/api/feed/search?keywords=${encodeURIComponent(
         kw
@@ -389,7 +374,7 @@ async function discoverTikTokWebFallback(params: {
             create_time?: number;
             cover?: string;
             play?: string;
-            author?: { unique_id?: string };
+            author?: { unique_id?: string; nickname?: string };
           }[];
         };
       } | null;
@@ -401,9 +386,12 @@ async function discoverTikTokWebFallback(params: {
           .trim();
         if (!videoId || !uniqueId) continue;
         const videoUrl = `https://www.tiktok.com/@${uniqueId}/video/${videoId}`;
-        const caption = decodeHtmlAndEscapes(String(v.title || '')).trim();
+        const rawTitle = decodeHtmlAndEscapes(String(v.title || '')).trim();
+        const channelName = decodeHtmlAndEscapes(
+          String(v.author?.nickname || uniqueId)
+        ).trim();
         const hashtags = sanitizeHashtagList(
-          caption.match(/#[A-Za-z][A-Za-z0-9_]{1,40}/g) || []
+          rawTitle.match(/#[A-Za-z][A-Za-z0-9_]{1,40}/g) || []
         );
         const publishedAt =
           typeof v.create_time === 'number' && v.create_time > 1450000000
@@ -420,9 +408,13 @@ async function discoverTikTokWebFallback(params: {
           campaignId: params.campaignId,
           platform: 'TikTok',
           authorHandle: `@${uniqueId}`,
+          channelName,
           videoUrl,
           thumbnailUrl: typeof v.cover === 'string' ? v.cover : undefined,
-          caption: caption.slice(0, 600),
+          title: rawTitle,
+          description: rawTitle,
+          tags: hashtags,
+          caption: rawTitle.slice(0, 600),
           hashtags,
           publishedAt,
           views: Math.max(0, Number(v.play_count) || 0),
@@ -430,25 +422,21 @@ async function discoverTikTokWebFallback(params: {
           comments: Math.max(0, Number(v.comment_count) || 0),
         });
       }
-      if (candidates.length >= 15) break;
     } catch {
-      // Continue to web search fallback
+      // Continue to next query / web search fallback
     }
   }
 
-  // Source 2: Targeted site:tiktok.com web search + TikWM/oEmbed enrichment
-  if (candidates.length < 5 && subject) {
-    const webQueries = [
-      `site:tiktok.com "${subject}" video`,
-      ...params.handles.slice(0, 2).map((h) => `site:tiktok.com/${h} "${subject}"`),
-    ];
+  // Source 2: Targeted site:tiktok.com web search strictly from Gemini searchQueries
+  if (candidates.length < 5) {
+    const webQueries = queryList.slice(0, 4).map((q) => `site:tiktok.com ${q}`);
     const hitMap = new Map<string, SearchHit>();
     for (const wq of webQueries) {
       const hits = await fetchSearchEngineHits(wq, 'TikTok');
       for (const h of hits) {
         if (!hitMap.has(h.url)) hitMap.set(h.url, h);
       }
-      if (hitMap.size >= 12) break;
+      if (hitMap.size >= 15) break;
     }
 
     const hitList = Array.from(hitMap.values()).slice(0, 12);
@@ -459,6 +447,9 @@ async function discoverTikTokWebFallback(params: {
           const urlHandle =
             hit.url.match(/tiktok\.com\/@([A-Za-z0-9._-]+)/i)?.[1] || 'creator';
           let authorHandle = `@${urlHandle}`;
+          let channelName = urlHandle;
+          let title = hit.title;
+          let description = hit.snippet;
           let caption = `${hit.title} ${hit.snippet}`.trim();
           let views = parseViewCountFromText(`${hit.title} ${hit.snippet}`);
           let likes = 0;
@@ -487,13 +478,20 @@ async function discoverTikTokWebFallback(params: {
                   comment_count?: number;
                   create_time?: number;
                   cover?: string;
-                  author?: { unique_id?: string };
+                  author?: { unique_id?: string; nickname?: string };
                 };
               } | null;
               if (infoJson?.code === 0 && infoJson.data) {
-                if (infoJson.data.title) caption = decodeHtmlAndEscapes(infoJson.data.title);
+                if (infoJson.data.title) {
+                  caption = decodeHtmlAndEscapes(infoJson.data.title);
+                  title = caption;
+                  description = caption;
+                }
                 if (infoJson.data.author?.unique_id) {
                   authorHandle = `@${infoJson.data.author.unique_id.replace(/^@+/, '')}`;
+                  channelName =
+                    infoJson.data.author.nickname ||
+                    infoJson.data.author.unique_id;
                 }
                 if (typeof infoJson.data.play_count === 'number') {
                   views = Math.max(views, infoJson.data.play_count);
@@ -508,7 +506,9 @@ async function discoverTikTokWebFallback(params: {
                   typeof infoJson.data.create_time === 'number' &&
                   infoJson.data.create_time > 1450000000
                 ) {
-                  publishedAt = new Date(infoJson.data.create_time * 1000).toISOString();
+                  publishedAt = new Date(
+                    infoJson.data.create_time * 1000
+                  ).toISOString();
                 }
                 if (infoJson.data.cover) thumbnailUrl = infoJson.data.cover;
               }
@@ -529,8 +529,12 @@ async function discoverTikTokWebFallback(params: {
                   author_name?: string;
                   thumbnail_url?: string;
                 } | null;
-                if (oe?.title) caption = decodeHtmlAndEscapes(oe.title);
+                if (oe?.title) {
+                  caption = decodeHtmlAndEscapes(oe.title);
+                  title = caption;
+                }
                 if (oe?.author_name && authorHandle === '@creator') {
+                  channelName = oe.author_name;
                   authorHandle = `@${oe.author_name.replace(/^@+/, '').replace(/\s+/g, '')}`;
                 }
                 if (oe?.thumbnail_url) thumbnailUrl = oe.thumbnail_url;
@@ -554,8 +558,12 @@ async function discoverTikTokWebFallback(params: {
             campaignId: params.campaignId,
             platform: 'TikTok',
             authorHandle,
+            channelName,
             videoUrl: hit.url,
             thumbnailUrl,
+            title,
+            description,
+            tags: hashtags,
             caption: caption.slice(0, 600),
             hashtags,
             publishedAt,
@@ -576,28 +584,19 @@ async function discoverTikTokWebFallback(params: {
 
 async function discoverInstagramWebFallback(params: {
   campaignId: string;
-  primarySubject: string;
-  anchorTerms: string[];
   queries: string[];
-  handles: string[];
 }): Promise<RawCandidate[]> {
-  const subject =
-    params.primarySubject ||
-    params.queries.find((q) => isQueryAnchoredToTerms(q, params.anchorTerms)) ||
-    '';
-  if (!subject && params.handles.length === 0) return [];
+  const queryList = params.queries.map((q) => q.trim()).filter(Boolean).slice(0, 5);
+  if (queryList.length === 0) return [];
 
   const webQueries = Array.from(
     new Set(
-      [
-        subject ? `site:instagram.com/reel "${subject}"` : '',
-        subject ? `site:instagram.com/reels "${subject}"` : '',
-        ...params.handles
-          .slice(0, 2)
-          .map((h) => `site:instagram.com "${h.replace(/^@/, '')}" reel`),
-      ].filter(Boolean)
+      queryList.flatMap((q) => [
+        `site:instagram.com/reel ${q}`,
+        `site:instagram.com/reels ${q}`,
+      ])
     )
-  );
+  ).slice(0, 6);
 
   const hitMap = new Map<string, SearchHit>();
   for (const wq of webQueries) {
@@ -605,7 +604,7 @@ async function discoverInstagramWebFallback(params: {
     for (const h of hits) {
       if (!hitMap.has(h.url)) hitMap.set(h.url, h);
     }
-    if (hitMap.size >= 14) break;
+    if (hitMap.size >= 15) break;
   }
 
   const hitList = Array.from(hitMap.values()).slice(0, 14);
@@ -620,12 +619,19 @@ async function discoverInstagramWebFallback(params: {
 
         let views = parseViewCountFromText(`${hit.title} ${hit.snippet}`);
         let likes = 0;
+        let title = hit.title;
+        let description = hit.snippet;
         let caption = `${hit.title} ${hit.snippet}`.trim();
         let authorHandle = '@creator';
+        let channelName = '';
         let publishedAt = parseDateFromSnippet(`${hit.title} ${hit.snippet}`) || '';
+        let thumbnailUrl: string | undefined;
 
         const titleHandle = hit.title.match(/@([A-Za-z0-9._-]+)/)?.[1];
-        if (titleHandle) authorHandle = `@${titleHandle}`;
+        if (titleHandle) {
+          authorHandle = `@${titleHandle}`;
+          channelName = titleHandle;
+        }
 
         try {
           const embedResp = await fetch(
@@ -643,9 +649,16 @@ async function discoverInstagramWebFallback(params: {
             const parsed = parseInstagramEmbedDetails(embedHtml);
             if (parsed.views > views) views = parsed.views;
             if (parsed.likes > likes) likes = parsed.likes;
-            if (parsed.caption) caption = parsed.caption;
-            if (parsed.authorHandle !== '@creator') authorHandle = parsed.authorHandle;
+            if (parsed.caption) {
+              caption = parsed.caption;
+              description = parsed.caption;
+            }
+            if (parsed.authorHandle !== '@creator') {
+              authorHandle = parsed.authorHandle;
+              channelName = parsed.authorHandle.replace(/^@/, '');
+            }
             if (parsed.publishedAt) publishedAt = parsed.publishedAt;
+            if (parsed.thumbnailUrl) thumbnailUrl = parsed.thumbnailUrl;
           }
         } catch {
           // Keep snippet metadata
@@ -665,7 +678,12 @@ async function discoverInstagramWebFallback(params: {
           campaignId: params.campaignId,
           platform: 'Instagram Reels',
           authorHandle,
+          channelName,
           videoUrl: hit.url,
+          thumbnailUrl,
+          title,
+          description,
+          tags: hashtags,
           caption: caption.slice(0, 600),
           hashtags,
           publishedAt,
@@ -686,7 +704,6 @@ async function discoverInstagramWebFallback(params: {
 
 async function discoverYouTubeShorts(params: {
   campaignId: string;
-  anchorTerms: string[];
   queries: string[];
   youtubeApiKey?: string;
   publishedAfter?: string;
@@ -714,12 +731,7 @@ async function discoverYouTubeShorts(params: {
     }
   }
 
-  const videoIds = new Set<string>();
-  const anchoredQueries =
-    params.anchorTerms.length > 0
-      ? params.queries.filter((q) => isQueryAnchoredToTerms(q, params.anchorTerms))
-      : params.queries;
-  const queryList = anchoredQueries.slice(0, 4);
+  const queryList = params.queries.map((q) => q.trim()).filter(Boolean).slice(0, 5);
   if (queryList.length === 0) {
     return {
       candidates: [],
@@ -727,6 +739,8 @@ async function discoverYouTubeShorts(params: {
       discoverySource: 'youtube_api',
     };
   }
+
+  const videoIds = new Set<string>();
   let lastError: string | undefined;
 
   for (const q of queryList) {
@@ -801,7 +815,11 @@ async function discoverYouTubeShorts(params: {
           channelTitle?: string;
           publishedAt?: string;
           tags?: string[];
-          thumbnails?: { high?: { url?: string }; default?: { url?: string } };
+          thumbnails?: {
+            high?: { url?: string };
+            medium?: { url?: string };
+            default?: { url?: string };
+          };
         };
         statistics?: {
           viewCount?: string;
@@ -812,30 +830,45 @@ async function discoverYouTubeShorts(params: {
     };
 
     const candidates: RawCandidate[] = (vData.items || []).map((item) => {
-      const caption = decodeHtmlAndEscapes(
-        `${item.snippet?.title || ''} ${item.snippet?.description || ''}`
+      const title = decodeHtmlAndEscapes(item.snippet?.title || '').trim();
+      const description = decodeHtmlAndEscapes(
+        item.snippet?.description || ''
       ).trim();
-      const snippetTags = (item.snippet?.tags || [])
-        .map((t) => `#${String(t).trim().replace(/^#+/, '').replace(/\s+/g, '')}`)
+      const channelName = decodeHtmlAndEscapes(
+        item.snippet?.channelTitle || ''
+      ).trim();
+      const rawTags = (item.snippet?.tags || [])
+        .map((t) => decodeHtmlAndEscapes(String(t)).trim())
+        .filter(Boolean);
+      const caption = `${title} ${description}`.trim();
+      const snippetTags = rawTags
+        .map((t) => `#${t.replace(/^#+/, '').replace(/\s+/g, '')}`)
         .filter((t) => /^#[A-Za-z][A-Za-z0-9_]{1,40}$/.test(t));
       const hashtags = sanitizeHashtagList([
         ...(caption.match(/#[A-Za-z][A-Za-z0-9_]{1,40}/g) || []),
         ...snippetTags,
       ]);
+
       return {
         id: `yt_${item.id}`,
         campaignId: params.campaignId,
         platform: 'YouTube Shorts',
-        authorHandle: `@${(item.snippet?.channelTitle || 'creator').replace(/\s+/g, '')}`,
+        authorHandle: `@${(channelName || 'creator').replace(/\s+/g, '')}`,
+        channelName,
         videoUrl: `https://www.youtube.com/shorts/${item.id}`,
         thumbnailUrl:
-          item.snippet?.thumbnails?.high?.url || item.snippet?.thumbnails?.default?.url,
+          item.snippet?.thumbnails?.high?.url ||
+          item.snippet?.thumbnails?.medium?.url ||
+          item.snippet?.thumbnails?.default?.url,
+        title,
+        description,
+        tags: rawTags,
         caption: caption.slice(0, 600),
         hashtags,
         publishedAt: item.snippet?.publishedAt || '',
-        views: parseInt(item.statistics?.viewCount || '0', 10),
-        likes: parseInt(item.statistics?.likeCount || '0', 10),
-        comments: parseInt(item.statistics?.commentCount || '0', 10),
+        views: parseInt(item.statistics?.viewCount || '0', 10) || 0,
+        likes: parseInt(item.statistics?.likeCount || '0', 10) || 0,
+        comments: parseInt(item.statistics?.commentCount || '0', 10) || 0,
       };
     });
 
@@ -865,9 +898,9 @@ async function runApifyActorAsyncWithPolling(params: {
   const startedAt = Date.now();
 
   const startResp = await fetch(
-    `https://api.apify.com/v2/acts/${encodeURIComponent(actorId)}/runs?token=${encodeURIComponent(
-      params.token
-    )}`,
+    `https://api.apify.com/v2/acts/${encodeURIComponent(
+      actorId
+    )}/runs?token=${encodeURIComponent(params.token)}`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -888,7 +921,8 @@ async function runApifyActorAsyncWithPolling(params: {
     return {
       items: [],
       errorMessage: sanitizeProviderError(message),
-      quotaExceeded: startResp.status === 402 || isApifyQuotaOrBillingError(message),
+      quotaExceeded:
+        startResp.status === 402 || isApifyQuotaOrBillingError(message),
     };
   }
 
@@ -919,9 +953,9 @@ async function runApifyActorAsyncWithPolling(params: {
   ) {
     await sleep(3000);
     const pollResp = await fetch(
-      `https://api.apify.com/v2/actor-runs/${encodeURIComponent(runId)}?token=${encodeURIComponent(
-        params.token
-      )}`,
+      `https://api.apify.com/v2/actor-runs/${encodeURIComponent(
+        runId
+      )}?token=${encodeURIComponent(params.token)}`,
       { signal: AbortSignal.timeout(60_000) }
     );
     if (!pollResp.ok) break;
@@ -932,7 +966,8 @@ async function runApifyActorAsyncWithPolling(params: {
         statusMessage?: string;
       };
     };
-    if (pollJson.data?.defaultDatasetId) datasetId = pollJson.data.defaultDatasetId;
+    if (pollJson.data?.defaultDatasetId)
+      datasetId = pollJson.data.defaultDatasetId;
     status = pollJson.data?.status || status;
     statusMessage = pollJson.data?.statusMessage || statusMessage;
   }
@@ -1018,7 +1053,8 @@ function mapApifyItemsToCandidates(
         continue;
       }
 
-      const shortCode = typeof item.shortCode === 'string' ? item.shortCode.trim() : '';
+      const shortCode =
+        typeof item.shortCode === 'string' ? item.shortCode.trim() : '';
       if (
         shortCode &&
         /^[a-zA-Z0-9_-]{4,30}$/.test(shortCode) &&
@@ -1040,10 +1076,18 @@ function mapApifyItemsToCandidates(
       continue;
     }
 
-    const caption = decodeHtmlAndEscapes(
+    const rawText = decodeHtmlAndEscapes(
       String(item.text || item.caption || item.description || '')
     ).trim();
     const authorMeta = item.authorMeta as Record<string, unknown> | undefined;
+    const rawChannelName = String(
+      authorMeta?.nickName ||
+        authorMeta?.name ||
+        item.ownerFullName ||
+        item.ownerUsername ||
+        item.author ||
+        ''
+    ).trim();
     const rawAuthor = String(
       authorMeta?.name ||
         item.ownerUsername ||
@@ -1088,18 +1132,21 @@ function mapApifyItemsToCandidates(
       ? item.hashtags
           .map((t) => {
             if (typeof t === 'string') return t;
-            if (t && typeof t === 'object' && typeof (t as { name?: unknown }).name === 'string') {
+            if (
+              t &&
+              typeof t === 'object' &&
+              typeof (t as { name?: unknown }).name === 'string'
+            ) {
               return String((t as { name: string }).name);
             }
             return '';
           })
           .filter(Boolean)
-          .map((t) => (t.startsWith('#') ? t : `#${t}`))
       : [];
 
     const hashtags = sanitizeHashtagList([
-      ...rawItemTags,
-      ...(caption.match(/#[A-Za-z][A-Za-z0-9_]{1,40}/g) || []),
+      ...rawItemTags.map((t) => (t.startsWith('#') ? t : `#${t}`)),
+      ...(rawText.match(/#[A-Za-z][A-Za-z0-9_]{1,40}/g) || []),
     ]);
 
     const urlDigest = crypto
@@ -1113,10 +1160,14 @@ function mapApifyItemsToCandidates(
       campaignId,
       platform,
       authorHandle,
+      channelName: rawChannelName || rawAuthor,
       videoUrl,
       directMp4Url,
       thumbnailUrl,
-      caption: caption.slice(0, 320),
+      title: rawText,
+      description: rawText,
+      tags: rawItemTags,
+      caption: rawText.slice(0, 320),
       hashtags,
       publishedAt,
       views: Number.isFinite(views) ? views : 0,
@@ -1131,12 +1182,7 @@ function mapApifyItemsToCandidates(
 async function discoverApifyPlatform(params: {
   campaignId: string;
   platform: 'TikTok' | 'Instagram Reels';
-  title: string;
-  primarySubject: string;
-  anchorTerms: string[];
-  hashtags: string[];
   queries: string[];
-  handles: string[];
   apifyToken?: string;
 }): Promise<{
   candidates: RawCandidate[];
@@ -1147,40 +1193,15 @@ async function discoverApifyPlatform(params: {
   errorMessage?: string;
 }> {
   const token = params.apifyToken || process.env.APIFY_API_TOKEN;
+  const queryList = params.queries.map((q) => q.trim()).filter(Boolean).slice(0, 5);
 
-  // Never send bare generic hashtags (#mindset, #motivation, #business, etc.) to Apify hashtag scrapers
-  const uniqueHashtags = sanitizeHashtagList(params.hashtags)
-    .filter((h) => !isGenericBroadHashtag(h))
-    .map((h) => h.replace(/^#/, '').trim())
-    .filter(Boolean)
-    .slice(0, 5);
-
-  const cleanBrand =
-    params.primarySubject || cleanDiscoveryKeyword(params.title);
-  const cleanKeywords = Array.from(
-    new Set(
-      [
-        cleanBrand,
-        ...params.queries
-          .filter(
-            (q) =>
-              !q.startsWith('#') &&
-              !q.startsWith('@') &&
-              (params.anchorTerms.length === 0 ||
-                isQueryAnchoredToTerms(q, params.anchorTerms))
-          )
-          .map((q) => cleanDiscoveryKeyword(q)),
-      ].filter(Boolean)
-    )
-  ).slice(0, 4);
-
-  const cleanHandles = Array.from(
-    new Set(
-      params.handles
-        .map((h) => h.replace(/^@/, '').trim())
-        .filter((h) => /^[a-zA-Z0-9._]{2,40}$/.test(h))
-    )
-  ).slice(0, 4);
+  if (queryList.length === 0) {
+    return {
+      candidates: [],
+      status: 'done',
+      discoverySource: token ? 'apify' : 'web_fallback',
+    };
+  }
 
   let lastError: string | undefined;
   let quotaHit = false;
@@ -1189,60 +1210,58 @@ async function discoverApifyPlatform(params: {
     const attempts: { actorId: string; input: Record<string, unknown> }[] = [];
 
     if (params.platform === 'TikTok') {
-      if (cleanKeywords.length > 0 || uniqueHashtags.length > 0 || cleanHandles.length > 0) {
-        attempts.push({
-          actorId: 'clockworks~tiktok-scraper',
-          input: {
-            ...(uniqueHashtags.length > 0 ? { hashtags: uniqueHashtags } : {}),
-            ...(cleanKeywords.length > 0 ? { searchQueries: cleanKeywords } : {}),
-            ...(cleanHandles.length > 0 ? { profiles: cleanHandles } : {}),
-            resultsPerPage: 25,
-            shouldDownloadVideos: false,
-          },
-        });
-      }
-      if (uniqueHashtags.length > 0) {
-        attempts.push({
-          actorId: 'clockworks~tiktok-hashtag-scraper',
-          input: {
-            hashtags: uniqueHashtags,
-            resultsPerPage: 25,
-          },
-        });
-      }
+      const hashtagTokens = queryList
+        .filter((q) => q.startsWith('#'))
+        .map((q) => q.replace(/^#+/, '').replace(/\s+/g, ''))
+        .filter(Boolean);
+      const searchTerms = queryList.filter((q) => !q.startsWith('@'));
+      const profileHandles = queryList
+        .filter((q) => q.startsWith('@'))
+        .map((q) => q.replace(/^@+/, '').trim())
+        .filter((h) => /^[a-zA-Z0-9._]{2,40}$/.test(h));
+
+      attempts.push({
+        actorId: 'clockworks~tiktok-scraper',
+        input: {
+          ...(searchTerms.length > 0 ? { searchQueries: searchTerms } : {}),
+          ...(hashtagTokens.length > 0 ? { hashtags: hashtagTokens } : {}),
+          ...(profileHandles.length > 0 ? { profiles: profileHandles } : {}),
+          resultsPerPage: 25,
+          shouldDownloadVideos: false,
+        },
+      });
     } else {
-      if (uniqueHashtags.length > 0) {
+      const igHashtags = Array.from(
+        new Set(
+          queryList
+            .filter((q) => !q.startsWith('@'))
+            .map((q) => q.replace(/^#+/, '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase())
+            .filter((t) => t.length >= 3)
+        )
+      ).slice(0, 5);
+      const igHandles = queryList
+        .filter((q) => q.startsWith('@'))
+        .map((q) => q.replace(/^@+/, '').trim())
+        .filter((h) => /^[a-zA-Z0-9._]{2,40}$/.test(h));
+
+      if (igHashtags.length > 0) {
         attempts.push({
           actorId: 'apify~instagram-hashtag-scraper',
           input: {
-            hashtags: uniqueHashtags,
+            hashtags: igHashtags,
             resultsLimit: 25,
             resultsType: 'reels',
           },
         });
       }
-      if (cleanHandles.length > 0) {
+      if (igHandles.length > 0) {
         attempts.push({
           actorId: 'apify~instagram-reel-scraper',
           input: {
-            username: cleanHandles,
+            username: igHandles,
             resultsLimit: 25,
           },
         });
-      } else if (uniqueHashtags.length === 0 && cleanBrand) {
-        const compactSubject = cleanBrand
-          .replace(/[^a-zA-Z0-9]/g, '')
-          .toLowerCase();
-        if (compactSubject.length >= 4) {
-          attempts.push({
-            actorId: 'apify~instagram-hashtag-scraper',
-            input: {
-              hashtags: [compactSubject],
-              resultsLimit: 25,
-              resultsType: 'reels',
-            },
-          });
-        }
       }
     }
 
@@ -1293,22 +1312,15 @@ async function discoverApifyPlatform(params: {
     }
   }
 
-  // Zero-Cost Web/Search Fallback whenever Apify hits $5 free quota, is missing, or returns no items
   const fallbackCandidates =
     params.platform === 'TikTok'
       ? await discoverTikTokWebFallback({
           campaignId: params.campaignId,
-          primarySubject: cleanBrand,
-          anchorTerms: params.anchorTerms,
-          queries: params.queries,
-          handles: cleanHandles,
+          queries: queryList,
         })
       : await discoverInstagramWebFallback({
           campaignId: params.campaignId,
-          primarySubject: cleanBrand,
-          anchorTerms: params.anchorTerms,
-          queries: params.queries,
-          handles: cleanHandles,
+          queries: queryList,
         });
 
   return {
@@ -1324,56 +1336,212 @@ async function discoverApifyPlatform(params: {
   };
 }
 
+/**
+ * Universal Gate:
+ * Keep a video ONLY IF:
+ *   1. publishedAt >= startDate (strict UTC day boundary)
+ *   2. At least one term in strictMatchTerms appears (case-insensitive)
+ *      in video.title, video.description, video.channelName, or video.tags.
+ * Sorts valid matches by viewCount descending and returns up to Top 5
+ * (never pads with unrelated videos).
+ */
+export function applyUniversalVideoGate(params: {
+  candidates: RawCandidate[];
+  startDate?: string;
+  strictMatchTerms: string[];
+  rules?: CampaignRules;
+}): {
+  videos: CandidateVideo[];
+  platformStats: PlatformStats[];
+  kpis: CampaignKPIs;
+} {
+  let strictStartMs: number | null = null;
+  if (params.startDate && /^\d{4}-\d{2}-\d{2}/.test(params.startDate.trim())) {
+    const parsed = Date.parse(`${params.startDate.trim().slice(0, 10)}T00:00:00Z`);
+    if (Number.isFinite(parsed)) {
+      strictStartMs = parsed;
+    }
+  }
+
+  const normalizedTerms = Array.from(
+    new Set(
+      (params.strictMatchTerms || [])
+        .map((t) => decodeHtmlAndEscapes(t).trim().toLowerCase())
+        .filter((t) => t.length >= 2)
+    )
+  );
+
+  const platforms: PlatformStats['platform'][] = [
+    'TikTok',
+    'YouTube Shorts',
+    'Instagram Reels',
+  ];
+
+  const foundCountByPlatform = new Map<PlatformStats['platform'], number>();
+  for (const p of platforms) {
+    foundCountByPlatform.set(
+      p,
+      params.candidates.filter((c) => c.platform === p).length
+    );
+  }
+
+  const validMatches: CandidateVideo[] = [];
+
+  for (const v of params.candidates) {
+    if (!v.isManualLink && !isValidVideoPostUrl(v.videoUrl, v.platform)) {
+      continue;
+    }
+
+    // Rule 1: publishedAt >= startDate
+    if (strictStartMs !== null) {
+      const pubMs = v.publishedAt ? Date.parse(v.publishedAt) : NaN;
+      if (!Number.isFinite(pubMs) || pubMs < strictStartMs) {
+        continue;
+      }
+    }
+
+    // Rule 2: At least one strictMatchTerm in title, description, channelName, or tags
+    const searchableHaystack = decodeHtmlAndEscapes(
+      [
+        v.title || '',
+        v.description || '',
+        v.caption || '',
+        v.channelName || '',
+        v.authorHandle || '',
+        ...(v.tags || []),
+        ...(v.hashtags || []),
+      ].join('\n')
+    ).toLowerCase();
+
+    const matchedTerm = v.isManualLink
+      ? 'manual reference link'
+      : normalizedTerms.find((term) => searchableHaystack.includes(term));
+
+    if (!matchedTerm) {
+      continue;
+    }
+
+    const views = Math.max(0, Number(v.views) || 0);
+    const likes = Math.max(0, Number(v.likes) || 0);
+    const comments = Math.max(0, Number(v.comments) || 0);
+    const engagementRate =
+      views > 0 ? Number((((likes + comments) / views) * 100).toFixed(1)) : 0;
+
+    // Optional visual verification tier check against required caption phrases
+    const applicablePhrases = selectApplicablePhrases(
+      params.rules?.requiredPhrases || [],
+      searchableHaystack
+    );
+    const missingPhrases = applicablePhrases.filter((phrase) => {
+      const clean = cleanPhraseForCaption(phrase.text).toLowerCase();
+      return clean && !searchableHaystack.includes(clean);
+    });
+
+    validMatches.push({
+      ...v,
+      views,
+      likes,
+      comments,
+      engagementRate,
+      verificationTier:
+        missingPhrases.length === 0 ? 'full_brief_match' : 'tag_date_near_match',
+      matchExplanation: v.isManualLink
+        ? 'Manually linked reference clip'
+        : `Matched "${matchedTerm}"${
+            params.startDate ? ` · published ${v.publishedAt.slice(0, 10)}` : ''
+          }`,
+    });
+  }
+
+  // Sort strictly by viewCount descending, then likes descending; cap at 5, zero padding
+  const top5 = validMatches
+    .sort((a, b) => {
+      if (b.views !== a.views) return b.views - a.views;
+      return b.likes - a.likes;
+    })
+    .slice(0, 5);
+
+  const platformStats: PlatformStats[] = platforms.map((platform) => {
+    const matchedSubset = top5.filter((v) => v.platform === platform);
+    return {
+      platform,
+      status: 'done',
+      foundCount: foundCountByPlatform.get(platform) || 0,
+      matchedTagsDateCount: matchedSubset.length,
+      passedFullBriefCount: matchedSubset.filter(
+        (v) => v.verificationTier === 'full_brief_match'
+      ).length,
+    };
+  });
+
+  const bestVideoViews = top5[0]?.views ?? 0;
+  const viewsToBeat5th =
+    top5.length >= 5 ? top5[4].views : top5[top5.length - 1]?.views ?? 0;
+
+  let medianViews = 0;
+  if (top5.length > 0) {
+    const mid = Math.floor(top5.length / 2);
+    medianViews =
+      top5.length % 2 === 1
+        ? top5[mid].views
+        : Math.round((top5[mid - 1].views + top5[mid].views) / 2);
+  }
+
+  const withPositiveViews = top5.filter((v) => v.views > 0);
+  const avgEngagement =
+    withPositiveViews.length > 0
+      ? Number(
+          (
+            withPositiveViews.reduce((acc, v) => acc + v.engagementRate, 0) /
+            withPositiveViews.length
+          ).toFixed(1)
+        )
+      : 0;
+
+  return {
+    videos: top5,
+    platformStats,
+    kpis: {
+      viewsToBeat5th,
+      medianViews,
+      bestVideoViews,
+      avgEngagement,
+    },
+  };
+}
+
 export async function runCompetitorDiscovery(params: {
   campaignId: string;
   campaignSlug?: string;
-  title: string;
-  summary?: string;
+  searchQueries: string[];
+  strictMatchTerms: string[];
   rules: CampaignRules;
-  materials: ProvidedMaterial[];
   startDate?: string;
-  startDateIsApprox: boolean;
   systemConfig: SystemConfig;
   existingVideos?: CandidateVideo[];
 }): Promise<{
   videos: CandidateVideo[];
   platformStats: PlatformStats[];
-  kpis: ReturnType<typeof selectTop5CompliantVideos>['kpis'];
+  kpis: CampaignKPIs;
   queriesUsed: string[];
 }> {
-  const sanitizedRules: CampaignRules = {
-    ...params.rules,
-    mandatoryHashtags: sanitizeHashtagList(params.rules.mandatoryHashtags || []),
-  };
+  // Run searches strictly using ONLY Gemini's surgical searchQueries
+  const queries = Array.from(
+    new Set(
+      (params.searchQueries || [])
+        .map((q) => decodeHtmlAndEscapes(q).replace(/\s+/g, ' ').trim())
+        .filter(Boolean)
+    )
+  ).slice(0, 5);
 
-  const subjects = extractCampaignSubjects({
-    title: params.title,
-    summary: params.summary,
-    rules: sanitizedRules,
-    materials: params.materials,
-  });
-
-  const queries = buildDiscoveryQueries(
-    params.title,
-    sanitizedRules,
-    params.materials,
-    params.summary || ''
-  );
-
-  const handles = Array.from(
-    new Set([
-      ...(sanitizedRules.requiredHandles || []),
-      ...subjects.subjectHandles,
-    ])
-  );
-
-  const ytKey = decryptSecret(params.systemConfig.youtubeApiKeyEncrypted) || undefined;
-  const apifyToken = decryptSecret(params.systemConfig.apifyApiTokenEncrypted) || undefined;
+  const ytKey =
+    decryptSecret(params.systemConfig.youtubeApiKeyEncrypted) || undefined;
+  const apifyToken =
+    decryptSecret(params.systemConfig.apifyApiTokenEncrypted) || undefined;
 
   const [ytRes, ttRes, igRes] = await Promise.all([
     discoverYouTubeShorts({
       campaignId: params.campaignId,
-      anchorTerms: subjects.anchorTerms,
       queries,
       youtubeApiKey: ytKey,
       publishedAfter: params.startDate,
@@ -1381,33 +1549,32 @@ export async function runCompetitorDiscovery(params: {
     discoverApifyPlatform({
       campaignId: params.campaignId,
       platform: 'TikTok',
-      title: params.title,
-      primarySubject: subjects.primarySubject,
-      anchorTerms: subjects.anchorTerms,
-      hashtags: sanitizedRules.mandatoryHashtags,
       queries,
-      handles,
       apifyToken,
     }),
     discoverApifyPlatform({
       campaignId: params.campaignId,
       platform: 'Instagram Reels',
-      title: params.title,
-      primarySubject: subjects.primarySubject,
-      anchorTerms: subjects.anchorTerms,
-      hashtags: sanitizedRules.mandatoryHashtags,
       queries,
-      handles,
       apifyToken,
     }),
   ]);
 
   const manualExisting: RawCandidate[] = (params.existingVideos || [])
-    .filter((v) => v.isManualLink && (!v.campaignId || v.campaignId === params.campaignId))
-    .map(({ engagementRate: _e, verificationTier: _t, matchExplanation: _m, ...rest }) => ({
-      ...rest,
-      campaignId: params.campaignId,
-    }));
+    .filter(
+      (v) => v.isManualLink && (!v.campaignId || v.campaignId === params.campaignId)
+    )
+    .map(
+      ({
+        engagementRate: _e,
+        verificationTier: _t,
+        matchExplanation: _m,
+        ...rest
+      }) => ({
+        ...rest,
+        campaignId: params.campaignId,
+      })
+    );
 
   const seenUrls = new Set<string>();
   const seenIds = new Set<string>();
@@ -1432,26 +1599,13 @@ export async function runCompetitorDiscovery(params: {
     combined.push(item);
   }
 
-  // Strict start-date cutoff, hard AND anchor-term gate, view-desc sort, and Top 5 cap (zero padding)
-  const relevantCandidates = filterRelevantCandidateVideos(combined, {
-    title: params.title,
-    summary: params.summary,
-    rules: sanitizedRules,
-    materials: params.materials,
+  const gated = applyUniversalVideoGate({
+    candidates: combined,
+    startDate: params.startDate,
+    strictMatchTerms: params.strictMatchTerms,
+    rules: params.rules,
   });
 
-  const verified = selectTop5CompliantVideos(
-    relevantCandidates,
-    sanitizedRules,
-    params.startDate,
-    {
-      title: params.title,
-      summary: params.summary,
-      materials: params.materials,
-    }
-  );
-
-  // Merge provider source & quota/fallback statuses cleanly onto platformStats (never exposing raw Apify billing errors)
   const providerMap = new Map<
     PlatformStats['platform'],
     {
@@ -1496,7 +1650,7 @@ export async function runCompetitorDiscovery(params: {
     ],
   ]);
 
-  const syncedStats: PlatformStats[] = verified.platformStats.map((stat) => {
+  const syncedStats: PlatformStats[] = gated.platformStats.map((stat) => {
     const info = providerMap.get(stat.platform);
     if (!info) return stat;
     return {
@@ -1513,9 +1667,9 @@ export async function runCompetitorDiscovery(params: {
   });
 
   return {
-    videos: verified.videos,
+    videos: gated.videos,
     platformStats: syncedStats,
-    kpis: verified.kpis,
+    kpis: gated.kpis,
     queriesUsed: queries,
   };
 }
@@ -1534,10 +1688,10 @@ export async function fetchManualVideoMetadata(
   else if (host.includes('instagram.com')) platform = 'Instagram Reels';
 
   let authorHandle = '@creator';
+  let channelName = '';
   let caption = `Manual reference clip from ${videoUrl}`;
   let thumbnailUrl: string | undefined;
 
-  // Free oEmbed metadata check (YouTube / TikTok)
   try {
     const oembedEndpoint =
       platform === 'YouTube Shorts'
@@ -1558,6 +1712,7 @@ export async function fetchManualVideoMetadata(
         };
         if (json.title) caption = json.title;
         if (json.author_name) {
+          channelName = json.author_name;
           authorHandle = json.author_name.startsWith('@')
             ? json.author_name
             : `@${json.author_name.replace(/\s+/g, '')}`;
@@ -1566,9 +1721,11 @@ export async function fetchManualVideoMetadata(
       }
     }
   } catch {
-    // Fallback to URL handle extraction
     const handleMatch = parsed.pathname.match(/\/@([a-zA-Z0-9._-]+)/);
-    if (handleMatch?.[1]) authorHandle = `@${handleMatch[1]}`;
+    if (handleMatch?.[1]) {
+      authorHandle = `@${handleMatch[1]}`;
+      channelName = handleMatch[1];
+    }
   }
 
   const hashtags = Array.from(new Set(caption.match(/#[A-Za-z0-9_]+/g) || []));
@@ -1578,8 +1735,12 @@ export async function fetchManualVideoMetadata(
     campaignId,
     platform,
     authorHandle,
+    channelName,
     videoUrl: videoUrl.trim(),
     thumbnailUrl,
+    title: caption,
+    description: caption,
+    tags: hashtags,
     caption,
     hashtags,
     publishedAt: new Date().toISOString(),
@@ -1610,7 +1771,9 @@ export async function fetchLivePostMetrics(
 
   if (platform === 'youtube') {
     const videoId = extractYouTubeVideoId(postUrl);
-    const ytKey = decryptSecret(systemConfig.youtubeApiKeyEncrypted) || process.env.YOUTUBE_API_KEY;
+    const ytKey =
+      decryptSecret(systemConfig.youtubeApiKeyEncrypted) ||
+      process.env.YOUTUBE_API_KEY;
     if (videoId && ytKey) {
       try {
         const apiUrl = new URL('https://www.googleapis.com/youtube/v3/videos');
@@ -1643,8 +1806,7 @@ export async function fetchLivePostMetrics(
       try {
         const resp = await fetch(`https://www.youtube.com/watch?v=${videoId}`, {
           headers: {
-            'User-Agent':
-              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+            'User-Agent': BROWSER_UA,
           },
           signal: AbortSignal.timeout(8000),
         });
@@ -1698,8 +1860,7 @@ export async function fetchLivePostMetrics(
           `https://www.instagram.com/reel/${shortcode}/embed/captioned/`,
           {
             headers: {
-              'User-Agent':
-                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+              'User-Agent': BROWSER_UA,
             },
             signal: AbortSignal.timeout(8000),
           }
@@ -1708,7 +1869,9 @@ export async function fetchLivePostMetrics(
           const html = await resp.text();
           const playMatch = html.match(/"video_play_count"\s*:\s*(\d+)/);
           const viewMatch = html.match(/"video_view_count"\s*:\s*(\d+)/);
-          const likeMatch = html.match(/"edge_media_preview_like"\s*:\s*\{\s*"count"\s*:\s*(\d+)/);
+          const likeMatch = html.match(
+            /"edge_media_preview_like"\s*:\s*\{\s*"count"\s*:\s*(\d+)/
+          );
           const views = Number(playMatch?.[1] || viewMatch?.[1] || 0);
           const likes = Number(likeMatch?.[1] || 0);
           if (views > 0 || likes > 0) {
@@ -1728,4 +1891,3 @@ export async function fetchLivePostMetrics(
     syncedLive: false,
   };
 }
-

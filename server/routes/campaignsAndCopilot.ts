@@ -8,24 +8,29 @@ import type {
 import {
   buildRadarCampaignSummary,
   calculateCampaignOpportunityScore,
-  filterRelevantCandidateVideos,
   isBlacklistedHashtag,
+  isGenericBroadHashtag,
   mergeRules,
   normalizeCampaignSlug,
   normalizeContentRewardsUrl,
   runPreflightCheck,
-  sanitizeHashtagList,
-  selectTop5CompliantVideos,
 } from '../../shared/engine';
 import { appendActivity, type ClipfyDatabase, getDbSnapshot, mutateDb } from '../db';
-import { analyzeFileWithGemini, generateCopilotReply } from '../gemini';
+import {
+  analyzeFileWithGemini,
+  auditSubmissionRejectionShield,
+  generateCopilotReply,
+  generateHookAndCapCutStudio,
+} from '../gemini';
 import { type AuthedRequest, requireAuth } from '../middleware/auth';
+import { createRateLimiter } from '../middleware/rateLimit';
 import {
   discoverPublicContentRewardsCampaigns,
   fetchAndParseCampaign,
   isGenericSiteShellCopy,
 } from '../services/contentRewards';
 import {
+  applyUniversalVideoGate,
   fetchManualVideoMetadata,
   isApifyQuotaOrBillingError,
   runCompetitorDiscovery,
@@ -38,6 +43,28 @@ export const activitiesRouter = Router();
 
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const lastResearchAtByUser = new Map<string, number>();
+
+const analyzeRateLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  maxRequests: 20,
+  message: 'Campaign analysis rate limit reached. Please wait a moment before analyzing more campaigns.',
+});
+
+const hookStudioRateLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  maxRequests: 25,
+  message: 'AI Hook Studio rate limit reached. Please wait a moment before generating more hooks.',
+});
+
+const shieldRateLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  maxRequests: 25,
+  message: 'Rejection Shield rate limit reached. Please wait a moment before running another audit.',
+});
+
+export function clearUserResearchCooldown(userId: string): void {
+  lastResearchAtByUser.delete(userId);
+}
 
 export function buildDeduplicatedRadarList(db: ClipfyDatabase): RadarCampaign[] {
   const byCrId = new Map<string, Campaign>();
@@ -108,6 +135,25 @@ campaignsRouter.use(requireAuth);
 copilotRouter.use(requireAuth);
 activitiesRouter.use(requireAuth);
 
+function resolveStrictMatchTerms(campaign: Partial<Campaign>): string[] {
+  if (
+    Array.isArray(campaign.strictMatchTerms) &&
+    campaign.strictMatchTerms.length > 0
+  ) {
+    return campaign.strictMatchTerms;
+  }
+  const fallback = [
+    ...(campaign.subjectEntities || []),
+    ...(campaign.rules?.requiredHandles || []),
+    ...(campaign.rules?.mandatoryHashtags || []).filter(
+      (t) => !isGenericBroadHashtag(t) && !isBlacklistedHashtag(t)
+    ),
+  ]
+    .map((t) => t.trim())
+    .filter(Boolean);
+  return Array.from(new Set(fallback));
+}
+
 function sanitizeCampaignForDisplay(campaign: Campaign): Campaign {
   const cleanRules = campaign.rules ? mergeRules(campaign.rules, {}) : campaign.rules;
   const cleanPlatformStats = (campaign.platformStats || []).map((s) => {
@@ -135,12 +181,24 @@ campaignsRouter.get('/', (req: AuthedRequest, res) => {
   const db = getDbSnapshot();
   const list = db.campaigns
     .filter((c) => c.userId === req.user!.id)
-    .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+    .sort((a, b) => {
+      const pinDiff = (b.isPinned ? 1 : 0) - (a.isPinned ? 1 : 0);
+      if (pinDiff !== 0) return pinDiff;
+      return Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
+    })
     .map(sanitizeCampaignForDisplay);
   res.json({ campaigns: list });
 });
 
-// Declared BEFORE /:id so /radar is never matched as a campaign id
+// Declared BEFORE /:id so static paths are never matched as a campaign id
+campaignsRouter.get('/workspace-meta', (_req: AuthedRequest, res) => {
+  const db = getDbSnapshot();
+  res.json({
+    featuredCampaigns: db.systemConfig.featuredCampaigns || [],
+    announcement: db.systemConfig.announcement || null,
+  });
+});
+
 campaignsRouter.get('/radar', (_req: AuthedRequest, res) => {
   const db = getDbSnapshot();
   res.json({ radarCampaigns: buildDeduplicatedRadarList(db) });
@@ -244,6 +302,7 @@ async function executeCampaignPipeline(params: {
   campaignId: string;
   rawUrl: string;
   existingCampaign?: Campaign;
+  bypassCache?: boolean;
 }): Promise<Campaign> {
   const snapshot = getDbSnapshot();
   const user = snapshot.users.find((u) => u.id === params.userId);
@@ -260,20 +319,22 @@ async function executeCampaignPipeline(params: {
   const existingForSameSlug =
     params.existingCampaign &&
     normalizeCampaignSlug(params.existingCampaign.crCampaignId) === campaignSlug
-      ? params.existingCampaign.topVideos || params.existingCampaign.videos
+      ? (params.existingCampaign.topVideos || params.existingCampaign.videos).filter(
+          (v) => Boolean(v.isManualLink)
+        )
       : [];
 
   const discovery = await runCompetitorDiscovery({
     campaignId: params.campaignId,
     campaignSlug,
-    title: scraped.title,
-    summary: scraped.summary,
+    searchQueries: scraped.searchQueries,
+    strictMatchTerms: scraped.strictMatchTerms,
     rules: scraped.rules,
-    materials: scraped.materials,
     startDate: scraped.startDate,
-    startDateIsApprox: scraped.startDateIsApprox,
     systemConfig: snapshot.systemConfig,
-    existingVideos: existingForSameSlug,
+    existingVideos: params.bypassCache
+      ? existingForSameSlug.filter((v) => v.isManualLink)
+      : existingForSameSlug,
   });
 
   const hasBlockedPlatform = discovery.platformStats.some(
@@ -312,9 +373,14 @@ async function executeCampaignPipeline(params: {
     materialsLocked: scraped.materialsLocked,
     diagnostics: [
       ...scraped.diagnostics,
+      `Subject entities: ${scraped.subjectEntities.join(', ') || 'None'}`,
       `Discovery queries executed: ${discovery.queriesUsed.join(', ') || 'None'}`,
+      `Strict match terms: ${scraped.strictMatchTerms.join(', ') || 'None'}`,
     ],
     rules: scraped.rules,
+    subjectEntities: scraped.subjectEntities,
+    searchQueries: scraped.searchQueries,
+    strictMatchTerms: scraped.strictMatchTerms,
     materials: scraped.materials,
     platformStats: discovery.platformStats,
     videos: isolatedVideos,
@@ -342,9 +408,15 @@ async function executeCampaignPipeline(params: {
 
     const idx = db.campaigns.findIndex((c) => c.id === campaignRecord.id);
     if (idx >= 0) {
+      campaignRecord.isPinned = db.campaigns[idx].isPinned;
       db.campaigns[idx] = campaignRecord;
     } else {
       db.campaigns.unshift(campaignRecord);
+    }
+
+    const owner = db.users.find((u) => u.id === params.userId);
+    if (owner) {
+      owner.campaignsAnalyzedCount = (owner.campaignsAnalyzedCount ?? 0) + 1;
     }
 
     if (scraped.usedBotAutoJoin) {
@@ -383,7 +455,7 @@ async function executeCampaignPipeline(params: {
   return campaignRecord;
 }
 
-campaignsRouter.post('/analyze', async (req: AuthedRequest, res) => {
+campaignsRouter.post('/analyze', analyzeRateLimiter, async (req: AuthedRequest, res) => {
   const { url, forceRefresh } = req.body as {
     url?: string;
     forceRefresh?: boolean;
@@ -417,6 +489,9 @@ campaignsRouter.post('/analyze', async (req: AuthedRequest, res) => {
           const cSlug = c.campaignSlug || normalizeCampaignSlug(c.crCampaignId);
           if (cSlug !== campaignSlug) return false;
           if (c.status === 'error') return false;
+          if (!c.strictMatchTerms?.length && !c.searchQueries?.length) {
+            return false;
+          }
           if ((c.rules?.mandatoryHashtags || []).some((t) => isBlacklistedHashtag(t))) {
             return false;
           }
@@ -469,16 +544,12 @@ campaignsRouter.post('/analyze', async (req: AuthedRequest, res) => {
               ...rest
             }) => ({ ...rest, campaignId: targetId })
           );
-          const top5Result = selectTop5CompliantVideos(
-            isolatedRaw,
-            cleanRules,
-            freshCached.startDate,
-            {
-              title: freshCached.title,
-              summary: freshCached.summary,
-              materials: freshCached.materials,
-            }
-          );
+          const top5Result = applyUniversalVideoGate({
+            candidates: isolatedRaw,
+            startDate: freshCached.startDate,
+            strictMatchTerms: resolveStrictMatchTerms(freshCached),
+            rules: cleanRules,
+          });
           const isolatedVideos = top5Result.videos;
 
           const cloned: Campaign = sanitizeCampaignForDisplay({
@@ -505,9 +576,15 @@ campaignsRouter.post('/analyze', async (req: AuthedRequest, res) => {
 
           const existingIdx = db.campaigns.findIndex((c) => c.id === targetId);
           if (existingIdx >= 0) {
+            cloned.isPinned = db.campaigns[existingIdx].isPinned;
             db.campaigns[existingIdx] = cloned;
           } else {
             db.campaigns.unshift(cloned);
+          }
+
+          const owner = db.users.find((u) => u.id === req.user!.id);
+          if (owner) {
+            owner.campaignsAnalyzedCount = (owner.campaignsAnalyzedCount ?? 0) + 1;
           }
 
           if (!db.systemConfig.telemetry) {
@@ -530,12 +607,12 @@ campaignsRouter.post('/analyze', async (req: AuthedRequest, res) => {
       }
     }
 
-    // Per-user cooldown check for live research calls
+    // Per-user cooldown check for live research calls (skip when user explicitly clicks forceRefresh)
     const cooldownSeconds = Math.max(
       0,
       Number(snap.systemConfig.researchCooldownSeconds ?? 15)
     );
-    if (cooldownSeconds > 0) {
+    if (!forceRefresh && cooldownSeconds > 0) {
       const lastRun = lastResearchAtByUser.get(req.user!.id) || 0;
       const elapsedMs = nowMs - lastRun;
       if (elapsedMs < cooldownSeconds * 1000) {
@@ -562,6 +639,7 @@ campaignsRouter.post('/analyze', async (req: AuthedRequest, res) => {
       campaignId,
       rawUrl: url,
       existingCampaign: existingForUser,
+      bypassCache: Boolean(forceRefresh),
     });
     res.status(201).json({ campaign, cached: false });
   } catch (err) {
@@ -572,7 +650,7 @@ campaignsRouter.post('/analyze', async (req: AuthedRequest, res) => {
   }
 });
 
-campaignsRouter.post('/:id/rerun', async (req: AuthedRequest, res) => {
+campaignsRouter.post('/:id/rerun', analyzeRateLimiter, async (req: AuthedRequest, res) => {
   const db = getDbSnapshot();
   const existing = db.campaigns.find(
     (c) => c.id === req.params.id && (c.userId === req.user!.id || req.user!.is_admin)
@@ -588,6 +666,7 @@ campaignsRouter.post('/:id/rerun', async (req: AuthedRequest, res) => {
       campaignId: existing.id,
       rawUrl: existing.url,
       existingCampaign: existing,
+      bypassCache: true,
     });
     res.json({ campaign });
   } catch (err) {
@@ -614,13 +693,7 @@ campaignsRouter.post('/:id/reverify', async (req: AuthedRequest, res) => {
       const sourceList = (c.topVideos || c.videos).filter(
         (v) => !v.campaignId || v.campaignId === c.id
       );
-      const relevant = filterRelevantCandidateVideos(sourceList, {
-        title: c.title,
-        summary: c.summary,
-        rules: c.rules,
-        materials: c.materials,
-      });
-      const raw = relevant.map(
+      const raw = sourceList.map(
         ({
           engagementRate: _e,
           verificationTier: _t,
@@ -628,12 +701,12 @@ campaignsRouter.post('/:id/reverify', async (req: AuthedRequest, res) => {
           ...rest
         }) => ({ ...rest, campaignId: c.id })
       );
-      const verified = selectTop5CompliantVideos(
-        raw,
-        c.rules,
-        c.startDate,
-        { title: c.title, summary: c.summary, materials: c.materials }
-      );
+      const verified = applyUniversalVideoGate({
+        candidates: raw,
+        startDate: c.startDate,
+        strictMatchTerms: resolveStrictMatchTerms(c),
+        rules: c.rules,
+      });
       c.videos = verified.videos;
       c.topVideos = verified.videos;
       if (!db.topVideosBySlug) db.topVideosBySlug = {};
@@ -740,12 +813,12 @@ campaignsRouter.post('/:id/add-video', async (req: AuthedRequest, res) => {
             ...rest
           }) => ({ ...rest, campaignId: c.id })
         );
-      const verified = selectTop5CompliantVideos(
-        [manualRaw, ...existingRaw],
-        c.rules,
-        c.startDate,
-        { title: c.title, summary: c.summary, materials: c.materials }
-      );
+      const verified = applyUniversalVideoGate({
+        candidates: [manualRaw, ...existingRaw],
+        startDate: c.startDate,
+        strictMatchTerms: resolveStrictMatchTerms(c),
+        rules: c.rules,
+      });
       c.videos = verified.videos;
       c.topVideos = verified.videos;
       if (!db.topVideosBySlug) db.topVideosBySlug = {};
@@ -805,6 +878,159 @@ campaignsRouter.post('/:id/preflight-check', (req: AuthedRequest, res) => {
   });
 
   res.json({ result });
+});
+
+campaignsRouter.post(
+  '/:id/hook-studio',
+  hookStudioRateLimiter,
+  async (req: AuthedRequest, res) => {
+  const db = getDbSnapshot();
+  const campaign = db.campaigns.find(
+    (c) =>
+      c.id === req.params.id && (c.userId === req.user!.id || req.user!.is_admin)
+  );
+  if (!campaign) {
+    res.status(404).json({ error: 'Campaign not found.' });
+    return;
+  }
+
+  const { customAngle, focusVideoUrl } = (req.body || {}) as {
+    customAngle?: string;
+    focusVideoUrl?: string;
+  };
+
+  try {
+    const studio = await generateHookAndCapCutStudio({
+      campaign,
+      customAngle,
+      focusVideoUrl,
+    });
+
+    await mutateDb((mDb) => {
+      if (!mDb.systemConfig.telemetry) {
+        mDb.systemConfig.telemetry = { geminiCalls: 0, crayoJobs: 0, cacheHits: 0 };
+      }
+      mDb.systemConfig.telemetry.geminiCalls += 1;
+      appendActivity(mDb, {
+        userId: req.user!.id,
+        type: 'gemini_analysis',
+        title: `AI Hook & CapCut Studio (${campaign.title})`,
+        detail: `Generated ${studio.hooks.length} hooks and ${studio.blueprints.length} CapCut blueprints via ${studio.modelUsed}.`,
+        creditsDelta: 0,
+      });
+    });
+
+    res.json({ studio });
+  } catch (err) {
+    res.status(502).json({
+      error:
+        err instanceof Error
+          ? err.message
+          : 'Failed to generate AI hooks and CapCut blueprints.',
+    });
+  }
+});
+
+campaignsRouter.post(
+  '/:id/rejection-shield',
+  shieldRateLimiter,
+  async (req: AuthedRequest, res) => {
+  const db = getDbSnapshot();
+  const campaign = db.campaigns.find(
+    (c) =>
+      c.id === req.params.id && (c.userId === req.user!.id || req.user!.is_admin)
+  );
+  if (!campaign) {
+    res.status(404).json({ error: 'Campaign not found.' });
+    return;
+  }
+
+  const { draftCaption, bioUrl, durationAndFormatNotes } = (req.body || {}) as {
+    draftCaption?: string;
+    bioUrl?: string;
+    durationAndFormatNotes?: string;
+  };
+
+  if (!draftCaption?.trim() && !bioUrl?.trim() && !durationAndFormatNotes?.trim()) {
+    res.status(400).json({
+      error: 'Enter your draft caption, bio link, or clip duration notes to audit.',
+    });
+    return;
+  }
+
+  try {
+    const audit = await auditSubmissionRejectionShield({
+      campaign,
+      draftCaption: draftCaption || '',
+      bioUrl: bioUrl || '',
+      durationAndFormatNotes: durationAndFormatNotes || '',
+    });
+
+    await mutateDb((mDb) => {
+      if (!mDb.systemConfig.telemetry) {
+        mDb.systemConfig.telemetry = { geminiCalls: 0, crayoJobs: 0, cacheHits: 0 };
+      }
+      mDb.systemConfig.telemetry.geminiCalls += 1;
+      appendActivity(mDb, {
+        userId: req.user!.id,
+        type: 'gemini_analysis',
+        title: `Rejection Shield Audit: ${audit.verdictLabel}`,
+        detail: `${campaign.title} audited via ${audit.modelUsed}.`,
+        creditsDelta: 0,
+      });
+    });
+
+    res.json({ audit });
+  } catch (err) {
+    res.status(502).json({
+      error:
+        err instanceof Error
+          ? err.message
+          : 'Rejection Shield audit failed. Verify GEMINI_API_KEY configuration.',
+    });
+  }
+});
+
+campaignsRouter.patch('/:id/pin', async (req: AuthedRequest, res) => {
+  try {
+    const updated = await mutateDb((db) => {
+      const target = db.campaigns.find(
+        (c) =>
+          c.id === req.params.id && (c.userId === req.user!.id || req.user!.is_admin)
+      );
+      if (!target) throw new Error('Campaign not found.');
+      const nextPinned =
+        typeof (req.body as { isPinned?: unknown })?.isPinned === 'boolean'
+          ? Boolean((req.body as { isPinned?: boolean }).isPinned)
+          : !Boolean(target.isPinned);
+      target.isPinned = nextPinned;
+      return sanitizeCampaignForDisplay(target);
+    });
+    res.json({ campaign: updated });
+  } catch (err) {
+    res
+      .status(404)
+      .json({ error: err instanceof Error ? err.message : 'Campaign not found.' });
+  }
+});
+
+campaignsRouter.delete('/:id', async (req: AuthedRequest, res) => {
+  try {
+    const deletedId = await mutateDb((db) => {
+      const target = db.campaigns.find(
+        (c) =>
+          c.id === req.params.id && (c.userId === req.user!.id || req.user!.is_admin)
+      );
+      if (!target) throw new Error('Campaign not found.');
+      db.campaigns = db.campaigns.filter((c) => c.id !== target.id);
+      return target.id;
+    });
+    res.json({ deletedId });
+  } catch (err) {
+    res
+      .status(404)
+      .json({ error: err instanceof Error ? err.message : 'Campaign not found.' });
+  }
 });
 
 // --- Gemini AI Copilot & Multimodal Doc/Video File Analyzer ---

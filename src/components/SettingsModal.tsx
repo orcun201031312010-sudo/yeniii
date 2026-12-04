@@ -78,7 +78,7 @@ export function SettingsModal({
       setFeedback({ type: ok ? 'ok' : 'err', text: res.message });
       pushToast({
         kind: ok ? 'success' : 'error',
-        title: ok ? 'Session Cookie Active' : 'Cookie Verification Failed',
+        title: ok ? 'Session Cookie Active!' : 'Cookie Verification Failed',
         detail: res.message,
       });
       await refreshStatus();
@@ -114,7 +114,7 @@ export function SettingsModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-[#0B1020]/80 backdrop-blur-md"
       role="dialog"
       aria-modal="true"
       aria-labelledby="session-cookie-modal-title"
@@ -122,18 +122,20 @@ export function SettingsModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-xl bg-[#121216] border border-white/15 rounded-t-2xl sm:rounded-2xl p-5 sm:p-6 space-y-5 shadow-[0_24px_80px_rgba(0,0,0,0.85)]"
+        className="w-full max-w-xl bg-[#131B31] border-2 border-white/15 rounded-t-3xl sm:rounded-3xl p-5 sm:p-7 space-y-5 shadow-[0_24px_80px_rgba(0,0,0,0.85)] animate-pop"
       >
         <div className="flex items-start justify-between gap-4">
           <div className="space-y-1">
             <h2
               id="session-cookie-modal-title"
-              className="text-base font-bold text-[#FAFAFA] flex items-center gap-2"
+              className="font-display text-lg font-extrabold text-[#FAFAFA] flex items-center gap-2.5"
             >
-              <Cookie className="w-4 h-4 text-[#06B6D4]" />
-              Content Rewards Session Cookie
+              <span className="w-8 h-8 rounded-xl bg-[#22D3EE]/15 border border-[#22D3EE]/35 flex items-center justify-center shrink-0">
+                <Cookie className="w-4 h-4 text-[#22D3EE]" />
+              </span>
+              Content Rewards Session Cookie 🍪
             </h2>
-            <p className="text-xs text-[#A1A1AA]">
+            <p className="text-xs sm:text-sm text-[#A1A1AA]">
               Used automatically by the backend to bypass &ldquo;Join Campaign&rdquo; gates and read full campaign requirements and linked rule docs.
             </p>
           </div>
@@ -141,7 +143,7 @@ export function SettingsModal({
             type="button"
             onClick={onClose}
             aria-label="Close session settings"
-            className="p-2 rounded-lg text-[#A1A1AA] hover:text-[#FAFAFA] hover:bg-white/10 cursor-pointer transition-colors"
+            className="w-9 h-9 rounded-xl text-[#A1A1AA] hover:text-[#FAFAFA] hover:bg-white/10 flex items-center justify-center cursor-pointer transition-colors shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -149,19 +151,19 @@ export function SettingsModal({
 
         {/* Status Grid */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div className="p-3.5 rounded-lg bg-[#09090B] border border-white/10 space-y-1">
-            <div className="text-[11px] font-medium uppercase tracking-wider text-[#71717A]">
+          <div className="p-4 rounded-2xl bg-[#080D1A] border-2 border-white/10 space-y-1">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-[#A1A1AA]">
               Server Env (`CONTENTREWARDS_COOKIE`)
             </div>
-            <div className="text-xs font-semibold flex items-center gap-1.5">
+            <div className="text-xs font-bold flex items-center gap-1.5">
               {loadingStatus ? (
                 <span className="text-[#A1A1AA]">Checking...</span>
               ) : sessionStatus?.envCookieConfigured ? (
                 <span
                   className={
                     sessionStatus.envCookieStatus === 'active'
-                      ? 'text-[#10B981]'
-                      : 'text-[#F59E0B]'
+                      ? 'text-[#34D399]'
+                      : 'text-[#FBBF24]'
                   }
                 >
                   {sessionStatus.envCookieStatus === 'active'
@@ -174,20 +176,20 @@ export function SettingsModal({
             </div>
           </div>
 
-          <div className="p-3.5 rounded-lg bg-[#09090B] border border-white/10 space-y-1">
-            <div className="text-[11px] font-medium uppercase tracking-wider text-[#71717A]">
+          <div className="p-4 rounded-2xl bg-[#080D1A] border-2 border-white/10 space-y-1">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-[#A1A1AA]">
               Saved Session Cookie
             </div>
-            <div className="text-xs font-semibold">
+            <div className="text-xs font-bold">
               {user.personalCrStatus === 'connected' ||
               sessionStatus?.sharedBotStatus === 'active' ? (
-                <span className="text-[#10B981] inline-flex items-center gap-1.5">
+                <span className="text-[#34D399] inline-flex items-center gap-1.5">
                   <CheckCircle2 className="w-3.5 h-3.5" />
                   Connected
                 </span>
               ) : user.personalCrStatus === 'expired' ||
                 sessionStatus?.sharedBotStatus === 'expired' ? (
-                <span className="text-[#F59E0B]">Expired — Paste Fresh Cookie</span>
+                <span className="text-[#FBBF24]">Expired — Paste Fresh Cookie</span>
               ) : (
                 <span className="text-[#71717A]">Not Configured</span>
               )}
@@ -196,7 +198,7 @@ export function SettingsModal({
         </div>
 
         {effectiveSummary && (
-          <div className="flex items-center justify-between gap-2 text-xs text-[#A1A1AA] bg-[#09090B] px-3 py-2 rounded-lg border border-white/10">
+          <div className="flex items-center justify-between gap-2 text-xs text-[#A1A1AA] bg-[#080D1A] px-3.5 py-2.5 rounded-2xl border-2 border-white/10">
             <span className="truncate font-mono-num">
               Stored: {effectiveSummary}
             </span>
@@ -204,9 +206,9 @@ export function SettingsModal({
               type="button"
               onClick={handleClearCookies}
               disabled={clearing}
-              className="text-[#F43F5E] hover:underline flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-50"
+              className="text-[#F43F5E] font-bold hover:underline flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-50"
             >
-              <Trash2 className="w-3 h-3" />
+              <Trash2 className="w-3.5 h-3.5" />
               {clearing ? 'Clearing...' : 'Clear'}
             </button>
           </div>
@@ -215,21 +217,21 @@ export function SettingsModal({
         {feedback && (
           <div
             role="status"
-            className={`p-3 rounded-lg text-xs border ${
+            className={`p-3.5 rounded-2xl text-xs font-semibold border-2 ${
               feedback.type === 'ok'
-                ? 'bg-[#10B981]/10 border-[#10B981]/30 text-[#10B981]'
-                : 'bg-[#F43F5E]/10 border-[#F43F5E]/30 text-[#F43F5E]'
+                ? 'bg-[#34D399]/12 border-[#34D399]/40 text-[#34D399] animate-pop'
+                : 'bg-[#F43F5E]/15 border-[#F43F5E]/40 text-[#FCA5A5] animate-shake'
             }`}
           >
             {feedback.text}
           </div>
         )}
 
-        <form onSubmit={handleSaveCookies} className="space-y-3">
+        <form onSubmit={handleSaveCookies} className="space-y-4">
           <div className="space-y-1.5">
             <label
               htmlFor="cr-session-cookie-input"
-              className="block text-xs font-medium text-[#A1A1AA]"
+              className="block text-xs font-bold text-[#CBD5E1]"
             >
               Paste Cookie-Editor JSON Export or Raw Cookie Header
             </label>
@@ -239,24 +241,24 @@ export function SettingsModal({
               value={rawCookies}
               onChange={(e) => setRawCookies(e.target.value)}
               placeholder='[{"name":"__Host-cr-access-token","value":"..."}] or __Host-cr-access-token=...; __Secure-cr-session=...'
-              className="w-full px-3 py-2.5 rounded-lg bg-[#09090B] border border-white/10 focus:border-[#06B6D4] focus:outline-none text-xs font-mono-num text-[#FAFAFA]"
+              className="w-full px-3.5 py-2.5 rounded-2xl bg-[#080D1A] border-2 border-white/15 focus:border-[#22D3EE] focus:outline-none text-xs font-mono-num text-[#FAFAFA] placeholder:text-[#71717A]"
             />
           </div>
 
-          <div className="flex items-center justify-end gap-2.5 pt-1">
+          <div className="flex items-center justify-end gap-3 pt-1">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 text-xs font-medium text-[#FAFAFA] cursor-pointer"
+              className="min-h-[44px] px-4 py-2 rounded-2xl btn-3d-surface text-xs font-bold text-[#FAFAFA] cursor-pointer"
             >
               Close
             </button>
             <button
               type="submit"
               disabled={saving || !rawCookies.trim()}
-              className="px-4 py-2 rounded-lg bg-[#06B6D4] hover:bg-[#0891B2] disabled:opacity-50 text-[#09090B] text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+              className="min-h-[44px] px-5 py-2 rounded-2xl btn-3d-cyan disabled:opacity-50 text-xs sm:text-sm font-extrabold flex items-center gap-1.5 cursor-pointer"
             >
-              {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              {saving && <Loader2 className="w-4 h-4 animate-spin" />}
               {saving ? 'Verifying...' : 'Verify & Save Cookie'}
             </button>
           </div>
