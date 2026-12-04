@@ -1,0 +1,8 @@
+{
+  "name": "Clipfy — Creator OS for Content Rewards",
+  "description": "Intelligence, brief-auditing, viral competitor discovery, and AI remixing platform engineered for short-form video clippers working on contentrewards.com campaigns.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

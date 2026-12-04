@@ -1,0 +1,254 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Primitive helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'marioalexx2010@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidRemixDefaults(defaults) {
+      return defaults is map &&
+        defaults.keys().hasAll(['aspectRatio', 'captionStyle', 'autoIncludeMandatoryHashtags', 'autoIncludeRequiredCaption']) &&
+        defaults.keys().hasOnly(['aspectRatio', 'captionStyle', 'autoIncludeMandatoryHashtags', 'autoIncludeRequiredCaption']) &&
+        defaults.aspectRatio in ['9:16', '1:1', '16:9'] &&
+        defaults.captionStyle in ['bold_hormozi', 'clean_minimal', 'neon_pop'] &&
+        defaults.autoIncludeMandatoryHashtags is bool &&
+        defaults.autoIncludeRequiredCaption is bool;
+    }
+
+    function isValidUser(data) {
+      return data.keys().hasAll([
+          'id', 'email', 'name', 'is_admin', 'credits',
+          'personalCrStatus', 'remixDefaults', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'email', 'name', 'is_admin', 'credits',
+          'personalCrStatus', 'personalCrCookieSummary', 'crayoKeyMasked',
+          'remixDefaults', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.is_admin is bool &&
+        data.credits is int && data.credits >= 0 && data.credits <= 100000 &&
+        data.personalCrStatus in ['not_connected', 'connected', 'expired'] &&
+        (!('personalCrCookieSummary' in data) || (data.personalCrCookieSummary is string && data.personalCrCookieSummary.size() <= 500)) &&
+        (!('crayoKeyMasked' in data) || (data.crayoKeyMasked is string && data.crayoKeyMasked.size() <= 120)) &&
+        isValidRemixDefaults(data.remixDefaults) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCampaign(data) {
+      return data.keys().hasAll([
+          'id', 'userId', 'crCampaignId', 'url', 'title', 'summary', 'status',
+          'startDateIsApprox', 'materialsLocked', 'diagnostics', 'rules',
+          'materials', 'platformStats', 'videos', 'kpis', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'userId', 'crCampaignId', 'url', 'title', 'summary', 'status',
+          'startDate', 'startDateIsApprox', 'endDate', 'materialsLocked', 'diagnostics',
+          'rules', 'materials', 'platformStats', 'videos', 'kpis', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.userId) &&
+        data.crCampaignId is string && data.crCampaignId.size() >= 1 && data.crCampaignId.size() <= 128 &&
+        data.url is string && data.url.size() >= 1 && data.url.size() <= 2048 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 300 &&
+        data.summary is string && data.summary.size() <= 5000 &&
+        data.status in ['done', 'partial', 'running', 'error'] &&
+        (!('startDate' in data) || (data.startDate is string && data.startDate.size() <= 64)) &&
+        data.startDateIsApprox is bool &&
+        (!('endDate' in data) || (data.endDate is string && data.endDate.size() <= 64)) &&
+        data.materialsLocked is bool &&
+        data.diagnostics is list && data.diagnostics.size() <= 50 &&
+        (data.diagnostics.size() == 0 || data.diagnostics[0] is string) &&
+        data.rules is map &&
+        data.materials is list && data.materials.size() <= 100 &&
+        (data.materials.size() == 0 || data.materials[0] is map) &&
+        data.platformStats is list && data.platformStats.size() <= 10 &&
+        (data.platformStats.size() == 0 || data.platformStats[0] is map) &&
+        data.videos is list && data.videos.size() <= 200 &&
+        (data.videos.size() == 0 || data.videos[0] is map) &&
+        data.kpis is map &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRemixJob(data) {
+      return data.keys().hasAll([
+          'id', 'userId', 'campaignId', 'campaignTitle', 'sourceVideoUrl',
+          'resolvedMp4Url', 'status', 'progress', 'generatedCaption',
+          'captionCompliant', 'creditCharged', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'userId', 'campaignId', 'campaignTitle', 'sourceVideoUrl',
+          'resolvedMp4Url', 'status', 'progress', 'outputMp4Url',
+          'generatedCaption', 'captionCompliant', 'errorMessage',
+          'creditCharged', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.userId) &&
+        data.campaignId is string && data.campaignId.size() >= 1 && data.campaignId.size() <= 128 &&
+        data.campaignTitle is string && data.campaignTitle.size() >= 1 && data.campaignTitle.size() <= 300 &&
+        data.sourceVideoUrl is string && data.sourceVideoUrl.size() <= 2048 &&
+        data.resolvedMp4Url is string && data.resolvedMp4Url.size() <= 2048 &&
+        data.status in ['resolving_mp4', 'queued', 'rendering', 'completed', 'failed'] &&
+        data.progress is int && data.progress >= 0 && data.progress <= 100 &&
+        (!('outputMp4Url' in data) || (data.outputMp4Url is string && data.outputMp4Url.size() <= 2048)) &&
+        data.generatedCaption is string && data.generatedCaption.size() <= 4000 &&
+        data.captionCompliant is bool &&
+        (!('errorMessage' in data) || (data.errorMessage is string && data.errorMessage.size() <= 1000)) &&
+        data.creditCharged is int && data.creditCharged >= 0 && data.creditCharged <= 100 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidActivity(data) {
+      return data.keys().hasAll(['id', 'userId', 'type', 'title', 'detail', 'creditsDelta', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'userId', 'type', 'title', 'detail', 'creditsDelta', 'createdAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.userId) &&
+        data.type is string && data.type.size() >= 1 && data.type.size() <= 64 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.detail is string && data.detail.size() <= 2000 &&
+        data.creditsDelta is int && data.creditsDelta >= -1000 && data.creditsDelta <= 1000 &&
+        data.createdAt is timestamp;
+    }
+
+    // Connection test probe
+    match /test/{docId} {
+      allow get: if isSignedIn() && isValidId(docId);
+      allow list, write: if false;
+    }
+
+    // Admin registry
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && isValidId(adminId) && (request.auth.uid == adminId || isAdmin());
+      allow list: if isAdmin();
+      allow create, update, delete: if isAdmin() && isValidId(adminId);
+    }
+
+    // User profiles (PII isolated to owner or admin)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && resource.data.id == request.auth.uid);
+      allow create: if isVerified() && isValidId(userId) && isValidUser(incoming()) &&
+        incoming().createdAt == request.time && incoming().updatedAt == request.time && (
+          isAdmin() || (
+            isOwner(userId) &&
+            incoming().id == request.auth.uid &&
+            incoming().is_admin == false &&
+            incoming().credits == 10
+          )
+        );
+      allow update: if isVerified() && isValidId(userId) && isValidUser(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            isOwner(userId) &&
+            incoming().is_admin == existing().is_admin &&
+            incoming().credits == existing().credits &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'personalCrStatus', 'personalCrCookieSummary',
+              'crayoKeyMasked', 'remixDefaults', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // Campaigns
+    match /campaigns/{campaignId} {
+      allow get: if isSignedIn() && isValidId(campaignId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isVerified() && isValidId(campaignId) && isValidCampaign(incoming()) &&
+        incoming().userId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(campaignId) && isValidCampaign(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            existing().userId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'summary', 'status', 'startDate', 'startDateIsApprox',
+              'endDate', 'materialsLocked', 'diagnostics', 'rules', 'materials',
+              'platformStats', 'videos', 'kpis', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isVerified() && isValidId(campaignId) && (existing().userId == request.auth.uid || isAdmin());
+    }
+
+    // Remix Jobs (terminal state locked for non-admins)
+    match /remixJobs/{jobId} {
+      allow get: if isSignedIn() && isValidId(jobId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isVerified() && isValidId(jobId) && isValidRemixJob(incoming()) &&
+        incoming().userId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(jobId) && isValidRemixJob(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            existing().userId == request.auth.uid &&
+            !(existing().status in ['completed', 'failed']) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'progress', 'outputMp4Url', 'generatedCaption',
+              'captionCompliant', 'errorMessage', 'resolvedMp4Url', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isVerified() && isValidId(jobId) && (existing().userId == request.auth.uid || isAdmin());
+    }
+
+    // Activity feed (append-only per owner)
+    match /activities/{activityId} {
+      allow get: if isSignedIn() && isValidId(activityId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isVerified() && isValidId(activityId) && isValidActivity(incoming()) &&
+        incoming().userId == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(activityId);
+    }
+  }
+}

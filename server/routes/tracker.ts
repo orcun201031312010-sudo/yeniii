@@ -1,0 +1,214 @@
+import { Router } from 'express';
+import type { PublishedClip } from '../../shared/types';
+import { calculateEstimatedEarnings } from '../../shared/engine';
+import { appendActivity, getDbSnapshot, mutateDb } from '../db';
+import { type AuthedRequest, requireAuth } from '../middleware/auth';
+import { fetchLivePostMetrics } from '../services/discovery';
+
+export const trackerRouter = Router();
+
+trackerRouter.use(requireAuth);
+
+function enrichTrackerPayload(
+  clips: PublishedClip[],
+  campaigns: ReturnType<typeof getDbSnapshot>['campaigns']
+) {
+  const byCampId = new Map(campaigns.map((c) => [c.id, c]));
+
+  const enriched = clips.map((clip) => {
+    const camp =
+      byCampId.get(clip.campaignId) ||
+      campaigns.find((c) => c.crCampaignId === clip.campaignId);
+    const budgetPercent = camp?.budgetRemainingPercent ?? 100;
+    const budgetRemaining = camp?.budgetRemaining ?? null;
+    const budgetBurnWarning =
+      budgetPercent < 15 ||
+      (camp?.adminBudgetStatus || '').toLowerCase().includes('low') ||
+      (camp?.adminBudgetStatus || '').toLowerCase().includes('exhaust');
+
+    return {
+      ...clip,
+      campaignBudgetPercent: budgetPercent,
+      campaignBudgetRemaining: budgetRemaining,
+      adminBudgetStatus: camp?.adminBudgetStatus,
+      budgetBurnWarning,
+    };
+  });
+
+  const totalEstimatedEarnings = Number(
+    enriched.reduce((acc, c) => acc + (c.estimatedEarnings || 0), 0).toFixed(2)
+  );
+  const totalViews = enriched.reduce((acc, c) => acc + (c.views || 0), 0);
+  const hasLowBudgetWarning = enriched.some((c) => c.budgetBurnWarning);
+
+  return {
+    clips: enriched,
+    totalEstimatedEarnings,
+    totalViews,
+    hasLowBudgetWarning,
+  };
+}
+
+trackerRouter.get('/clips', (req: AuthedRequest, res) => {
+  const db = getDbSnapshot();
+  const userClips = (db.publishedClips || [])
+    .filter((c) => c.userId === req.user!.id)
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+
+  res.json(enrichTrackerPayload(userClips, db.campaigns));
+});
+
+trackerRouter.post('/clips', async (req: AuthedRequest, res) => {
+  const { campaignId, channelKitId, postUrl, initialViews } = req.body as {
+    campaignId?: string;
+    channelKitId?: string;
+    postUrl?: string;
+    initialViews?: number;
+  };
+
+  if (!campaignId || !postUrl?.trim()) {
+    res.status(400).json({ error: 'campaignId and postUrl are required.' });
+    return;
+  }
+
+  let normalizedUrl: string;
+  try {
+    const parsed = new URL(postUrl.trim());
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error('Invalid protocol');
+    }
+    normalizedUrl = parsed.toString();
+  } catch {
+    res.status(400).json({ error: 'Enter a valid http/https clip post URL.' });
+    return;
+  }
+
+  const snap = getDbSnapshot();
+  const campaign = snap.campaigns.find(
+    (c) =>
+      c.id === campaignId && (c.userId === req.user!.id || req.user!.is_admin)
+  );
+  if (!campaign) {
+    res.status(404).json({ error: 'Campaign not found.' });
+    return;
+  }
+
+  const liveMetrics = await fetchLivePostMetrics(
+    normalizedUrl,
+    snap.systemConfig
+  );
+
+  const views =
+    liveMetrics.views > 0
+      ? liveMetrics.views
+      : Math.max(0, Math.round(Number(initialViews) || 0));
+  const likes = liveMetrics.likes;
+  const cpmRate = campaign.cpmRate ?? 1.5;
+  const maxPayoutPerClip = campaign.maxPayoutPerClip ?? 500;
+  const estimatedEarnings = calculateEstimatedEarnings(
+    views,
+    cpmRate,
+    maxPayoutPerClip
+  );
+  const nowIso = new Date().toISOString();
+
+  const payload = await mutateDb((db) => {
+    if (!Array.isArray(db.publishedClips)) db.publishedClips = [];
+    const newClip: PublishedClip = {
+      id: `pclip_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      userId: req.user!.id,
+      campaignId: campaign.id,
+      campaignTitle: campaign.title,
+      ...(channelKitId ? { channelKitId } : {}),
+      platform: liveMetrics.platform,
+      postUrl: normalizedUrl,
+      views,
+      likes,
+      cpmRate,
+      maxPayoutPerClip,
+      estimatedEarnings,
+      lastSyncedAt: nowIso,
+      createdAt: nowIso,
+    };
+    db.publishedClips.unshift(newClip);
+
+    appendActivity(db, {
+      userId: req.user!.id,
+      type: 'video_scan',
+      title: `Tracked Published Clip (${liveMetrics.platform})`,
+      detail: `Added clip for ${campaign.title} — ${views.toLocaleString()} views · $${estimatedEarnings.toFixed(2)} est.`,
+      creditsDelta: 0,
+    });
+
+    const userClips = db.publishedClips.filter((c) => c.userId === req.user!.id);
+    return enrichTrackerPayload(userClips, db.campaigns);
+  });
+
+  res.status(201).json(payload);
+});
+
+trackerRouter.post('/sync', async (req: AuthedRequest, res) => {
+  const snap = getDbSnapshot();
+  const userClips = (snap.publishedClips || []).filter(
+    (c) => c.userId === req.user!.id
+  );
+
+  const updates = await Promise.all(
+    userClips.map(async (clip) => {
+      try {
+        const live = await fetchLivePostMetrics(clip.postUrl, snap.systemConfig);
+        return { id: clip.id, live };
+      } catch {
+        return { id: clip.id, live: null };
+      }
+    })
+  );
+
+  const payload = await mutateDb((db) => {
+    const nowIso = new Date().toISOString();
+    for (const upd of updates) {
+      const target = (db.publishedClips || []).find((c) => c.id === upd.id);
+      if (!target) continue;
+
+      // Refresh campaign economics in case admin updated CPM or cap
+      const camp = db.campaigns.find(
+        (c) => c.id === target.campaignId || c.crCampaignId === target.campaignId
+      );
+      if (camp) {
+        if (typeof camp.cpmRate === 'number') target.cpmRate = camp.cpmRate;
+        if (typeof camp.maxPayoutPerClip === 'number') {
+          target.maxPayoutPerClip = camp.maxPayoutPerClip;
+        }
+      }
+
+      if (upd.live?.syncedLive && upd.live.views > 0) {
+        target.views = Math.max(target.views, upd.live.views);
+        target.likes = Math.max(target.likes, upd.live.likes);
+      }
+      target.estimatedEarnings = calculateEstimatedEarnings(
+        target.views,
+        target.cpmRate,
+        target.maxPayoutPerClip
+      );
+      target.lastSyncedAt = nowIso;
+    }
+
+    const updatedUserClips = (db.publishedClips || []).filter(
+      (c) => c.userId === req.user!.id
+    );
+    return enrichTrackerPayload(updatedUserClips, db.campaigns);
+  });
+
+  res.json(payload);
+});
+
+trackerRouter.delete('/clips/:id', async (req: AuthedRequest, res) => {
+  const payload = await mutateDb((db) => {
+    db.publishedClips = (db.publishedClips || []).filter(
+      (c) => !(c.id === req.params.id && c.userId === req.user!.id)
+    );
+    const userClips = db.publishedClips.filter((c) => c.userId === req.user!.id);
+    return enrichTrackerPayload(userClips, db.campaigns);
+  });
+  res.json(payload);
+});

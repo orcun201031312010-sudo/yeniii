@@ -1,0 +1,2670 @@
+
+import type {
+  Campaign,
+  CampaignKPIs,
+  CampaignRules,
+  CandidateVideo,
+  PlatformStats,
+  PreflightCheckInput,
+  PreflightChecklistItem,
+  PreflightResult,
+  ProvidedMaterial,
+  RuleEntry,
+} from './types';
+
+export interface ParsedCookieSet {
+  cookieHeader: string;
+  cookieMap: Record<string, string>;
+  summary: string;
+  count: number;
+}
+
+export function stableUrlHash(input: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 = Math.imul(h2 ^ ch, 0x85ebca6b);
+  }
+  return (
+    (h1 >>> 0).toString(16).padStart(8, '0') +
+    (h2 >>> 0).toString(16).padStart(8, '0')
+  );
+}
+
+const GLOBAL_NOISE_HANDLES = new Set([
+  'contentrewards',
+  'contentrewardscom',
+  'whop',
+  'discord',
+  'twitter',
+  'x',
+  'privacy',
+  'terms',
+  'login',
+  'signup',
+  'auth',
+  'support',
+  'help',
+  'pricing',
+  'about',
+  'careers',
+  'share',
+  'sharer',
+  'intent',
+]);
+
+export function normalizeCampaignSlug(rawSlug: string): string {
+  return (rawSlug || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+const NAMED_HTML_ENTITIES: Record<string, string> = {
+  amp: '&',
+  quot: '"',
+  apos: "'",
+  lt: '<',
+  gt: '>',
+  nbsp: ' ',
+  rsquo: "'",
+  lsquo: "'",
+  rdquo: '"',
+  ldquo: '"',
+  ndash: '–',
+  mdash: '—',
+  hellip: '…',
+};
+
+/**
+ * Decodes HTML named/numeric entities (e.g. &#x27;, &#39;, &quot;, &amp;, &amp;#x27;)
+ * and Next.js RSC / JSON unicode escapes (\u0027, \u0026, \x27) BEFORE parsing hashtags or rules.
+ */
+export function decodeHtmlAndEscapes(input: string): string {
+  if (!input) return '';
+  let text = input
+    .replace(/\\\//g, '/')
+    .replace(/\\u([0-9a-fA-F]{4})/g, (_m, hex) => {
+      const code = parseInt(hex, 16);
+      return Number.isFinite(code) ? String.fromCharCode(code) : _m;
+    })
+    .replace(/\\x([0-9a-fA-F]{2})/g, (_m, hex) => {
+      const code = parseInt(hex, 16);
+      return Number.isFinite(code) ? String.fromCharCode(code) : _m;
+    });
+
+  // Up to 2 passes to cleanly handle double-encoded entities like &amp;#x27;
+  for (let pass = 0; pass < 2; pass++) {
+    const prev = text;
+    text = text
+      .replace(/&#x([0-9a-fA-F]{1,6});?/gi, (_m, hex) => {
+        const cp = parseInt(hex, 16);
+        return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
+      })
+      .replace(/&#(\d{1,7});?/g, (_m, dec) => {
+        const cp = parseInt(dec, 10);
+        return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
+      })
+      .replace(/&([a-zA-Z]{2,10});/g, (full, name) => {
+        const mapped = NAMED_HTML_ENTITIES[name.toLowerCase()];
+        return mapped !== undefined ? mapped : full;
+      });
+    if (text === prev) break;
+  }
+
+  return text;
+}
+
+const GENERIC_PLATFORM_HASHTAGS = new Set([
+  '#tiktok',
+  '#instagram',
+  '#youtube',
+  '#youtubeshorts',
+  '#shorts',
+  '#reels',
+  '#reel',
+  '#clip',
+  '#clips',
+  '#clipping',
+  '#viral',
+  '#fyp',
+  '#foryou',
+  '#foryoupage',
+  '#trending',
+  '#explore',
+  '#video',
+  '#videos',
+  '#ad',
+  '#include',
+  '#amp',
+  '#quot',
+  '#apos',
+  '#nbsp',
+  '#lt',
+  '#gt',
+]);
+
+const GENERIC_BROAD_HASHTAGS = new Set([
+  ...GENERIC_PLATFORM_HASHTAGS,
+  '#mindset',
+  '#motivation',
+  '#motivational',
+  '#success',
+  '#business',
+  '#entrepreneur',
+  '#entrepreneurs',
+  '#entrepreneurship',
+  '#hustle',
+  '#grind',
+  '#grindset',
+  '#wealth',
+  '#money',
+  '#finance',
+  '#financialfreedom',
+  '#marketing',
+  '#sales',
+  '#selfimprovement',
+  '#discipline',
+  '#lifestyle',
+  '#quotes',
+  '#quote',
+  '#inspire',
+  '#inspiration',
+  '#podcast',
+  '#podcasts',
+  '#interview',
+  '#comedy',
+  '#funny',
+  '#gaming',
+  '#fitness',
+  '#gym',
+  '#workout',
+  '#health',
+  '#rich',
+  '#millionaire',
+  '#luxurylifestyle',
+  '#growth',
+  '#focus',
+  '#wisdom',
+  '#content',
+  '#creator',
+  '#edit',
+  '#edits',
+]);
+
+const GENERIC_BROAD_WORDS = new Set([
+  ...Array.from(GENERIC_BROAD_HASHTAGS).map((t) => t.replace(/^#/, '')),
+  'family',
+  'challenge',
+  'special',
+  'tour',
+  'episode',
+  'episodes',
+  'official',
+  'daily',
+  'show',
+  'channel',
+  'media',
+  'studio',
+  'agency',
+  'club',
+  'team',
+  'world',
+  'life',
+  'coaching',
+  'course',
+  'program',
+  'mastermind',
+  'live',
+  'crypto',
+  'trading',
+  'news',
+  'tech',
+  'sports',
+  'music',
+  'review',
+  'reviews',
+  'moments',
+  'highlights',
+  'highlight',
+]);
+
+/**
+ * Broad topical or platform hashtags (#mindset, #motivation, #success, #business,
+ * #entrepreneur, #viral, #fyp, #shorts, #reels, #clips) must NEVER be used alone
+ * to search or validate candidate videos.
+ */
+export function isGenericBroadHashtag(rawTag: string): boolean {
+  const normalized = (rawTag.startsWith('#') ? rawTag : `#${rawTag}`)
+    .trim()
+    .toLowerCase();
+  return GENERIC_BROAD_HASHTAGS.has(normalized);
+}
+
+/**
+ * Explicitly rejects HTML entity fragments (#x27, #39), hex colors (#fff, #121216),
+ * unicode fragments (#u0027), and pure numeric hashtags (#1, #123).
+ */
+export function isBlacklistedHashtag(rawTag: string): boolean {
+  const normalized = (rawTag.startsWith('#') ? rawTag : `#${rawTag}`).trim();
+  if (normalized.length < 3) return true;
+  if (/^#x[0-9a-f]{2,4}$/i.test(normalized)) return true;
+  if (/^#u[0-9a-f]{4}$/i.test(normalized)) return true;
+  if (/^#\d+$/.test(normalized)) return true;
+  if (/^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(normalized)) return true;
+  if (GENERIC_PLATFORM_HASHTAGS.has(normalized.toLowerCase())) return true;
+  return false;
+}
+
+export function sanitizeHashtagList(tags: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of tags) {
+    if (typeof raw !== 'string') continue;
+    const clean = raw.trim().replace(/[^#A-Za-z0-9_]/g, '');
+    if (!clean) continue;
+    const withHash = clean.startsWith('#') ? clean : `#${clean}`;
+    if (isBlacklistedHashtag(withHash)) continue;
+    const lower = withHash.toLowerCase();
+    if (seen.has(lower)) continue;
+    seen.add(lower);
+    out.push(withHash);
+  }
+  return out;
+}
+
+const STANDALONE_SOURCE_LABEL_RX =
+  /^(?:[-–—•*·:\s]*)?(?:google\s*docs?|notion(?:\s+(?:rules\s+)?doc)?|campaign\s+page(?:\s*\(after\s+join\))?|(?:open|view|read|see|check|access)\s+(?:the\s+)?(?:google\s*docs?|notion(?:\s+doc)?|brief\s+doc|rules\s+doc)|brief\s+doc|rules\s+doc|external\s+doc|source\s*:\s*(?:google\s*docs?|notion|campaign\s+page)|click\s+here|read\s+more)(?:[\s.:–—-]*)$/i;
+
+const TRAILING_SOURCE_LABEL_RX =
+  /\s*(?:[-–—|·]\s*|\(\s*)(?:google\s*docs?|notion(?:\s+rules\s+doc)?|campaign\s+page(?:\s*\(after\s+join\))?)\)?\s*$/i;
+
+export function isStandaloneSourceLabelNoise(text: string): boolean {
+  const cleaned = decodeHtmlAndEscapes(text || '').trim();
+  if (!cleaned) return true;
+  return STANDALONE_SOURCE_LABEL_RX.test(cleaned);
+}
+
+export function stripTrailingSourceLabel(text: string): string {
+  return decodeHtmlAndEscapes(text || '')
+    .replace(TRAILING_SOURCE_LABEL_RX, '')
+    .trim();
+}
+
+export function normalizeContentRewardsUrl(rawUrl: string): {
+  normalizedUrl: string;
+  crCampaignId: string;
+} {
+  const trimmed = rawUrl.trim();
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed.startsWith('http') ? trimmed : `https://${trimmed}`);
+  } catch {
+    throw new Error('Please enter a valid contentrewards.com campaign URL.');
+  }
+
+  const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+  if (host !== 'contentrewards.com') {
+    throw new Error('Only contentrewards.com campaign URLs are supported.');
+  }
+
+  const match = parsed.pathname.match(/\/c\/campaigns\/([a-zA-Z0-9_-]+)/);
+  if (!match) {
+    // Allow fallback /campaigns/{id} or query param if encountered
+    const alt = parsed.pathname.match(/\/campaigns\/([a-zA-Z0-9_-]+)/);
+    if (!alt) {
+      throw new Error(
+        'Campaign URL must follow https://contentrewards.com/c/campaigns/{campaignId}'
+      );
+    }
+    const id = alt[1];
+    return {
+      normalizedUrl: `https://contentrewards.com/c/campaigns/${id}`,
+      crCampaignId: id,
+    };
+  }
+
+  const crCampaignId = match[1];
+  return {
+    normalizedUrl: `https://contentrewards.com/c/campaigns/${crCampaignId}`,
+    crCampaignId,
+  };
+}
+
+export function parseCookieInput(rawInput: string): ParsedCookieSet {
+  const trimmed = rawInput.trim();
+  if (!trimmed) {
+    throw new Error('Cookie input cannot be empty.');
+  }
+
+  const cookieMap: Record<string, string> = {};
+
+  if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      throw new Error('Invalid JSON cookie export. Paste a Cookie-Editor JSON array or raw Cookie header.');
+    }
+
+    const list = Array.isArray(parsed) ? parsed : [parsed];
+    for (const item of list) {
+      if (item && typeof item === 'object') {
+        const record = item as Record<string, unknown>;
+        const name = typeof record.name === 'string' ? record.name.trim() : '';
+        const value = typeof record.value === 'string' ? record.value : '';
+        if (name && value !== undefined) {
+          cookieMap[name] = value;
+        }
+      }
+    }
+  } else {
+    const cleanHeader = trimmed.replace(/^cookie:\s*/i, '');
+    const parts = cleanHeader.split(';');
+    for (const part of parts) {
+      const idx = part.indexOf('=');
+      if (idx > 0) {
+        const name = part.slice(0, idx).trim();
+        const value = part.slice(idx + 1).trim();
+        if (name) {
+          cookieMap[name] = value;
+        }
+      }
+    }
+  }
+
+  const keys = Object.keys(cookieMap);
+  if (keys.length === 0) {
+    throw new Error('No valid cookies were detected in the provided input.');
+  }
+
+  const cookieHeader = keys.map((k) => `${k}=${cookieMap[k]}`).join('; ');
+  const prioritized = keys.sort((a, b) => {
+    const score = (k: string) =>
+      k.startsWith('__Host-') ? 0 : k.startsWith('__Secure-') ? 1 : 2;
+    return score(a) - score(b);
+  });
+  const previewNames = prioritized.slice(0, 4).join(', ');
+  const suffix = prioritized.length > 4 ? ` (+${prioritized.length - 4} more)` : '';
+
+  return {
+    cookieHeader,
+    cookieMap,
+    summary: `${previewNames}${suffix}`,
+    count: keys.length,
+  };
+}
+
+export function inspectCrJwtExpiry(cookieMap: Record<string, string>): {
+  status: 'active' | 'expired' | 'missing_jwt';
+  message?: string;
+  expiresAtIso?: string;
+} {
+  const token =
+    cookieMap['__Host-cr-access-token'] ||
+    cookieMap['cr-access-token'] ||
+    cookieMap['__Secure-cr-access-token'];
+
+  if (!token) {
+    return { status: 'missing_jwt' };
+  }
+
+  const segments = token.split('.');
+  if (segments.length < 2) {
+    return { status: 'missing_jwt' };
+  }
+
+  try {
+    const base64 = segments[1].replace(/-/g, '+').replace(/_/g, '/');
+    const pad = base64.length % 4 === 0 ? '' : '='.repeat(4 - (base64.length % 4));
+    const jsonStr = Buffer.from(base64 + pad, 'base64').toString('utf8');
+    const payload = JSON.parse(jsonStr) as { exp?: number };
+    if (typeof payload.exp === 'number') {
+      const expMs = payload.exp * 1000;
+      const expiresAtIso = new Date(expMs).toISOString();
+      if (expMs < Date.now()) {
+        return {
+          status: 'expired',
+          expiresAtIso,
+          message:
+            'Access token expired — refresh contentrewards.com in your browser and re-export JSON cookies.',
+        };
+      }
+      return { status: 'active', expiresAtIso };
+    }
+  } catch {
+    return { status: 'missing_jwt' };
+  }
+
+  return { status: 'active' };
+}
+
+export function cleanExtractedUrl(rawUrl: string): string {
+  return rawUrl
+    .trim()
+    .replace(/\\+$/g, '')
+    .replace(/["'`,;)\]>]+$/g, '')
+    .replace(/^["'<(\[]+/g, '');
+}
+
+export function classifyMaterialUrl(
+  rawUrl: string,
+  source: ProvidedMaterial['source']
+): ProvidedMaterial | null {
+  const cleaned = cleanExtractedUrl(rawUrl);
+  if (!cleaned.startsWith('http://') && !cleaned.startsWith('https://')) {
+    return null;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(cleaned);
+  } catch {
+    return null;
+  }
+
+  const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+  const path = parsed.pathname.replace(/\/+$/, '');
+  const lowerPath = path.toLowerCase();
+
+  // Filter contentrewards internal navigation/assets
+  if (host === 'contentrewards.com' || host.endsWith('.contentrewards.com')) {
+    return null;
+  }
+
+  // Google Docs
+  if (host === 'docs.google.com' && /\/document\/d\/[a-zA-Z0-9_-]+/.test(path)) {
+    const docIdMatch = path.match(/\/document\/d\/([a-zA-Z0-9_-]+)/);
+    return {
+      id: `mat_${docIdMatch?.[1] || stableUrlHash(cleaned)}`,
+      type: 'Doc',
+      label: `Campaign Brief Doc (${docIdMatch?.[1]?.slice(0, 8) || 'Google Doc'})`,
+      url: cleaned,
+      source,
+      docReadStatus: 'pending',
+    };
+  }
+
+  // Notion Docs (notion.so / *.notion.site)
+  if (
+    (host === 'notion.so' || host.endsWith('.notion.so') || host.endsWith('.notion.site')) &&
+    path.length > 1 &&
+    !/^\/(login|signup|pricing|product|templates|blog|about|security|privacy|terms)\b/i.test(
+      lowerPath
+    )
+  ) {
+    return {
+      id: `mat_notion_${stableUrlHash(cleaned)}`,
+      type: 'Doc',
+      label: 'Notion Rules Doc',
+      url: cleaned,
+      source,
+      docReadStatus: 'pending',
+    };
+  }
+
+  // Google Drive / Dropbox Video Folders & Files
+  if (
+    host === 'dropbox.com' ||
+    host.endsWith('.dropbox.com') ||
+    (host === 'drive.google.com' && /\/(drive|file|folders|open)/.test(lowerPath))
+  ) {
+    return {
+      id: `mat_${stableUrlHash(cleaned)}`,
+      type: 'Video',
+      label: host.includes('dropbox') ? 'Dropbox Footage Folder' : 'Google Drive Clips Folder',
+      url: cleaned,
+      source,
+    };
+  }
+
+  // Instagram
+  if (host === 'instagram.com' || host === 'instagr.am') {
+    if (/^\/(reel|reels|p|tv)\//.test(lowerPath)) {
+      return {
+        id: `mat_${stableUrlHash(cleaned)}`,
+        type: 'Video',
+        label: `Instagram Reference Reel`,
+        url: cleaned,
+        source,
+      };
+    }
+    const handleMatch = path.match(/^\/@?([a-zA-Z0-9._]{2,40})$/);
+    if (handleMatch) {
+      const handle = handleMatch[1].toLowerCase();
+      if (GLOBAL_NOISE_HANDLES.has(handle)) return null;
+      return {
+        id: `mat_ig_${handle}`,
+        type: 'Example Account',
+        label: `@${handle} (Instagram)`,
+        url: `https://www.instagram.com/${handle}/`,
+        source,
+      };
+    }
+    return null;
+  }
+
+  // TikTok
+  if (host === 'tiktok.com' || host.endsWith('.tiktok.com')) {
+    if (/\/video\/\d+/.test(lowerPath)) {
+      return {
+        id: `mat_${stableUrlHash(cleaned)}`,
+        type: 'Video',
+        label: 'TikTok Reference Clip',
+        url: cleaned,
+        source,
+      };
+    }
+    const handleMatch = path.match(/^\/@([a-zA-Z0-9._]{2,40})$/);
+    if (handleMatch) {
+      const handle = handleMatch[1].toLowerCase();
+      if (GLOBAL_NOISE_HANDLES.has(handle)) return null;
+      return {
+        id: `mat_tt_${handle}`,
+        type: 'Example Account',
+        label: `@${handle} (TikTok)`,
+        url: `https://www.tiktok.com/@${handle}`,
+        source,
+      };
+    }
+    return null;
+  }
+
+  // YouTube
+  if (host === 'youtube.com' || host === 'youtu.be' || host === 'm.youtube.com') {
+    if (
+      host === 'youtu.be' ||
+      lowerPath.startsWith('/watch') ||
+      lowerPath.startsWith('/shorts/')
+    ) {
+      return {
+        id: `mat_${stableUrlHash(cleaned)}`,
+        type: 'Video',
+        label: 'YouTube Reference Video',
+        url: cleaned,
+        source,
+      };
+    }
+    if (lowerPath.startsWith('/@') || lowerPath.startsWith('/channel/') || lowerPath.startsWith('/c/')) {
+      const channelName = path.split('/').filter(Boolean)[0] || 'YouTube Channel';
+      if (GLOBAL_NOISE_HANDLES.has(channelName.replace(/^@/, '').toLowerCase())) {
+        return null;
+      }
+      return {
+        id: `mat_yt_${channelName.replace(/[^a-zA-Z0-9_-]/g, '')}`,
+        type: 'Example Channel',
+        label: `${channelName} (YouTube)`,
+        url: cleaned,
+        source,
+      };
+    }
+    return null;
+  }
+
+  return null;
+}
+
+export function extractMaterialsFromHtml(
+  rawHtml: string,
+  source: ProvidedMaterial['source']
+): ProvidedMaterial[] {
+  // Strip site-wide navigation, header, footer, and decode HTML entities/escapes before URL extraction
+  const decoded = decodeHtmlAndEscapes(rawHtml);
+  const stripped = decoded
+    .replace(/<header[\s\S]*?<\/header>/gi, ' ')
+    .replace(/<nav[\s\S]*?<\/nav>/gi, ' ')
+    .replace(/<footer[\s\S]*?<\/footer>/gi, ' ');
+
+  const urlRegex = /https?:\/\/[^\s"'<>\\`)\]]+/gi;
+  const matches = stripped.match(urlRegex) || [];
+  const dedupByUrl = new Map<string, ProvidedMaterial>();
+  const seenIds = new Set<string>();
+
+  for (const rawUrl of matches) {
+    const classified = classifyMaterialUrl(rawUrl, source);
+    if (!classified || dedupByUrl.has(classified.url)) continue;
+    if (seenIds.has(classified.id)) {
+      classified.id = `${classified.id}_${stableUrlHash(classified.url).slice(0, 6)}`;
+    }
+    seenIds.add(classified.id);
+    dedupByUrl.set(classified.url, classified);
+  }
+
+  return Array.from(dedupByUrl.values());
+}
+
+/**
+ * Returns unlocked Google Drive / Dropbox raw-footage links from Provided Materials
+ * (used by the Remix modal when automated .mp4 extraction fails).
+ */
+export function findRawFootageFolderMaterials(
+  materials: ProvidedMaterial[]
+): ProvidedMaterial[] {
+  return materials.filter((m) => {
+    if (m.type !== 'Video') return false;
+    try {
+      const host = new URL(m.url).hostname.toLowerCase().replace(/^www\./, '');
+      return (
+        host === 'dropbox.com' ||
+        host.endsWith('.dropbox.com') ||
+        host === 'drive.google.com'
+      );
+    } catch {
+      return false;
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Product-scoped conditional required phrases
+// ---------------------------------------------------------------------------
+
+export interface ParsedPhraseRule {
+  text: string;
+  appliesWhenKeywords?: string[];
+}
+
+function stripDiacritics(value: string): string {
+  return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+}
+
+/** Lowercase, accent-free, letters+digits only. "#Shark Cryo-Glow" -> "sharkcryoglow". */
+export function compactForMatch(value: string): string {
+  return stripDiacritics(value)
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, '');
+}
+
+function collapseWhitespaceLower(value: string): string {
+  return value.toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+/** Trims wrapping quotes/guillemets only (keeps inner apostrophes such as French "l'appareil"). */
+export function cleanPhraseForCaption(text: string): string {
+  return text.replace(/^["“”'‘’«»\s]+|["“”'‘’«»\s]+$/g, '').trim();
+}
+
+const GENERIC_TOPIC_TOKENS = new Set([
+  'caption', 'captions', 'required', 'mandatory', 'phrase', 'phrases', 'mention', 'mentions',
+  'note', 'notes', 'rule', 'rules', 'hashtag', 'hashtags', 'description', 'legend', 'legende',
+  'important', 'reminder', 'requirement', 'requirements', 'obligatoire', 'obligatoires',
+  'requis', 'texte', 'text', 'all', 'every', 'each', 'video', 'videos', 'clip', 'clips',
+  'post', 'posts', 'must', 'include', 'the', 'a', 'le', 'la', 'les', 'des', 'tous', 'toutes',
+  'legal', 'disclaimer', 'example', 'examples', 'instance', 'tiktok', 'instagram', 'youtube',
+  'shorts', 'reels', 'reel', 'everyone', 'creator', 'creators', 'clipper', 'clippers',
+  'cta', 'bio', 'link',
+]);
+
+function isSpecificTopic(topic: string): boolean {
+  const tokens = stripDiacritics(topic)
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean);
+  if (tokens.length === 0 || tokens.length > 6) return false;
+  return tokens.some((t) => !GENERIC_TOPIC_TOKENS.has(t));
+}
+
+function tokenizeTopic(subTopic: string): string[] {
+  return stripDiacritics(
+    subTopic.replace(/^[#@]+/, '').replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+  )
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean);
+}
+
+/**
+ * Turns a product/topic label into match keywords.
+ * "Shark CryoGlow" -> ["sharkcryoglow", "cryoglow"]  (the bare brand "shark" is intentionally
+ * NOT emitted so sibling products like #SharkPowerDetectSpeed are not caught).
+ * Several products can be listed with "/", "&", "+", ",", "and", "et", "or", "ou".
+ */
+export function buildAppliesWhenKeywords(topic: string): string[] {
+  const keywords = new Set<string>();
+  const subTopics = topic
+    .split(/\s*[\/&+;|,]\s*|\s+(?:and|et|or|ou)\s+/i)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  for (const sub of subTopics) {
+    const tokens = tokenizeTopic(sub);
+    if (tokens.length === 0) continue;
+    const full = tokens.join('');
+    if (full.length < 3) continue;
+    keywords.add(full);
+    for (let i = 1; i < tokens.length; i++) {
+      const suffix = tokens.slice(i).join('');
+      if (suffix.length >= 5) keywords.add(suffix);
+    }
+  }
+  return Array.from(keywords);
+}
+
+/** True when the rule has no scope, or when the candidate text mentions one of its keywords. */
+export function phraseRuleApplies(rule: RuleEntry, candidateText: string): boolean {
+  const keywords = (rule.appliesWhenKeywords || [])
+    .map((k) => compactForMatch(k))
+    .filter(Boolean);
+  if (keywords.length === 0) return true;
+  const compact = compactForMatch(candidateText);
+  return keywords.some((k) => compact.includes(k));
+}
+
+export function selectApplicablePhrases(
+  rules: RuleEntry[],
+  candidateText: string
+): RuleEntry[] {
+  return rules.filter((rule) => phraseRuleApplies(rule, candidateText));
+}
+
+const REQUIRED_PHRASE_CUE =
+  /caption\s+(?:must|should)\s+(?:include|contain|mention)|(?:must|should)\s+(?:include|contain)\s+(?:the\s+)?(?:phrase|mention|text|line)|required\s+(?:caption|phrase|mention|text)|include\s+in\s+(?:the\s+)?(?:caption|description)|required\s+in\s+(?:the\s+)?(?:caption|description)|obligatoires?|l[ée]gende\s+doit|doit\s+(?:contenir|inclure|mentionner|figurer)|dans\s+la\s+l[ée]gende|mention\s+obligatoire/i;
+
+const UNQUOTED_FALLBACK_CUE =
+  /caption\s+(?:must|should)\s+include|required\s+caption|must\s+include\s+phrase|include\s+in\s+(?:the\s+)?caption/i;
+
+const QUOTE_PATTERN =
+  /«\s*([^»]{3,160}?)\s*»|[“"]\s*([^”"]{3,160}?)\s*[”"]|(?<!\w)'([^']{3,140})'(?!\w)/;
+
+const CONDITION_FOR_PREFIX =
+  /^(?:for|pour|when\s+(?:promoting|posting\s+about|featuring|showing)|if\s+(?:you\s+)?(?:promote|promoting|post(?:ing)?\s+about|feature|featuring)|si\s+(?:vous\s+)?(?:promouvez|pr[ée]sentez|parlez\s+de))\s+(?:the\s+|le\s+|la\s+|les\s+|l['’]\s*)?(.{2,60}?)\s*(?:[,:：]|\s+(?:include|must|should|caption|add|use|mention|la\s+l[ée]gende|doit|ajouter|utiliser)\b).*$/i;
+
+const TRAILING_SCOPE =
+  /(?:only\s+(?:for|on|when\s+(?:promoting|posting\s+about|featuring))|uniquement\s+(?:pour|sur|avec|si)|seulement\s+(?:pour|sur))\s+(?:the\s+|le\s+|la\s+|les\s+|l['’]\s*)?([^,.;()«»“”"]{2,60})/i;
+
+function extractQuotedPhrase(
+  line: string
+): { phrase: string; start: number; end: number } | null {
+  const m = QUOTE_PATTERN.exec(line);
+  if (!m || m.index === undefined) return null;
+  const phrase = (m[1] ?? m[2] ?? m[3] ?? '').trim();
+  if (phrase.length < 3) return null;
+  return { phrase, start: m.index, end: m.index + m[0].length };
+}
+
+function extractConditionTopic(prefix: string): string | null {
+  const p = prefix.trim();
+  if (!p) return null;
+
+  let topic: string | null = null;
+  const forMatch = p.match(CONDITION_FOR_PREFIX);
+  if (forMatch) {
+    topic = forMatch[1];
+  } else {
+    const colonMatch = p.match(/^(.{2,60}?)\s*[:：]\s*$/);
+    if (colonMatch) topic = colonMatch[1];
+  }
+
+  if (!topic) return null;
+  const trimmed = topic.trim();
+  return isSpecificTopic(trimmed) ? trimmed : null;
+}
+
+function extractTrailingScopeTopic(suffix: string): string | null {
+  const m = suffix.match(TRAILING_SCOPE);
+  if (!m) return null;
+  const topic = m[1].trim();
+  return isSpecificTopic(topic) ? topic : null;
+}
+
+/**
+ * Parses one brief line into a required caption phrase, detecting product-scoped prefixes:
+ *   Shark CryoGlow : « Certifié Dispositif Médical (CE) » obligatoire dans la légende
+ *   For Shark CryoGlow, caption must include "Medical Device (CE)"
+ *   Caption must include "Medical Device (CE)" only for Shark CryoGlow
+ * Returns null when the line is not a required-phrase rule.
+ */
+export function parseRequiredPhraseLine(line: string): ParsedPhraseRule | null {
+  const cleaned = line
+    .replace(/^[\s\-–—•*·]+/, '')
+    .replace(/^\d+[.)]\s+/, '')
+    .trim();
+  if (!cleaned || !REQUIRED_PHRASE_CUE.test(cleaned)) return null;
+
+  const quoted = extractQuotedPhrase(cleaned);
+  if (!quoted) {
+    if (!UNQUOTED_FALLBACK_CUE.test(cleaned) || !cleaned.includes(':')) return null;
+    const phrase = cleaned.replace(/^.*?:\s*/, '').trim();
+    return phrase.length >= 3 ? { text: phrase.slice(0, 140) } : null;
+  }
+
+  const prefix = cleaned.slice(0, quoted.start);
+  const suffix = cleaned.slice(quoted.end);
+  const topic = extractConditionTopic(prefix) ?? extractTrailingScopeTopic(suffix);
+  const keywords = topic ? buildAppliesWhenKeywords(topic) : [];
+
+  return keywords.length > 0
+    ? { text: quoted.phrase, appliesWhenKeywords: keywords }
+    : { text: quoted.phrase };
+}
+
+export function extractRulesDeterministically(
+  text: string,
+  sourceLabel: string,
+  docUrl?: string
+): Partial<CampaignRules> {
+  // Decode HTML entities (&#x27;, &quot;, &amp;, etc.) and unicode escapes BEFORE parsing hashtags or rules
+  const decoded = decodeHtmlAndEscapes(text);
+  const normalized = decoded.replace(/\r\n/g, '\n');
+  const lines = normalized
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  // Hashtags (boundary-aware + explicit blacklist for #x27 / numeric / hex colors / platform words)
+  const hashtagMatches: string[] = [];
+  const tagRx = /(?:^|[\s(>\[,"'«»:;])(#[A-Za-z][A-Za-z0-9_]{1,40})/g;
+  let tagHit: RegExpExecArray | null;
+  while ((tagHit = tagRx.exec(normalized)) !== null) {
+    if (tagHit[1]) hashtagMatches.push(tagHit[1]);
+  }
+  const mandatoryHashtags = sanitizeHashtagList(hashtagMatches).slice(0, 20);
+
+  // AI ban detection
+  const aiBanPatterns = [
+    /no\s+(generative\s+)?ai(\s+video|\s+content|\s+generated|\s+voice)?/i,
+    /original\s+creator\s+footage\s+required/i,
+    /no\s+deepfakes?/i,
+    /ai[\s-]generated\s+(videos?|clips?|avatars?)\s+(are\s+)?(prohibited|not\s+allowed|banned)/i,
+    /must\s+not\s+use\s+ai/i,
+  ];
+  const aiBanReasons: string[] = [];
+  for (const line of lines) {
+    if (aiBanPatterns.some((rx) => rx.test(line))) {
+      aiBanReasons.push(line.slice(0, 180));
+    }
+  }
+
+  // Required caption phrases (including product-scoped conditional rules)
+  const requiredPhrases: RuleEntry[] = [];
+  const seenPhraseKeys = new Set<string>();
+  for (const line of lines) {
+    const parsed = parseRequiredPhraseLine(line);
+    if (!parsed) continue;
+    const key = collapseWhitespaceLower(cleanPhraseForCaption(parsed.text));
+    if (!key || seenPhraseKeys.has(key)) continue;
+    seenPhraseKeys.add(key);
+    requiredPhrases.push({
+      text: parsed.text,
+      source: sourceLabel,
+      ...(docUrl ? { docUrl } : {}),
+      ...(parsed.appliesWhenKeywords?.length
+        ? { appliesWhenKeywords: parsed.appliesWhenKeywords }
+        : {}),
+    });
+  }
+
+  // Required bio URLs
+  const requiredBioUrls: { url: string; source: string; docUrl?: string }[] = [];
+  const seenBioUrls = new Set<string>();
+  for (const line of lines) {
+    if (!/\b(bio|link\s+in\s+bio|profile\s+link|bio\s+url)\b/i.test(line)) continue;
+    const urls = line.match(/https?:\/\/[^\s"'<>\\`)\]]+/gi) || [];
+    for (const raw of urls) {
+      const cleaned = cleanExtractedUrl(raw);
+      if (!cleaned || seenBioUrls.has(cleaned.toLowerCase())) continue;
+      seenBioUrls.add(cleaned.toLowerCase());
+      requiredBioUrls.push({
+        url: cleaned,
+        source: sourceLabel,
+        ...(docUrl ? { docUrl } : {}),
+      });
+    }
+  }
+
+  // Duration bounds
+  let minClipSeconds: number | undefined;
+  let maxClipSeconds: number | undefined;
+  const rangeMatch = normalized.match(
+    /(?:between|min(?:imum)?)\s+(\d{1,3})\s*(?:s|sec|seconds?)\s+(?:and|to|-|–)\s+(?:max(?:imum)?\s+)?(\d{1,3})\s*(?:s|sec|seconds?)/i
+  );
+  if (rangeMatch) {
+    minClipSeconds = Number(rangeMatch[1]);
+    maxClipSeconds = Number(rangeMatch[2]);
+  } else {
+    const minM = normalized.match(/(?:min(?:imum)?|at\s+least)\s+(\d{1,3})\s*(?:s|sec|seconds?)/i);
+    const maxM = normalized.match(/(?:max(?:imum)?|up\s+to|under)\s+(\d{1,3})\s*(?:s|sec|seconds?)/i);
+    if (minM) minClipSeconds = Number(minM[1]);
+    if (maxM) maxClipSeconds = Number(maxM[1]);
+  }
+
+  // Required @account / @channel mentions inside rules lines
+  const requiredHandles: string[] = [];
+  const seenHandles = new Set<string>();
+  const handleCueRx =
+    /\b(tag|mention|credit|account|channel|follow|collab|collaborate|page|handle|profile|repost|shoutout|@)\b/i;
+  for (const line of lines) {
+    if (!line.includes('@') || !handleCueRx.test(line)) continue;
+    const handleRx = /(?:^|[\s(>\[,"'«»:;])(@[A-Za-z0-9][A-Za-z0-9._]{1,39})\b/g;
+    let hMatch: RegExpExecArray | null;
+    while ((hMatch = handleRx.exec(line)) !== null) {
+      const handle = hMatch[1];
+      const bare = handle.slice(1).toLowerCase();
+      if (GLOBAL_NOISE_HANDLES.has(bare) || bare === 'cliplaunch') continue;
+      if (!seenHandles.has(bare)) {
+        seenHandles.add(bare);
+        requiredHandles.push(handle);
+      }
+    }
+  }
+
+  // Prohibited & content rules (verbatim lines, skipping navigation/auth chrome and standalone source labels)
+  const prohibitedContent: RuleEntry[] = [];
+  const contentRules: RuleEntry[] = [];
+  const otherRequirements: RuleEntry[] = [];
+  const seenRuleLines = new Set<string>();
+  const chromeNoiseRx =
+    /^(?:sign\s+in|log\s+in|apply\s+to\s+join|join\s+campaign|visible\s+after\s+joining|privacy\s+policy|terms\s+of\s+service|cookie\s+policy)/i;
+
+  for (const rawLine of lines) {
+    if (isStandaloneSourceLabelNoise(rawLine)) continue;
+    const line = stripTrailingSourceLabel(rawLine.replace(/^[\s\-–—•*·]+/, '').trim());
+    if (line.length < 10 || line.length > 260) continue;
+    if (chromeNoiseRx.test(line) || isStandaloneSourceLabelNoise(line)) continue;
+    const lineKey = line.toLowerCase();
+    if (seenRuleLines.has(lineKey)) continue;
+
+    if (
+      /\b(prohibited|banned|do\s+not|don't|must\s+not|never\s+include|no\s+watermarks?|no\s+slurs|not\s+allowed|strictly\s+forbidden|disqualified)\b/i.test(
+        line
+      )
+    ) {
+      if (prohibitedContent.length < 15) {
+        seenRuleLines.add(lineKey);
+        prohibitedContent.push({
+          text: line,
+          source: sourceLabel,
+          ...(docUrl ? { docUrl } : {}),
+        });
+      }
+    } else if (
+      /^[\-–—•*]/.test(rawLine) ||
+      /^\d+[.)]\s+/.test(rawLine) ||
+      /\b(9:16|vertical|captions?|subtitles?|audio|quality|seconds?|showcase|feature|clip\s+duration|resolution|must\s+(?:use|include|have|be|post|tag|mention|credit|link|add|show)|required|mandatory|obligatoire|watermark|original\s+footage|voiceover|credit\s+@|tag\s+@|mention\s+@|minimum|maximum)\b/i.test(
+        line
+      )
+    ) {
+      if (contentRules.length < 20) {
+        seenRuleLines.add(lineKey);
+        contentRules.push({
+          text: line,
+          source: sourceLabel,
+          ...(docUrl ? { docUrl } : {}),
+        });
+      }
+    }
+  }
+
+  return {
+    aiBanned: aiBanReasons.length > 0,
+    aiBanReasons,
+    mandatoryHashtags,
+    requiredPhrases,
+    requiredHandles,
+    requiredBioUrls,
+    contentRules,
+    prohibitedContent,
+    otherRequirements,
+    ...(typeof minClipSeconds === 'number' ? { minClipSeconds } : {}),
+    ...(typeof maxClipSeconds === 'number' ? { maxClipSeconds } : {}),
+  };
+}
+
+export function mergeRules(
+  base: Partial<CampaignRules>,
+  incoming: Partial<CampaignRules> = {}
+): CampaignRules {
+  const aiBanReasons = Array.from(
+    new Set([...(base.aiBanReasons || []), ...(incoming.aiBanReasons || [])])
+  );
+
+  const tagMap = new Map<string, string>();
+  for (const cleanTag of sanitizeHashtagList([
+    ...(base.mandatoryHashtags || []),
+    ...(incoming.mandatoryHashtags || []),
+  ])) {
+    const lower = cleanTag.toLowerCase();
+    if (!tagMap.has(lower)) tagMap.set(lower, cleanTag);
+  }
+
+  const handleMap = new Map<string, string>();
+  for (const rawH of [
+    ...(base.requiredHandles || []),
+    ...(incoming.requiredHandles || []),
+  ]) {
+    if (typeof rawH !== 'string') continue;
+    const h = rawH.trim();
+    if (!h.startsWith('@') || h.length < 3) continue;
+    const bare = h.slice(1).toLowerCase();
+    if (GLOBAL_NOISE_HANDLES.has(bare) || bare === 'cliplaunch') continue;
+    if (!handleMap.has(bare)) handleMap.set(bare, h);
+  }
+
+  const phraseMap = new Map<string, RuleEntry>();
+  for (const entry of [
+    ...(base.requiredPhrases || []),
+    ...(incoming.requiredPhrases || []),
+  ]) {
+    const cleanText = stripTrailingSourceLabel(cleanPhraseForCaption(entry.text));
+    if (!cleanText || isStandaloneSourceLabelNoise(cleanText)) continue;
+    const key = collapseWhitespaceLower(cleanText);
+    if (!key) continue;
+    const prev = phraseMap.get(key);
+    const incomingKeywords = (entry.appliesWhenKeywords || []).filter(Boolean);
+    if (!prev) {
+      phraseMap.set(key, {
+        ...entry,
+        text: cleanText,
+        ...(incomingKeywords.length > 0 ? { appliesWhenKeywords: Array.from(new Set(incomingKeywords)) } : {}),
+      });
+    } else {
+      const mergedKeywords = Array.from(
+        new Set([...(prev.appliesWhenKeywords || []), ...incomingKeywords])
+      );
+      phraseMap.set(key, {
+        ...prev,
+        docUrl: prev.docUrl || entry.docUrl,
+        ...(mergedKeywords.length > 0 ? { appliesWhenKeywords: mergedKeywords } : {}),
+      });
+    }
+  }
+
+  const bioMap = new Map<string, { url: string; source: string; docUrl?: string }>();
+  for (const b of [...(base.requiredBioUrls || []), ...(incoming.requiredBioUrls || [])]) {
+    const key = b.url.trim().toLowerCase();
+    if (key && !bioMap.has(key)) bioMap.set(key, b);
+  }
+
+  const mergeEntryList = (a: RuleEntry[] = [], b: RuleEntry[] = []): RuleEntry[] => {
+    const map = new Map<string, RuleEntry>();
+    for (const item of [...a, ...b]) {
+      const cleanedText = stripTrailingSourceLabel(item.text);
+      if (!cleanedText || isStandaloneSourceLabelNoise(cleanedText)) continue;
+      const k = collapseWhitespaceLower(cleanedText);
+      if (k && !map.has(k)) {
+        map.set(k, { ...item, text: cleanedText });
+      }
+    }
+    return Array.from(map.values());
+  };
+
+  return {
+    aiBanned: Boolean(base.aiBanned || incoming.aiBanned),
+    aiBanReasons,
+    mandatoryHashtags: Array.from(tagMap.values()),
+    requiredPhrases: Array.from(phraseMap.values()),
+    requiredHandles: Array.from(handleMap.values()),
+    requiredBioUrls: Array.from(bioMap.values()),
+    contentRules: mergeEntryList(base.contentRules, incoming.contentRules),
+    prohibitedContent: mergeEntryList(base.prohibitedContent, incoming.prohibitedContent),
+    otherRequirements: mergeEntryList(base.otherRequirements, incoming.otherRequirements),
+    minEngagementRate: incoming.minEngagementRate ?? base.minEngagementRate,
+    minClipSeconds: incoming.minClipSeconds ?? base.minClipSeconds,
+    maxClipSeconds: incoming.maxClipSeconds ?? base.maxClipSeconds,
+    audienceGeoRequirement: incoming.audienceGeoRequirement ?? base.audienceGeoRequirement,
+  };
+}
+
+export function parseCampaignStartDate(
+  html: string,
+  refDate: Date = new Date()
+): { startDate?: string; startDateIsApprox: boolean } {
+  // 1. Exact escaped or unescaped JSON timestamp inside Next.js hydration payloads
+  const jsonTsMatch = html.match(
+    /(?:\\?"|")(?:createdAt|startDate|launchedAt|publishedAt|startsAt)(?:\\?"|")\s*:\s*(?:\\?"|")(\d{4}-\d{2}-\d{2})T[^"\\]+(?:\\?"|")/i
+  );
+  if (jsonTsMatch?.[1]) {
+    return { startDate: jsonTsMatch[1], startDateIsApprox: false };
+  }
+
+  // 2. Visible relative launch dates ("Launched 1 week ago", "Launched 3 days ago", "Launched yesterday")
+  const textOnly = html
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ');
+
+  const refUtc = new Date(
+    Date.UTC(refDate.getUTCFullYear(), refDate.getUTCMonth(), refDate.getUTCDate())
+  );
+
+  if (/\b(?:launched|created|started|posted)\s+yesterday\b/i.test(textOnly)) {
+    refUtc.setUTCDate(refUtc.getUTCDate() - 1);
+    return { startDate: refUtc.toISOString().slice(0, 10), startDateIsApprox: true };
+  }
+  if (/\b(?:launched|created|started|posted)\s+today\b/i.test(textOnly)) {
+    return { startDate: refUtc.toISOString().slice(0, 10), startDateIsApprox: true };
+  }
+
+  const relMatch = textOnly.match(
+    /\b(?:launched|created|started|posted)?\s*(\d+|a|an)\s+(day|days|week|weeks|month|months|hour|hours)\s+ago\b/i
+  );
+  if (relMatch) {
+    const qty = /^a|an$/i.test(relMatch[1]) ? 1 : parseInt(relMatch[1], 10);
+    const unit = relMatch[2].toLowerCase();
+    if (Number.isFinite(qty) && qty >= 0) {
+      if (unit.startsWith('hour')) {
+        refUtc.setUTCDate(refUtc.getUTCDate() - (qty >= 12 ? 1 : 0));
+      } else if (unit.startsWith('day')) {
+        refUtc.setUTCDate(refUtc.getUTCDate() - qty);
+      } else if (unit.startsWith('week')) {
+        refUtc.setUTCDate(refUtc.getUTCDate() - qty * 7);
+      } else if (unit.startsWith('month')) {
+        refUtc.setUTCDate(refUtc.getUTCDate() - qty * 30);
+      }
+      return { startDate: refUtc.toISOString().slice(0, 10), startDateIsApprox: true };
+    }
+  }
+
+  return { startDateIsApprox: true };
+}
+
+const DISCOVERY_BOILERPLATE = new Set([
+  'googledoc',
+  'google',
+  'doc',
+  'docs',
+  'sent',
+  'apply',
+  'join',
+  'joining',
+  'viralclips',
+  'brief',
+  'briefs',
+  'campaign',
+  'campaigns',
+  'contentrewards',
+  'content',
+  'rewards',
+  'cliplaunch',
+  'bounty',
+  'materials',
+  'material',
+  'reference',
+  'visible',
+  'once',
+  'after',
+  'dashboard',
+  'unlock',
+  'unlocked',
+  'video',
+  'videos',
+  'clip',
+  'clips',
+  'clipping',
+  'clippers',
+  'creator',
+  'creators',
+  'tiktok',
+  'instagram',
+  'youtube',
+  'shorts',
+  'reels',
+  'reel',
+  'viral',
+  'x27',
+  'kitchen',
+  'appliances',
+  'x',
+  'for',
+  'the',
+  'and',
+  'with',
+  'from',
+  'your',
+  'this',
+  'that',
+  'into',
+  'you',
+  'to',
+  'in',
+  'on',
+  'of',
+  'a',
+  'an',
+]);
+
+export function stripAgencyNoiseFromTitle(title: string): string {
+  return decodeHtmlAndEscapes(title)
+    .replace(/[®™©]/g, '')
+    .replace(/\s+[x×]\s+viral\s*clips\b.*$/i, '')
+    .replace(/\s+[x×]\s+[a-z0-9._-]*clips?\b.*$/i, '')
+    .replace(/\s+(?:clipping\s+campaign|clips\s+bounty|bounty|campaign)$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function cleanDiscoveryKeyword(raw: string): string {
+  const tokens = decodeHtmlAndEscapes(raw)
+    .replace(/[®™©]/g, ' ')
+    .replace(/[#@][A-Za-z0-9_.-]+/g, ' ')
+    .replace(/[^A-Za-z0-9\s-]/g, ' ')
+    .split(/\s+/)
+    .map((w) => w.trim())
+    .filter(Boolean);
+  const kept: string[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const w = tokens[i];
+    const lower = w.toLowerCase();
+    if (DISCOVERY_BOILERPLATE.has(lower)) continue;
+    if (w.length >= 2 || (kept.length > 0 && /^\d+$/.test(w))) {
+      kept.push(w);
+    }
+  }
+  return kept.join(' ').trim();
+}
+
+const COMMON_FIRST_NAMES = new Set([
+  'alex', 'andrew', 'anthony', 'ben', 'brandon', 'brian', 'chris', 'daniel', 'david',
+  'dylan', 'ethan', 'ryan', 'jason', 'jake', 'james', 'john', 'jordan', 'josh', 'justin',
+  'kevin', 'kyle', 'liam', 'logan', 'lucas', 'luke', 'mark', 'matt', 'matthew', 'michael',
+  'mike', 'nathan', 'nick', 'noah', 'oliver', 'paul', 'peter', 'sam', 'sarah', 'emily',
+  'emma', 'sophia', 'olivia', 'mia', 'chloe', 'taylor', 'tyler', 'william', 'zach', 'tom',
+]);
+
+const NON_SUBJECT_PROPER_PHRASES = new Set([
+  'google doc', 'google docs', 'youtube shorts', 'instagram reels', 'content rewards',
+  'join campaign', 'campaign page', 'social media', 'united states', 'terms service',
+  'privacy policy', 'original footage', 'required caption', 'no ai',
+]);
+
+export interface CampaignSubjectSignals {
+  primarySubject: string;
+  anchorTerms: string[];
+  subjectTerms: string[];
+  uniqueHashtags: string[];
+  genericHashtags: string[];
+  subjectHandles: string[];
+}
+
+export function extractCampaignSubjects(context: {
+  title: string;
+  summary?: string;
+  rules: CampaignRules;
+  materials: ProvidedMaterial[];
+}): CampaignSubjectSignals {
+  const allHashtags = sanitizeHashtagList(context.rules.mandatoryHashtags || []);
+  const uniqueHashtags = allHashtags.filter((t) => !isGenericBroadHashtag(t));
+  const genericHashtags = allHashtags.filter((t) => isGenericBroadHashtag(t));
+
+  const handleSet = new Set<string>();
+  for (const h of context.rules.requiredHandles || []) {
+    const norm = h.trim().toLowerCase();
+    const bare = norm.replace(/^@/, '');
+    if (bare && !GLOBAL_NOISE_HANDLES.has(bare) && bare !== 'cliplaunch') {
+      handleSet.add(norm.startsWith('@') ? norm : `@${norm}`);
+    }
+  }
+  for (const m of context.materials || []) {
+    if (m.type === 'Example Account' || m.type === 'Example Channel') {
+      const norm = (m.url.match(/@[A-Za-z0-9._-]+/)?.[0] || m.label.match(/@[A-Za-z0-9._-]+/)?.[0] || '').toLowerCase();
+      const bare = norm.replace(/^@/, '');
+      if (bare && !GLOBAL_NOISE_HANDLES.has(bare) && bare !== 'cliplaunch') {
+        handleSet.add(norm);
+      }
+    }
+  }
+  const subjectHandles = Array.from(handleSet);
+
+  const subjectTerms = new Set<string>();
+  const addSubjectPhrase = (raw: string, allowSingleWords: boolean) => {
+    const cleaned = cleanDiscoveryKeyword(raw);
+    if (!cleaned || cleaned.length < 3) return;
+    const lower = cleaned.toLowerCase();
+    if (NON_SUBJECT_PROPER_PHRASES.has(lower) || GENERIC_BROAD_WORDS.has(lower)) return;
+    const words = cleaned.split(/\s+/).filter(Boolean);
+    if (words.length >= 2) {
+      // Drop pure generic multi-word combinations like "Motivation Mindset"
+      const nonGenericWords = words.filter(
+        (w) =>
+          !GENERIC_BROAD_WORDS.has(w.toLowerCase()) &&
+          !DISCOVERY_BOILERPLATE.has(w.toLowerCase())
+      );
+      if (nonGenericWords.length === 0) return;
+      subjectTerms.add(lower);
+      const compact = words.join('').toLowerCase();
+      if (compact.length >= 5 && !GENERIC_BROAD_WORDS.has(compact)) {
+        subjectTerms.add(compact);
+      }
+      // For multi-word creator/brand names (e.g. "Jason Wojo", "Tom Segura"), include distinctive surname/tokens
+      // while skipping common first names and generic dictionary words.
+      for (let i = 0; i < words.length; i++) {
+        const wLower = words[i].toLowerCase();
+        const isFirstCommon = i === 0 && COMMON_FIRST_NAMES.has(wLower);
+        if (
+          !isFirstCommon &&
+          wLower.length >= 4 &&
+          !DISCOVERY_BOILERPLATE.has(wLower) &&
+          !GENERIC_BROAD_WORDS.has(wLower)
+        ) {
+          subjectTerms.add(wLower);
+        }
+      }
+    } else if (allowSingleWords) {
+      const wLower = words[0].toLowerCase();
+      if (
+        wLower.length >= 3 &&
+        !COMMON_FIRST_NAMES.has(wLower) &&
+        !DISCOVERY_BOILERPLATE.has(wLower) &&
+        !GENERIC_BROAD_WORDS.has(wLower)
+      ) {
+        subjectTerms.add(wLower);
+      }
+    }
+  };
+
+  const titleSubject = cleanDiscoveryKeyword(stripAgencyNoiseFromTitle(context.title || ''));
+  let primarySubject =
+    titleSubject && !GENERIC_BROAD_WORDS.has(titleSubject.toLowerCase()) ? titleSubject : '';
+  if (primarySubject) {
+    addSubjectPhrase(primarySubject, true);
+  }
+
+  // Extract from handles (e.g. @JasonWojoOfficial -> jasonwojo, @tomsegura -> tomsegura)
+  for (const h of subjectHandles) {
+    const bare = h.replace(/^@/, '').toLowerCase();
+    const stripped = bare
+      .replace(/(?:official|clips?|hq|real|media|podcast|daily|tv|shorts|reels)$/i, '')
+      .replace(/[._-]+/g, ' ')
+      .trim();
+    if (stripped.length >= 4 && !GENERIC_BROAD_WORDS.has(stripped)) {
+      subjectTerms.add(stripped);
+      subjectTerms.add(stripped.replace(/\s+/g, ''));
+      if (!primarySubject) primarySubject = stripped;
+    }
+    if (bare.length >= 4 && !GENERIC_BROAD_WORDS.has(bare)) {
+      subjectTerms.add(bare);
+    }
+  }
+
+  // Extract from bio URLs (e.g. https://jasonwojo.com -> jasonwojo)
+  for (const bio of context.rules.requiredBioUrls || []) {
+    try {
+      const u = new URL(bio.url);
+      const host = u.hostname.toLowerCase().replace(/^www\./, '');
+      const brandPart = host.split('.')[0];
+      if (
+        brandPart &&
+        brandPart.length >= 4 &&
+        !DISCOVERY_BOILERPLATE.has(brandPart) &&
+        !GENERIC_BROAD_WORDS.has(brandPart)
+      ) {
+        subjectTerms.add(brandPart);
+        if (!primarySubject) primarySubject = brandPart;
+      }
+    } catch {
+      // Ignore malformed bio URL
+    }
+  }
+
+  // Extract multi-word Proper Noun subject/brand pairs from summary & rules (e.g., "Jason Wojo", "Shark Ninja")
+  const briefCorpus = decodeHtmlAndEscapes(
+    [
+      context.summary || '',
+      ...(context.rules.contentRules || []).map((r) => r.text),
+      ...(context.rules.otherRequirements || []).map((r) => r.text),
+    ].join(' ')
+  );
+  const properPairs =
+    briefCorpus.match(/\b[A-Z][a-zA-Z0-9]+\s+[A-Z0-9][a-zA-Z0-9]*\b/g) || [];
+  for (const pair of properPairs) {
+    const cleanedPair = cleanDiscoveryKeyword(pair);
+    if (!cleanedPair) continue;
+    const lowerPair = cleanedPair.toLowerCase();
+    if (NON_SUBJECT_PROPER_PHRASES.has(lowerPair)) continue;
+    if (cleanedPair.split(/\s+/).length >= 2) {
+      addSubjectPhrase(cleanedPair, false);
+      if (!primarySubject && subjectTerms.size > 0) primarySubject = cleanedPair;
+    }
+  }
+
+  if (!primarySubject && uniqueHashtags.length > 0) {
+    primarySubject = uniqueHashtags[0].replace(/^#/, '');
+  }
+
+  // Build unified strict campaignAnchorTerms list (Creator/Brand names, @handles, unique #hashtags)
+  const anchorSet = new Set<string>();
+  const addAnchor = (raw: string) => {
+    const t = raw.trim().toLowerCase();
+    if (!t) return;
+    const bare = t.replace(/^[#@]/, '');
+    if (
+      bare.length < 3 ||
+      DISCOVERY_BOILERPLATE.has(bare) ||
+      GENERIC_BROAD_WORDS.has(bare) ||
+      isGenericBroadHashtag(t)
+    ) {
+      return;
+    }
+    anchorSet.add(t);
+  };
+
+  for (const term of subjectTerms) addAnchor(term);
+  for (const handle of subjectHandles) addAnchor(handle);
+  for (const tag of uniqueHashtags) {
+    addAnchor(tag);
+    addAnchor(tag.replace(/^#/, ''));
+  }
+
+  return {
+    primarySubject: primarySubject || '',
+    anchorTerms: Array.from(anchorSet),
+    subjectTerms: Array.from(subjectTerms),
+    uniqueHashtags: uniqueHashtags.map((t) => t.toLowerCase()),
+    genericHashtags: genericHashtags.map((t) => t.toLowerCase()),
+    subjectHandles,
+  };
+}
+
+export function extractCampaignAnchorTerms(context: {
+  title: string;
+  summary?: string;
+  rules: CampaignRules;
+  materials: ProvidedMaterial[];
+}): string[] {
+  return extractCampaignSubjects(context).anchorTerms;
+}
+
+export function isQueryAnchoredToTerms(query: string, anchorTerms: string[]): boolean {
+  const trimmed = query.trim().toLowerCase();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('#') && isGenericBroadHashtag(trimmed)) return false;
+  if (GENERIC_BROAD_WORDS.has(trimmed.replace(/^[#@]/, ''))) return false;
+  if (anchorTerms.length === 0) return false;
+  const compactQ = compactForMatch(trimmed);
+  return anchorTerms.some((term) => {
+    const cleanT = term.toLowerCase().trim();
+    const compT = compactForMatch(cleanT);
+    return (
+      trimmed.includes(cleanT) ||
+      (compT.length >= 4 && compactQ.includes(compT))
+    );
+  });
+}
+
+export function buildDiscoveryQueries(
+  title: string,
+  rules: CampaignRules,
+  materials: ProvidedMaterial[],
+  summary = ''
+): string[] {
+  const queries: string[] = [];
+  const seen = new Set<string>();
+  const subject = extractCampaignSubjects({
+    title,
+    summary,
+    rules,
+    materials,
+  });
+
+  const pushQuery = (q: string) => {
+    const trimmed = q.replace(/\s+/g, ' ').trim();
+    if (!trimmed) return;
+    if (trimmed.startsWith('#') && isGenericBroadHashtag(trimmed)) return;
+    if (GENERIC_BROAD_WORDS.has(trimmed.replace(/^[#@]/, '').toLowerCase())) return;
+    if (subject.anchorTerms.length > 0 && !isQueryAnchoredToTerms(trimmed, subject.anchorTerms)) {
+      return;
+    }
+    const lower = trimmed.toLowerCase();
+    if (seen.has(lower)) return;
+    seen.add(lower);
+    queries.push(trimmed);
+  };
+
+  // 1. Unique campaign-specific hashtags (never generic broad tags like #mindset or #motivation)
+  for (const tag of sanitizeHashtagList(rules.mandatoryHashtags || [])) {
+    if (!isGenericBroadHashtag(tag)) {
+      pushQuery(tag);
+    }
+  }
+
+  // 2. Primary Subject / Creator / Brand queries (always anchored to campaignAnchorTerms)
+  if (subject.primarySubject) {
+    pushQuery(subject.primarySubject);
+    for (const term of subject.subjectTerms) {
+      if (term.includes(' ') && term !== subject.primarySubject.toLowerCase()) {
+        pushQuery(term);
+        if (queries.length >= 4) break;
+      }
+    }
+    pushQuery(`${subject.primarySubject} clips`);
+    pushQuery(`${subject.primarySubject} shorts`);
+    if (subject.uniqueHashtags.length === 0) {
+      pushQuery(`${subject.primarySubject} review`);
+    }
+  }
+
+  // 3. Required / Example Handles
+  for (const handle of subject.subjectHandles) {
+    pushQuery(handle);
+  }
+
+  // 4. Subject-anchored generic hashtags (e.g. "Jason Wojo #mindset") — NEVER bare #mindset
+  if (subject.primarySubject && subject.genericHashtags.length > 0) {
+    for (const genericTag of subject.genericHashtags.slice(0, 2)) {
+      pushQuery(`${subject.primarySubject} ${genericTag}`);
+    }
+  }
+
+  // 5. Required caption phrases anchored with primarySubject (never standalone generic phrases)
+  for (const phrase of rules.requiredPhrases || []) {
+    const cleanedPhrase = cleanDiscoveryKeyword(cleanPhraseForCaption(phrase.text));
+    if (cleanedPhrase.length >= 3 && !GENERIC_BROAD_WORDS.has(cleanedPhrase.toLowerCase())) {
+      const compactWords = cleanedPhrase.split(/\s+/).slice(0, 4).join(' ');
+      if (compactWords.length >= 3 && subject.primarySubject) {
+        if (!compactForMatch(compactWords).includes(compactForMatch(subject.primarySubject))) {
+          pushQuery(`${subject.primarySubject} ${compactWords}`);
+        } else {
+          pushQuery(compactWords);
+        }
+      }
+    }
+  }
+
+  // 6. Multi-word proper noun / single anchor term fallback if queries still empty
+  if (queries.length === 0) {
+    for (const term of subject.subjectTerms) {
+      if (term.includes(' ')) pushQuery(term);
+    }
+    if (queries.length === 0 && subject.anchorTerms[0]) {
+      pushQuery(subject.anchorTerms[0]);
+    }
+  }
+
+  return queries.slice(0, 8);
+}
+
+export function buildCampaignCoreKeywords(context: {
+  title: string;
+  summary?: string;
+  rules: CampaignRules;
+  materials: ProvidedMaterial[];
+}): {
+  hashtags: string[];
+  keywords: string[];
+  handles: string[];
+} {
+  const subjects = extractCampaignSubjects(context);
+  return {
+    hashtags: subjects.uniqueHashtags,
+    keywords: subjects.subjectTerms,
+    handles: subjects.subjectHandles,
+  };
+}
+
+export function videoMatchesCampaignAnchorTerms(
+  video: Pick<CandidateVideo, 'caption' | 'hashtags' | 'authorHandle' | 'isManualLink'>,
+  subject: CampaignSubjectSignals
+): boolean {
+  if (video.isManualLink) return true;
+  if (subject.anchorTerms.length === 0) {
+    return subject.genericHashtags.length === 0;
+  }
+
+  const rawText = decodeHtmlAndEscapes(
+    `${video.caption || ''} ${(video.hashtags || []).join(' ')} ${video.authorHandle || ''}`
+  );
+  const lowerText = rawText.toLowerCase();
+  const compactText = compactForMatch(rawText);
+
+  const videoTags = new Set([
+    ...(video.hashtags || []).map((t) => (t.startsWith('#') ? t : `#${t}`).toLowerCase()),
+    ...(lowerText.match(/#[a-z0-9_]+/g) || []),
+  ]);
+
+  if (
+    subject.uniqueHashtags.some(
+      (tag) => !isGenericBroadHashtag(tag) && (videoTags.has(tag) || lowerText.includes(tag))
+    )
+  ) {
+    return true;
+  }
+
+  const authorLower = (video.authorHandle || '').toLowerCase();
+  if (
+    subject.subjectHandles.some(
+      (h) => authorLower === h || authorLower.includes(h.replace(/^@/, ''))
+    )
+  ) {
+    return true;
+  }
+
+  return subject.anchorTerms.some((term) => {
+    if (term.startsWith('#') || term.startsWith('@')) {
+      return lowerText.includes(term);
+    }
+    if (GENERIC_BROAD_WORDS.has(term) || DISCOVERY_BOILERPLATE.has(term)) return false;
+    const compTerm = compactForMatch(term);
+    if (compTerm.length < 3) return false;
+    if (term.includes(' ')) {
+      return lowerText.includes(term) || compactText.includes(compTerm);
+    }
+    const wordRx = new RegExp(`\\b${term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
+    return wordRx.test(rawText) || (compTerm.length >= 5 && compactText.includes(compTerm));
+  });
+}
+
+/**
+ * Hard AND relevance gate: keeps manual user-added links, and removes any candidate video
+ * whose title/caption/description, channel handle, or tags do NOT contain at least one exact
+ * `campaignAnchorTerm`. Generic hashtags (#mindset, #motivation, #success, #business,
+ * #entrepreneur, #comedy, #funny, #gaming, #clips, #clipping, #viral, #fyp, #shorts, #reels, #edit)
+ * NEVER bypass this check.
+ */
+export function filterRelevantCandidateVideos<
+  T extends Pick<CandidateVideo, 'caption' | 'hashtags' | 'authorHandle' | 'isManualLink'>
+>(
+  videos: T[],
+  context: {
+    title: string;
+    summary?: string;
+    rules: CampaignRules;
+    materials: ProvidedMaterial[];
+  }
+): T[] {
+  const subject = extractCampaignSubjects(context);
+  return videos.filter((video) => videoMatchesCampaignAnchorTerms(video, subject));
+}
+
+export function isValidVideoPostUrl(
+  rawUrl: string,
+  platform?: CandidateVideo['platform']
+): boolean {
+  const trimmed = rawUrl.trim();
+  if (!trimmed || /\s/.test(trimmed)) return false;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return false;
+  }
+
+  const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+  const p = parsed.pathname;
+
+  if (platform === 'Instagram Reels' || host === 'instagram.com' || host === 'instagr.am') {
+    return /^\/(?:reel|reels|p|tv)\/[a-zA-Z0-9_-]{4,}/i.test(p);
+  }
+  if (platform === 'TikTok' || host === 'tiktok.com' || host.endsWith('.tiktok.com')) {
+    return /\/video\/\d{6,}/.test(p);
+  }
+  if (
+    platform === 'YouTube Shorts' ||
+    host === 'youtube.com' ||
+    host === 'm.youtube.com' ||
+    host === 'youtu.be'
+  ) {
+    if (host === 'youtu.be') return /^\/[a-zA-Z0-9_-]{6,}/.test(p);
+    return /^\/shorts\/[a-zA-Z0-9_-]{6,}/.test(p) || p.startsWith('/watch');
+  }
+
+  return false;
+}
+
+type RawCandidate = Omit<
+  CandidateVideo,
+  'engagementRate' | 'verificationTier' | 'matchExplanation'
+>;
+
+export function verifyAndRankVideos(
+  rawVideos: RawCandidate[],
+  rules: CampaignRules,
+  startDate?: string,
+  startDateIsApprox = true,
+  campaignContext?: { title?: string; summary?: string; materials?: ProvidedMaterial[] }
+): {
+  videos: CandidateVideo[];
+  platformStats: PlatformStats[];
+  kpis: CampaignKPIs;
+} {
+  const sorted = [...rawVideos].sort((a, b) => {
+    if (b.views !== a.views) return b.views - a.views;
+    return b.likes - a.likes;
+  });
+
+  const subjectSignals = extractCampaignSubjects({
+    title: campaignContext?.title || '',
+    summary: campaignContext?.summary || '',
+    rules,
+    materials: campaignContext?.materials || [],
+  });
+
+  const mandatoryLower = (rules.mandatoryHashtags || []).map((t) =>
+    (t.startsWith('#') ? t : `#${t}`).toLowerCase()
+  );
+  const uniqueMandatoryLower = mandatoryLower.filter(
+    (t) => !isGenericBroadHashtag(t)
+  );
+
+  const prohibitedTerms: string[] = [];
+  for (const p of rules.prohibitedContent || []) {
+    const quoted = p.text.match(/["“]([^"”]{2,40})["”]/g) || [];
+    for (const q of quoted) {
+      prohibitedTerms.push(q.replace(/["“”]/g, '').toLowerCase());
+    }
+  }
+
+  const contextStr = [
+    campaignContext?.title || '',
+    campaignContext?.summary || '',
+    ...(rules.contentRules || []).map((r) => r.text),
+  ]
+    .join(' ')
+    .toLowerCase();
+  const isKitchenBeautyNinja =
+    /\bninja\b/.test(contextStr) &&
+    /\b(shark|kitchen|beauty|appliance|appliances|cafe|creami|barista|cryoglow)\b/.test(
+      contextStr
+    );
+
+  let startMs: number | null = null;
+  if (startDate) {
+    const parsed = Date.parse(`${startDate.slice(0, 10)}T00:00:00Z`);
+    if (Number.isFinite(parsed)) {
+      startMs = startDateIsApprox ? parsed - 2 * 86_400_000 : parsed;
+    }
+  }
+
+  const videos: CandidateVideo[] = sorted.map((v) => {
+    const views = Math.max(0, Number(v.views) || 0);
+    const likes = Math.max(0, Number(v.likes) || 0);
+    const comments = Math.max(0, Number(v.comments) || 0);
+    const engagementRate =
+      views > 0 ? Number((((likes + comments) / views) * 100).toFixed(1)) : 0;
+
+    const candidateText = `${v.caption || ''} ${(v.hashtags || []).join(' ')}`;
+    const lowerText = candidateText.toLowerCase();
+
+    const rejectionReasons: string[] = [];
+
+    // 1. Strict Date check
+    if (startMs !== null) {
+      const pubMs = v.publishedAt ? Date.parse(v.publishedAt) : NaN;
+      if (!Number.isFinite(pubMs)) {
+        rejectionReasons.push('Missing publish date for campaign start cutoff');
+      } else if (pubMs < startMs) {
+        rejectionReasons.push(`Posted before campaign launch (${v.publishedAt.slice(0, 10)})`);
+      }
+    }
+
+    // 2. Hard AND anchor gate (must match at least one campaignAnchorTerm; generic hashtags never bypass)
+    if (!videoMatchesCampaignAnchorTerms(v, subjectSignals)) {
+      rejectionReasons.push('Missing required campaign creator/brand/subject anchor term');
+    }
+
+    // 3. Off-topic homonym filter (e.g., Kawasaki Ninja motorcycles or Naruto anime vs Shark Ninja appliances)
+    if (
+      isKitchenBeautyNinja &&
+      /\b(kawasaki|zx6r|zx10r|motorcycle|highway\s+pull|naruto|shinobi|anime|manga)\b/i.test(
+        lowerText
+      ) &&
+      !/\b(shark|kitchen|beauty|creami|barista|cafe|cryoglow|appliance)\b/i.test(lowerText)
+    ) {
+      rejectionReasons.push('Off-topic homonym mismatch (non-brand category)');
+    }
+
+    // 4. Prohibited quoted terms
+    for (const bad of prohibitedTerms) {
+      if (bad && lowerText.includes(bad)) {
+        rejectionReasons.push(`Contains prohibited term "${bad}"`);
+      }
+    }
+
+    // 5. Mandatory hashtags — only require campaign-specific unique hashtags
+    if (uniqueMandatoryLower.length > 0) {
+      const vidTags = new Set([
+        ...(v.hashtags || []).map((t) => (t.startsWith('#') ? t : `#${t}`).toLowerCase()),
+        ...(lowerText.match(/#[a-z0-9_]+/g) || []),
+      ]);
+      const hasAnyTag = uniqueMandatoryLower.some(
+        (tag) => vidTags.has(tag) || lowerText.includes(tag)
+      );
+      if (!hasAnyTag) {
+        rejectionReasons.push('Missing mandatory campaign hashtag');
+      }
+    }
+
+    if (rejectionReasons.length > 0) {
+      return {
+        ...v,
+        views,
+        likes,
+        comments,
+        engagementRate,
+        verificationTier: 'rejected',
+        matchExplanation: rejectionReasons.join('; '),
+        rejectionReason: rejectionReasons.join('; '),
+      };
+    }
+
+    // 5. Product-scoped conditional required phrases
+    const applicablePhrases = selectApplicablePhrases(
+      rules.requiredPhrases || [],
+      candidateText
+    );
+    const normalizedCandidate = collapseWhitespaceLower(stripDiacritics(candidateText));
+    const compactCandidate = compactForMatch(candidateText);
+    const missingPhrases: string[] = [];
+
+    for (const phrase of applicablePhrases) {
+      const cleanPhrase = cleanPhraseForCaption(phrase.text);
+      const normPhrase = collapseWhitespaceLower(stripDiacritics(cleanPhrase));
+      const compPhrase = compactForMatch(cleanPhrase);
+      const matched =
+        (normPhrase.length > 0 && normalizedCandidate.includes(normPhrase)) ||
+        (compPhrase.length > 0 && compactCandidate.includes(compPhrase));
+      if (!matched) {
+        missingPhrases.push(cleanPhrase);
+      }
+    }
+
+    if (missingPhrases.length > 0) {
+      return {
+        ...v,
+        views,
+        likes,
+        comments,
+        engagementRate,
+        verificationTier: 'tag_date_near_match',
+        matchExplanation: `Matches campaign tags & launch date; missing required caption phrase: ${missingPhrases.join(', ')}`,
+      };
+    }
+
+    return {
+      ...v,
+      views,
+      likes,
+      comments,
+      engagementRate,
+      verificationTier: 'full_brief_match',
+      matchExplanation:
+        applicablePhrases.length > 0
+          ? 'Matches campaign tags, launch window, and all applicable brief phrases'
+          : 'Matches campaign tags, launch window, and brief rules',
+    };
+  });
+
+  const platforms: PlatformStats['platform'][] = [
+    'TikTok',
+    'YouTube Shorts',
+    'Instagram Reels',
+  ];
+  const platformStats: PlatformStats[] = platforms.map((platform) => {
+    const subset = videos.filter((v) => v.platform === platform);
+    const matchedTagsDateCount = subset.filter(
+      (v) => v.verificationTier !== 'rejected'
+    ).length;
+    const passedFullBriefCount = subset.filter(
+      (v) => v.verificationTier === 'full_brief_match'
+    ).length;
+    return {
+      platform,
+      status: 'done',
+      foundCount: subset.length,
+      matchedTagsDateCount,
+      passedFullBriefCount,
+    };
+  });
+
+  const qualifying = videos
+    .filter((v) => v.verificationTier !== 'rejected')
+    .sort((a, b) => b.views - a.views);
+
+  const bestVideoViews = qualifying[0]?.views ?? 0;
+  const viewsToBeat5th =
+    qualifying.length >= 5
+      ? qualifying[4].views
+      : qualifying[qualifying.length - 1]?.views ?? 0;
+
+  let medianViews = 0;
+  if (qualifying.length > 0) {
+    const mid = Math.floor(qualifying.length / 2);
+    medianViews =
+      qualifying.length % 2 === 1
+        ? qualifying[mid].views
+        : Math.round((qualifying[mid - 1].views + qualifying[mid].views) / 2);
+  }
+
+  const withPositiveViews = qualifying.filter((v) => v.views > 0);
+  const avgEngagement =
+    withPositiveViews.length > 0
+      ? Number(
+          (
+            withPositiveViews.reduce((acc, v) => acc + v.engagementRate, 0) /
+            withPositiveViews.length
+          ).toFixed(1)
+        )
+      : 0;
+
+  return {
+    videos,
+    platformStats,
+    kpis: {
+      viewsToBeat5th,
+      medianViews,
+      bestVideoViews,
+      avgEngagement,
+    },
+  };
+}
+
+/**
+ * Strict rule-driven Top-5 selector:
+ * 1. Immediately discards any video published before campaign `startDate` (exact day UTC 00:00:00Z).
+ * 2. Keeps ONLY videos matching mandatory hashtags, required keywords/phrases, required @handles,
+ *    or campaign core keywords (never unrelated fallback clips).
+ * 3. Sorts valid post-start-date matching videos descending by view count and returns the Top 5.
+ */
+export function selectTop5CompliantVideos(
+  rawVideos: RawCandidate[],
+  rules: CampaignRules,
+  startDate?: string,
+  campaignContext?: {
+    title?: string;
+    summary?: string;
+    materials?: ProvidedMaterial[];
+  }
+): {
+  videos: CandidateVideo[];
+  platformStats: PlatformStats[];
+  kpis: CampaignKPIs;
+} {
+  let strictStartMs: number | null = null;
+  if (startDate && /^\d{4}-\d{2}-\d{2}/.test(startDate.trim())) {
+    const parsed = Date.parse(`${startDate.trim().slice(0, 10)}T00:00:00Z`);
+    if (Number.isFinite(parsed)) {
+      strictStartMs = parsed;
+    }
+  }
+
+  // 1. Strict Date Cutoff Filter
+  const postStartDateVideos = rawVideos.filter((v) => {
+    if (strictStartMs === null) return true;
+    if (!v.publishedAt) return false;
+    const pubMs = Date.parse(v.publishedAt);
+    return Number.isFinite(pubMs) && pubMs >= strictStartMs;
+  });
+
+  // 2. Strict Rule-Driven Relevance Filter
+  const relevantVideos = filterRelevantCandidateVideos(postStartDateVideos, {
+    title: campaignContext?.title || '',
+    summary: campaignContext?.summary,
+    rules,
+    materials: campaignContext?.materials || [],
+  });
+
+  // 3. Verify rules (startDateIsApprox = false so zero pre-start slack)
+  const verified = verifyAndRankVideos(
+    relevantVideos,
+    rules,
+    startDate,
+    false,
+    campaignContext
+  );
+
+  // Keep ONLY non-rejected rule-compliant videos, sorted descending by views
+  const compliantSorted = verified.videos
+    .filter((v) => v.verificationTier !== 'rejected')
+    .sort((a, b) => {
+      if (b.views !== a.views) return b.views - a.views;
+      return b.likes - a.likes;
+    });
+
+  // 4. Return strictly Top 5 most-viewed compliant videos
+  const top5 = compliantSorted.slice(0, 5);
+
+  const platforms: PlatformStats['platform'][] = [
+    'TikTok',
+    'YouTube Shorts',
+    'Instagram Reels',
+  ];
+  const platformStats: PlatformStats[] = platforms.map((platform) => {
+    const subset = verified.videos.filter((v) => v.platform === platform);
+    const matchedSubset = top5.filter((v) => v.platform === platform);
+    return {
+      platform,
+      status: 'done',
+      foundCount: subset.length,
+      matchedTagsDateCount: matchedSubset.length,
+      passedFullBriefCount: matchedSubset.filter(
+        (v) => v.verificationTier === 'full_brief_match'
+      ).length,
+    };
+  });
+
+  const bestVideoViews = top5[0]?.views ?? 0;
+  const viewsToBeat5th =
+    top5.length >= 5
+      ? top5[4].views
+      : top5[top5.length - 1]?.views ?? 0;
+
+  let medianViews = 0;
+  if (top5.length > 0) {
+    const mid = Math.floor(top5.length / 2);
+    medianViews =
+      top5.length % 2 === 1
+        ? top5[mid].views
+        : Math.round((top5[mid - 1].views + top5[mid].views) / 2);
+  }
+
+  const withPositiveViews = top5.filter((v) => v.views > 0);
+  const avgEngagement =
+    withPositiveViews.length > 0
+      ? Number(
+          (
+            withPositiveViews.reduce((acc, v) => acc + v.engagementRate, 0) /
+            withPositiveViews.length
+          ).toFixed(1)
+        )
+      : 0;
+
+  return {
+    videos: top5,
+    platformStats,
+    kpis: {
+      viewsToBeat5th,
+      medianViews,
+      bestVideoViews,
+      avgEngagement,
+    },
+  };
+}
+
+export function runPreflightCheck(
+  campaign: Campaign,
+  input: PreflightCheckInput
+): PreflightResult {
+  const items: PreflightChecklistItem[] = [];
+  const caption = (input.draftCaption || '').trim();
+  const lowerCaption = caption.toLowerCase();
+  const rules = campaign.rules;
+
+  let suggested = caption;
+
+  // 1. Mandatory hashtags
+  if (rules.mandatoryHashtags.length > 0) {
+    const presentTags = rules.mandatoryHashtags.filter((t) =>
+      lowerCaption.includes((t.startsWith('#') ? t : `#${t}`).toLowerCase())
+    );
+    const passed = presentTags.length > 0;
+    if (!passed) {
+      const toAdd = rules.mandatoryHashtags[0];
+      suggested = `${suggested} ${toAdd}`.trim();
+    }
+    items.push({
+      id: 'pf_hashtags',
+      label: 'Mandatory Campaign Hashtags',
+      passed,
+      severity: passed ? 'pass' : 'fail',
+      detail: passed
+        ? `Included ${presentTags.join(', ')}`
+        : `Include at least one brief hashtag (${rules.mandatoryHashtags.join(', ')})`,
+    });
+  }
+
+  // 2. Product-scoped required caption phrases
+  const applicablePhrases = selectApplicablePhrases(rules.requiredPhrases || [], caption);
+  const normCaption = collapseWhitespaceLower(stripDiacritics(caption));
+  const compCaption = compactForMatch(caption);
+  const missingPhrases: string[] = [];
+
+  for (const phrase of applicablePhrases) {
+    const clean = cleanPhraseForCaption(phrase.text);
+    const matched =
+      normCaption.includes(collapseWhitespaceLower(stripDiacritics(clean))) ||
+      compCaption.includes(compactForMatch(clean));
+    if (!matched) {
+      missingPhrases.push(clean);
+      suggested = `${suggested} ${clean}`.trim();
+    }
+  }
+
+  if (applicablePhrases.length > 0) {
+    items.push({
+      id: 'pf_phrases',
+      label: 'Required Caption Phrases',
+      passed: missingPhrases.length === 0,
+      severity: missingPhrases.length === 0 ? 'pass' : 'fail',
+      detail:
+        missingPhrases.length === 0
+          ? 'All applicable caption phrases included'
+          : `Missing required phrase(s): ${missingPhrases.join(', ')}`,
+    });
+  }
+
+  // 3. Required bio URLs
+  if (rules.requiredBioUrls.length > 0) {
+    const cleanBio = (input.bioUrl || '').trim().toLowerCase();
+    const matchedBio = rules.requiredBioUrls.some((b) => {
+      const target = b.url.trim().toLowerCase().replace(/^https?:\/\/(www\.)?/, '');
+      return cleanBio.includes(target);
+    });
+    items.push({
+      id: 'pf_bio',
+      label: 'Required Bio URL',
+      passed: matchedBio,
+      severity: matchedBio ? 'pass' : 'fail',
+      detail: matchedBio
+        ? 'Bio link matches brief requirement'
+        : `Set account bio URL to ${rules.requiredBioUrls[0].url}`,
+    });
+  }
+
+  // 4. Duration bounds
+  if (typeof rules.minClipSeconds === 'number' || typeof rules.maxClipSeconds === 'number') {
+    const dur = Number(input.clipDurationSeconds) || 0;
+    const minOk = typeof rules.minClipSeconds === 'number' ? dur >= rules.minClipSeconds : true;
+    const maxOk = typeof rules.maxClipSeconds === 'number' ? dur <= rules.maxClipSeconds : true;
+    const durOk = minOk && maxOk;
+    items.push({
+      id: 'pf_duration',
+      label: 'Clip Duration Window',
+      passed: durOk,
+      severity: durOk ? 'pass' : 'fail',
+      detail: durOk
+        ? `${dur}s is within brief runtime limits`
+        : `Duration (${dur}s) must be between ${rules.minClipSeconds ?? 0}s and ${rules.maxClipSeconds ?? 'unlimited'}s`,
+    });
+  }
+
+  // 5. AI Footage policy
+  if (rules.aiBanned) {
+    const aiOk = Boolean(input.usesOriginalFootageOnly);
+    items.push({
+      id: 'pf_ai_ban',
+      label: 'Original Footage Compliance (AI Banned)',
+      passed: aiOk,
+      severity: aiOk ? 'pass' : 'fail',
+      detail: aiOk
+        ? 'Confirmed original creator footage only'
+        : 'This campaign bans generative AI footage — confirm original creator footage only.',
+    });
+  }
+
+  const passedCount = items.filter((i) => i.passed).length;
+  const overallPassed = items.every((i) => i.passed);
+
+  return {
+    overallPassed,
+    scoreLabel: `${passedCount}/${items.length} checks passed`,
+    items,
+    suggestedCompliantCaption: suggested,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Direct .mp4 Extraction & Crayo API Helpers
+// ---------------------------------------------------------------------------
+
+export function extractYouTubeVideoId(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    if (host === 'youtu.be') {
+      const id = parsed.pathname.split('/').filter(Boolean)[0];
+      return id && /^[a-zA-Z0-9_-]{6,}$/.test(id) ? id : null;
+    }
+    if (host === 'youtube.com' || host === 'm.youtube.com') {
+      if (parsed.pathname.startsWith('/shorts/')) {
+        const id = parsed.pathname.split('/')[2];
+        return id && /^[a-zA-Z0-9_-]{6,}$/.test(id) ? id : null;
+      }
+      const v = parsed.searchParams.get('v');
+      return v && /^[a-zA-Z0-9_-]{6,}$/.test(v) ? v : null;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export function isSocialWebpageUrl(rawUrl: string): boolean {
+  try {
+    const host = new URL(rawUrl.trim()).hostname.toLowerCase().replace(/^www\./, '');
+    return (
+      host === 'youtube.com' ||
+      host === 'm.youtube.com' ||
+      host === 'youtu.be' ||
+      host === 'tiktok.com' ||
+      host.endsWith('.tiktok.com') ||
+      host === 'instagram.com' ||
+      host === 'instagr.am'
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function normalizeApifyActorId(rawActorId: string): string {
+  const trimmed = rawActorId.trim().replace(/\//g, '~');
+  if (!trimmed || !/^[a-zA-Z0-9._~-]+$/.test(trimmed)) {
+    throw new Error('Invalid Apify Actor ID format.');
+  }
+  return trimmed;
+}
+
+export function pickBestApifyMp4Url(items: unknown): string | null {
+  if (!Array.isArray(items) || items.length === 0) return null;
+
+  for (const rawItem of items) {
+    if (!rawItem || typeof rawItem !== 'object') continue;
+    const item = rawItem as Record<string, unknown>;
+
+    const medias = Array.isArray(item.medias) ? item.medias : [];
+    const mp4Medias = medias
+      .filter((m): m is Record<string, unknown> => Boolean(m && typeof m === 'object'))
+      .filter((m) => {
+        const u = typeof m.url === 'string' ? m.url : '';
+        const ext = typeof m.extension === 'string' ? m.extension.toLowerCase() : '';
+        return u.startsWith('http') && (ext === 'mp4' || /\.mp4(\?|$)/i.test(u));
+      });
+
+    if (mp4Medias.length > 0) {
+      const noWm = mp4Medias.find((m) =>
+        /no_watermark|hd/i.test(String(m.quality || ''))
+      );
+      return String((noWm || mp4Medias[0]).url);
+    }
+
+    for (const candidateKey of ['videoUrl', 'downloadUrl', 'mp4Url']) {
+      const val = item[candidateKey];
+      if (typeof val === 'string' && val.startsWith('http') && !isSocialWebpageUrl(val)) {
+        return val;
+      }
+    }
+  }
+  return null;
+}
+
+export function pickProgressiveMp4FromYoutubePlayer(json: unknown): string | null {
+  if (!json || typeof json !== 'object') return null;
+  const streamingData = (json as { streamingData?: { formats?: unknown[] } }).streamingData;
+  const formats = Array.isArray(streamingData?.formats) ? streamingData.formats : [];
+
+  const mp4Formats = formats
+    .filter((f): f is { url?: string; mimeType?: string; bitrate?: number } =>
+      Boolean(f && typeof f === 'object')
+    )
+    .filter(
+      (f) =>
+        typeof f.url === 'string' &&
+        f.url.startsWith('http') &&
+        typeof f.mimeType === 'string' &&
+        f.mimeType.toLowerCase().includes('video/mp4')
+    )
+    .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
+
+  return mp4Formats[0]?.url || null;
+}
+
+export function pickTikwmMp4Url(json: unknown): string | null {
+  if (!json || typeof json !== 'object') return null;
+  const record = json as { code?: number; data?: { play?: string; hdplay?: string } };
+  if (record.code !== 0 || !record.data) return null;
+  const raw = record.data.hdplay || record.data.play;
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('/')) {
+    return `https://www.tikwm.com${trimmed}`;
+  }
+  return trimmed.startsWith('http') ? trimmed : null;
+}
+
+export const INSTAGRAM_GRAPHQL_DOC_ID = '8845758582119845';
+
+export function extractInstagramShortcode(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    if (host !== 'instagram.com' && host !== 'instagr.am') return null;
+    const match = parsed.pathname.match(/\/(?:reel|reels|p|tv)\/([a-zA-Z0-9_-]+)/i);
+    return match?.[1] || null;
+  } catch {
+    return null;
+  }
+}
+
+export function pickInstagramGraphqlMp4Url(json: unknown): string | null {
+  if (!json || typeof json !== 'object') return null;
+  const data = (json as { data?: { xdt_shortcode_media?: Record<string, unknown> | null } })
+    .data;
+  const media = data?.xdt_shortcode_media;
+  if (!media || typeof media !== 'object') return null;
+
+  const isPlayable = (url: unknown): url is string =>
+    typeof url === 'string' && url.startsWith('http') && !isSocialWebpageUrl(url);
+
+  if (isPlayable(media.video_url)) return media.video_url;
+
+  if (Array.isArray(media.video_versions)) {
+    for (const v of media.video_versions) {
+      if (v && typeof v === 'object' && isPlayable((v as { url?: unknown }).url)) {
+        return (v as { url: string }).url;
+      }
+    }
+  }
+
+  const sidecar = media.edge_sidecar_to_children as
+    | { edges?: Array<{ node?: Record<string, unknown> }> }
+    | undefined;
+  for (const edge of sidecar?.edges || []) {
+    if (edge?.node && isPlayable(edge.node.video_url)) {
+      return edge.node.video_url;
+    }
+  }
+
+  return null;
+}
+
+export function extractInstagramEmbedMp4Url(html: string): string | null {
+  const jsonMatch = html.match(/"video_url"\s*:\s*"((?:\\.|[^"\\])+)"/);
+  if (jsonMatch?.[1]) {
+    const unescaped = jsonMatch[1]
+      .replace(/\\\//g, '/')
+      .replace(/\\u0026/g, '&')
+      .replace(/&amp;/g, '&');
+    if (unescaped.startsWith('http') && !isSocialWebpageUrl(unescaped)) {
+      return unescaped;
+    }
+  }
+
+  const videoTagMatch = html.match(/<video[^>]+src=["']([^"']+)["']/i);
+  if (videoTagMatch?.[1]) {
+    const src = videoTagMatch[1].replace(/&amp;/g, '&');
+    if (src.startsWith('http') && !isSocialWebpageUrl(src)) {
+      return src;
+    }
+  }
+
+  return null;
+}
+
+export function extractInstagramMetaMp4Url(
+  html: string,
+  baseUrl?: string
+): string | null {
+  const metaRegex = /<meta\s+([^>]+)>/gi;
+  let match: RegExpExecArray | null;
+  while ((match = metaRegex.exec(html)) !== null) {
+    const attrs = match[1];
+    const propMatch =
+      attrs.match(/(?:property|name)=["']([^"']+)["']/i)?.[1]?.toLowerCase() || '';
+    if (propMatch !== 'og:video' && propMatch !== 'og:video:secure_url' && propMatch !== 'twitter:player:stream') {
+      continue;
+    }
+    const contentMatch = attrs.match(/content=["']([^"']+)["']/i)?.[1];
+    if (!contentMatch) continue;
+    const decoded = contentMatch.replace(/&amp;/g, '&').trim();
+    if (!decoded) continue;
+
+    if (decoded.startsWith('/') && baseUrl) {
+      try {
+        return new URL(decoded, baseUrl).toString();
+      } catch {
+        continue;
+      }
+    }
+    if (decoded.startsWith('http') && !isSocialWebpageUrl(decoded)) {
+      return decoded;
+    }
+  }
+  return null;
+}
+
+export const DEFAULT_CRAYO_BASE_URL = 'https://api.crayo.ai';
+
+export function normalizeCrayoBaseUrl(raw?: string): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return DEFAULT_CRAYO_BASE_URL;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error('Invalid Crayo API Base URL.');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('Crayo API Base URL must start with http:// or https://.');
+  }
+  return parsed.origin;
+}
+
+export function parseCrayoApiError(
+  json: unknown,
+  status: number
+): { code?: string; message: string } {
+  if (json && typeof json === 'object') {
+    const errObj = (json as { error?: { code?: unknown; message?: unknown } }).error;
+    if (errObj && typeof errObj === 'object') {
+      const code = typeof errObj.code === 'string' ? errObj.code : undefined;
+      const msg = typeof errObj.message === 'string' ? errObj.message : undefined;
+      if (code && msg) return { code, message: `${code}: ${msg}` };
+      if (msg) return { ...(code ? { code } : {}), message: msg };
+    }
+  }
+  return { message: `Crayo API responded HTTP ${status}.` };
+}
+
+export function shouldUseCrayoAutoClip(durationSeconds?: number): boolean {
+  if (typeof durationSeconds !== 'number' || !Number.isFinite(durationSeconds)) {
+    return false;
+  }
+  return durationSeconds >= 60 && durationSeconds <= 3600;
+}
+
+export function buildCrayoProjectPayload(params: {
+  title: string;
+  assetId: string;
+  durationSeconds?: number;
+  aspectRatio?: string;
+  hookText?: string;
+  captionStyle?: string;
+}): {
+  title: string;
+  aspect_ratio: string;
+  scenes: { asset_id: string; start_ms: number; end_ms: number; fit: 'cover' | 'contain' }[];
+  texts?: { text: string; start_ms: number; end_ms: number }[];
+} {
+  const aspect = params.aspectRatio || '9:16';
+  const totalMs = Math.max(1000, Math.round((params.durationSeconds ?? 30) * 1000));
+  const fit: 'cover' | 'contain' = aspect === '9:16' ? 'cover' : 'contain';
+  const cleanHook = (params.hookText || '').trim().slice(0, 120);
+
+  return {
+    title: params.title.slice(0, 120),
+    aspect_ratio: aspect,
+    scenes: [
+      {
+        asset_id: params.assetId,
+        start_ms: 0,
+        end_ms: totalMs,
+        fit,
+      },
+    ],
+    ...(cleanHook
+      ? {
+          texts: [
+            {
+              text: cleanHook,
+              start_ms: 0,
+              end_ms: Math.min(3500, totalMs),
+            },
+          ],
+        }
+      : {}),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// SaaS ROI Radar, Earnings, Economics & Brief Language Helpers
+// ---------------------------------------------------------------------------
+
+export function calculateCampaignOpportunityScore(params: {
+  budgetRemaining?: number;
+  budgetRemainingPercent?: number;
+  cpmRate?: number;
+  viewsToBeatTop5?: number;
+  aiBanned?: boolean;
+}): number {
+  const budgetUsd = Math.max(0, Number(params.budgetRemaining ?? 2500));
+  const cpm = Math.max(0.1, Number(params.cpmRate ?? 1.5));
+  const viewsToBeat = Math.max(0, Number(params.viewsToBeatTop5 ?? 150_000));
+  const budgetPct =
+    typeof params.budgetRemainingPercent === 'number'
+      ? Math.max(0, Math.min(100, params.budgetRemainingPercent))
+      : budgetUsd > 0
+      ? 70
+      : 10;
+
+  // Budget component (0-35 pts)
+  const budgetScore =
+    Math.min(25, (Math.log10(budgetUsd + 10) / 4.7) * 25) +
+    (budgetPct / 100) * 10;
+
+  // CPM payout efficiency (0-35 pts)
+  const cpmScore = Math.min(35, (cpm / 4.0) * 35);
+
+  // Competition inverse score: lower #5 views-to-beat yields higher score (0-30 pts)
+  let compScore = 30;
+  if (viewsToBeat > 0) {
+    // 10k views -> ~28 pts, 150k -> ~17 pts, 1M+ -> ~5 pts
+    const logVal = Math.log10(Math.max(1000, viewsToBeat));
+    compScore = Math.max(4, Math.min(30, Math.round(38 - (logVal - 3) * 8.5)));
+  }
+
+  const aiPenalty = params.aiBanned ? -4 : 0;
+  return Math.max(5, Math.min(100, Math.round(budgetScore + cpmScore + compScore + aiPenalty)));
+}
+
+export function extractCampaignEconomicsFromHtml(html: string): {
+  cpmRate: number;
+  maxPayoutPerClip: number;
+  budgetRemaining: number;
+  budgetRemainingPercent: number;
+} {
+  const decoded = decodeHtmlAndEscapes(html);
+  const cleanText = decoded
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ');
+
+  const parseMoney = (raw?: string): number | null => {
+    if (!raw) return null;
+    const num = Number(raw.replace(/,/g, ''));
+    return Number.isFinite(num) && num >= 0 ? num : null;
+  };
+
+  // Look for JSON hydration numbers first, then visible dollar copy
+  const cpmJson = html.match(/"(?:cpm|rpm|payoutPer1k|ratePer1000Views)"\s*:\s*(\d+(?:\.\d+)?)/i);
+  const cpmText = cleanText.match(/\$\s*(\d+(?:\.\d{1,2})?)\s*(?:\/\s*1k|\s*per\s*1,?000|\s*cpm)/i);
+  const cpmRate = parseMoney(cpmJson?.[1] || cpmText?.[1]) ?? 1.5;
+
+  const maxJson = html.match(/"(?:maxPayout|maxPayoutPerClip|payoutCap)"\s*:\s*(\d+(?:\.\d+)?)/i);
+  const maxText = cleanText.match(/max(?:imum)?\s*payout[^$]{0,20}\$\s*([\d,]+(?:\.\d{1,2})?)/i);
+  const maxPayoutPerClip = parseMoney(maxJson?.[1] || maxText?.[1]) ?? 500;
+
+  const remJson = html.match(/"(?:budgetRemaining|remainingBudget)"\s*:\s*(\d+(?:\.\d+)?)/i);
+  const remText = cleanText.match(/(?:remaining|left)\s*(?:budget)?[^$]{0,20}\$\s*([\d,]+(?:\.\d{1,2})?)/i);
+  const totJson = html.match(/"(?:totalBudget|budget)"\s*:\s*(\d+(?:\.\d+)?)/i);
+  const totText = cleanText.match(/(?:total\s*)?budget[^$]{0,20}\$\s*([\d,]+(?:\.\d{1,2})?)/i);
+
+  const totalBudget = parseMoney(totJson?.[1] || totText?.[1]) ?? 5000;
+  const budgetRemaining = parseMoney(remJson?.[1] || remText?.[1]) ?? Math.round(totalBudget * 0.65);
+  const budgetRemainingPercent =
+    totalBudget > 0
+      ? Math.max(0, Math.min(100, Math.round((budgetRemaining / totalBudget) * 100)))
+      : 65;
+
+  return {
+    cpmRate: Number(cpmRate.toFixed(2)),
+    maxPayoutPerClip: Math.round(maxPayoutPerClip),
+    budgetRemaining: Math.round(budgetRemaining),
+    budgetRemainingPercent,
+  };
+}
+
+export function calculateEstimatedEarnings(
+  views: number,
+  cpmRate: number,
+  maxPayoutPerClip: number
+): number {
+  const safeViews = Math.max(0, Number(views) || 0);
+  const safeCpm = Math.max(0, Number(cpmRate) || 0);
+  const cap = Number(maxPayoutPerClip) > 0 ? Number(maxPayoutPerClip) : Infinity;
+  const raw = Math.min(cap, (safeViews / 1000) * safeCpm);
+  return Number(raw.toFixed(2));
+}
+
+export function detectBriefLanguage(text: string): string {
+  const sample = (text || '').toLowerCase();
+  if (!sample.trim()) return 'English';
+
+  const frenchHits = (
+    sample.match(/\b(légende|legende|obligatoire|dispositif|médical|pour|avec|vous|dans|vidéo|clipper|uniquement)\b/g) ||
+    []
+  ).length;
+  const spanishHits = (
+    sample.match(/\b(obligatorio|leyenda|para|con|usted|español|contenido|prohibido|enlace|perfil)\b/g) ||
+    []
+  ).length;
+  const germanHits = (
+    sample.match(/\b(pflicht|beschreibung|für|nicht|erlaubt|inhalt|video|mindestens)\b/g) || []
+  ).length;
+  const portugueseHits = (
+    sample.match(/\b(obrigatório|legenda|você|para|conteúdo|proibido|vídeo|perfil)\b/g) || []
+  ).length;
+
+  const scores: [string, number][] = [
+    ['French', frenchHits],
+    ['Spanish', spanishHits],
+    ['German', germanHits],
+    ['Portuguese', portugueseHits],
+  ];
+  scores.sort((a, b) => b[1] - a[1]);
+  return scores[0][1] >= 2 ? scores[0][0] : 'English';
+}
+
+export function buildRadarCampaignSummary(c: Campaign): import('./types').RadarCampaign {
+  const viewsToBeatTop5 = c.viewsToBeatTop5 ?? c.kpis?.viewsToBeat5th ?? 0;
+  const budgetRemaining = c.budgetRemaining ?? 2500;
+  const budgetRemainingPercent = c.budgetRemainingPercent ?? 65;
+  const cpmRate = c.cpmRate ?? 1.5;
+  const maxPayoutPerClip = c.maxPayoutPerClip ?? 500;
+  const opportunityScore =
+    typeof c.opportunityScore === 'number'
+      ? c.opportunityScore
+      : calculateCampaignOpportunityScore({
+          budgetRemaining,
+          budgetRemainingPercent,
+          cpmRate,
+          viewsToBeatTop5,
+          aiBanned: c.rules?.aiBanned,
+        });
+
+  return {
+    id: c.id,
+    crCampaignId: c.crCampaignId,
+    url: c.url,
+    title: c.title,
+    summary: c.summary,
+    opportunityScore,
+    budgetRemaining,
+    budgetRemainingPercent,
+    cpmRate,
+    maxPayoutPerClip,
+    viewsToBeatTop5,
+    aiBanned: Boolean(c.rules?.aiBanned),
+    mandatoryHashtags: c.rules?.mandatoryHashtags || [],
+    adminPinnedNote: c.adminPinnedNote,
+    adminOverrideHashtags: c.adminOverrideHashtags,
+    adminBudgetStatus: c.adminBudgetStatus,
+    cachedAt: c.cachedAt || c.updatedAt,
+  };
+}
+
+

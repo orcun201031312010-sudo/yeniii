@@ -1,0 +1,231 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  type ClipfyDatabase,
+  createDbController,
+  defaultDb,
+  normalizeLoadedDb,
+  type SupabaseStateClient,
+} from './db';
+
+test('local JSON fallback mode emits single startup log and persists atomically', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'clipfy-db-local-'));
+  const dbPath = path.join(tmpDir, 'clipfy-db.json');
+  const logs: string[] = [];
+
+  try {
+    const controller = createDbController({
+      forceMode: 'local_json',
+      dbPath,
+      logger: {
+        log: (msg: unknown) => logs.push(String(msg)),
+        error: () => {},
+      },
+    });
+
+    await controller.initDb();
+    assert.equal(controller.getStorageMode(), 'local_json');
+    assert.deepEqual(logs, ['[DB] Running in local JSON fallback mode']);
+
+    // Repeated reads do not emit duplicate fallback logs
+    controller.getDbSnapshot();
+    controller.getDbSnapshot();
+    assert.equal(logs.length, 1);
+
+    await controller.mutateDb((db) => {
+      db.users.push({
+        id: 'u_local_1',
+        name: 'Local Tester',
+        email: 'local@clipfy.test',
+        passwordHash: 'hash',
+        credits: 25,
+        is_admin: true,
+        isModerator: false,
+        totalSpentCredits: 0,
+        channelKits: [],
+        remixBlueprints: [],
+        personalCrStatus: 'not_connected',
+        remixDefaults: {
+          aspectRatio: '9:16',
+          captionStyle: 'bold_hormozi',
+          autoIncludeMandatoryHashtags: true,
+          autoIncludeRequiredCaption: true,
+        },
+        createdAt: new Date().toISOString(),
+      });
+    });
+
+    const onDisk = JSON.parse(fs.readFileSync(dbPath, 'utf8')) as ClipfyDatabase;
+    assert.equal(onDisk.users.length, 1);
+    assert.equal(onDisk.users[0].email, 'local@clipfy.test');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Supabase mode hydrates state, supports optimistic reads, debounces rapid writes, and rolls back failed mutators', async () => {
+  const savedWrites: { rowId: string; payload: ClipfyDatabase; updatedAtIso: string }[] = [];
+  const logs: string[] = [];
+
+  const seed = defaultDb();
+  seed.users.push({
+    id: 'u_supa_1',
+    name: 'Supabase Owner',
+    email: 'supa@clipfy.test',
+    passwordHash: 'hash',
+    credits: 100,
+    is_admin: true,
+    isModerator: false,
+    totalSpentCredits: 0,
+    channelKits: [],
+    remixBlueprints: [],
+    personalCrStatus: 'not_connected',
+    remixDefaults: {
+      aspectRatio: '9:16',
+      captionStyle: 'bold_hormozi',
+      autoIncludeMandatoryHashtags: true,
+      autoIncludeRequiredCaption: true,
+    },
+    createdAt: new Date().toISOString(),
+  });
+
+  const mockSupabase: SupabaseStateClient = {
+    async loadState(rowId) {
+      assert.equal(rowId, 'primary');
+      return { data: seed };
+    },
+    async saveState(rowId, payload, updatedAtIso) {
+      savedWrites.push({ rowId, payload, updatedAtIso });
+      return {};
+    },
+  };
+
+  const controller = createDbController({
+    forceMode: 'supabase',
+    supabaseClient: mockSupabase,
+    debounceMs: 30,
+    logger: {
+      log: (msg: unknown) => logs.push(String(msg)),
+      error: () => {},
+    },
+  });
+
+  await controller.initDb();
+  assert.equal(controller.getStorageMode(), 'supabase');
+  assert.equal(controller.getDbSnapshot().users[0].credits, 100);
+  assert.deepEqual(logs, ['[DB] Connected to Supabase Postgres (clipfy_state)']);
+
+  // Trigger a rapid burst of 4 mutations
+  await Promise.all([
+    controller.mutateDb((db) => {
+      db.users[0].credits += 10;
+    }),
+    controller.mutateDb((db) => {
+      db.users[0].credits += 20;
+    }),
+    controller.mutateDb((db) => {
+      db.users[0].credits += 30;
+    }),
+    controller.mutateDb((db) => {
+      db.creditLedger.unshift({
+        id: 'led_1',
+        userId: 'u_supa_1',
+        delta: 60,
+        reason: 'Burst reward',
+        createdAt: new Date().toISOString(),
+      });
+    }),
+  ]);
+
+  // Optimistic in-memory cache reflects all 4 writes immediately before debounce fires
+  assert.equal(controller.getDbSnapshot().users[0].credits, 160);
+  assert.equal(controller.getDbSnapshot().creditLedger.length, 1);
+  assert.equal(savedWrites.length, 0);
+
+  // Wait for debounced write to flush once
+  await new Promise((r) => setTimeout(r, 70));
+  assert.equal(savedWrites.length, 1);
+  assert.equal(savedWrites[0].rowId, 'primary');
+  assert.equal(savedWrites[0].payload.users[0].credits, 160);
+
+  // Thrown mutator rolls back cleanly without corrupting memoryCache
+  await assert.rejects(() =>
+    controller.mutateDb((db) => {
+      db.users[0].credits = 9999;
+      throw new Error('Simulated business error');
+    })
+  );
+  assert.equal(controller.getDbSnapshot().users[0].credits, 160);
+
+  // Explicit flushDbWrites persists cleanly
+  await controller.mutateDb((db) => {
+    db.publishedClips.push({
+      id: 'clip_1',
+      userId: 'u_supa_1',
+      campaignId: 'c1',
+      campaignTitle: 'Test',
+      platform: 'tiktok',
+      postUrl: 'https://www.tiktok.com/@a/video/123456',
+      views: 5000,
+      likes: 200,
+      estimatedEarnings: 10,
+      cpmRate: 2,
+      maxPayoutPerClip: 500,
+      lastSyncedAt: new Date().toISOString(),
+      createdAt: new Date().toISOString(),
+    });
+  });
+  await controller.flushDbWrites();
+  assert.equal(savedWrites.length, 2);
+  assert.equal(savedWrites[1].payload.publishedClips.length, 1);
+});
+
+test('normalizeLoadedDb accepts canonical and alias fields cleanly', () => {
+  const normalized = normalizeLoadedDb({
+    settings: { auto_join_enabled: false, researchCooldownSeconds: 20 },
+    botPool: [
+      {
+        id: 'bot_1',
+        label: 'Bot 1',
+        cookiesEncrypted: 'enc',
+        cookieSummary: 'ok',
+        status: 'active',
+        successCount: 2,
+      },
+    ],
+    ledger: [
+      {
+        id: 'l1',
+        userId: 'u1',
+        delta: 10,
+        reason: 'Bonus',
+        createdAt: new Date().toISOString(),
+      },
+    ],
+    trackedClips: [
+      {
+        id: 'tc1',
+        userId: 'u1',
+        campaignId: 'c1',
+        campaignTitle: 'Camp',
+        platform: 'tiktok',
+        postUrl: 'https://www.tiktok.com/@x/video/1',
+        views: 100,
+        likes: 10,
+        estimatedEarnings: 0.2,
+        cpmRate: 2,
+        maxPayoutPerClip: 500,
+        lastSyncedAt: new Date().toISOString(),
+        createdAt: new Date().toISOString(),
+      },
+    ],
+  });
+
+  assert.equal(normalized.systemConfig.auto_join_enabled, false);
+  assert.equal(normalized.systemConfig.botPool?.length, 1);
+  assert.equal(normalized.creditLedger.length, 1);
+  assert.equal(normalized.publishedClips.length, 1);
+});

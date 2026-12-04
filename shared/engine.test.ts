@@ -1,0 +1,599 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  buildCrayoProjectPayload,
+  buildDiscoveryQueries,
+  classifyMaterialUrl,
+  cleanDiscoveryKeyword,
+  DEFAULT_CRAYO_BASE_URL,
+  extractInstagramEmbedMp4Url,
+  extractInstagramShortcode,
+  extractMaterialsFromHtml,
+  extractRulesDeterministically,
+  extractYouTubeVideoId,
+  inspectCrJwtExpiry,
+  isSocialWebpageUrl,
+  isValidVideoPostUrl,
+  normalizeApifyActorId,
+  normalizeContentRewardsUrl,
+  normalizeCrayoBaseUrl,
+  parseCampaignStartDate,
+  parseCookieInput,
+  parseCrayoApiError,
+  pickBestApifyMp4Url,
+  pickProgressiveMp4FromYoutubePlayer,
+  pickTikwmMp4Url,
+  runPreflightCheck,
+  shouldUseCrayoAutoClip,
+  stripAgencyNoiseFromTitle,
+  verifyAndRankVideos,
+} from './engine';
+import type { Campaign, CampaignRules } from './types';
+
+test('normalizeContentRewardsUrl enforces apex host and extracts campaign ID', () => {
+  const res = normalizeContentRewardsUrl('https://www.contentrewards.com/c/campaigns/abc_123?ref=1');
+  assert.equal(res.normalizedUrl, 'https://contentrewards.com/c/campaigns/abc_123');
+  assert.equal(res.crCampaignId, 'abc_123');
+});
+
+test('parseCookieInput supports Cookie-Editor JSON and raw Cookie headers while preserving __Host- cookies', () => {
+  const jsonCookies = JSON.stringify([
+    { name: '__Host-cr-access-token', value: 'header.eyJleHAiOjk5OTk5OTk5OTl9.sig', domain: 'contentrewards.com' },
+    { name: '__Secure-cr-session', value: 'sess_123', domain: '.contentrewards.com' },
+  ]);
+  const parsedJson = parseCookieInput(jsonCookies);
+  assert.equal(parsedJson.count, 2);
+  assert.ok(parsedJson.cookieHeader.includes('__Host-cr-access-token='));
+  assert.equal(inspectCrJwtExpiry(parsedJson.cookieMap).status, 'active');
+
+  const rawParsed = parseCookieInput('Cookie: cr_aid=abc; __Host-cr-device=xyz');
+  assert.equal(rawParsed.cookieMap.cr_aid, 'abc');
+  assert.equal(rawParsed.cookieMap['__Host-cr-device'], 'xyz');
+});
+
+test('inspectCrJwtExpiry detects expired __Host-cr-access-token JWT', () => {
+  const expiredPayload = Buffer.from(JSON.stringify({ exp: 1600000000 })).toString('base64url');
+  const res = inspectCrJwtExpiry({
+    '__Host-cr-access-token': `aaa.${expiredPayload}.bbb`,
+  });
+  assert.equal(res.status, 'expired');
+  assert.ok(res.message?.includes('Access token expired'));
+});
+
+test('classifyMaterialUrl and extractMaterialsFromHtml strip global nav and produce unique IDs for all https links', () => {
+  const html = `
+    <header><a href="https://instagram.com/@contentrewards">Global IG</a></header>
+    <main>
+      <a href="https://docs.google.com/document/d/1AbCdEfGhIjK/edit\\">Brief Doc</a>
+      <a href="https://www.tiktok.com/@foltynclips">Example TikTok</a>
+      <a href="https://www.instagram.com/reel/C8xYz/">Ref Reel 1</a>
+      <a href="https://www.instagram.com/reel/D9aBc/">Ref Reel 2</a>
+      <a href="https://www.dropbox.com/sh/12345/clips">Dropbox 1</a>
+      <a href="https://www.dropbox.com/sh/67890/clips">Dropbox 2</a>
+    </main>
+    <footer><a href="https://tiktok.com/@contentrewards">Footer TT</a></footer>
+  `;
+  const materials = extractMaterialsFromHtml(html, 'Campaign page (after join)');
+  assert.equal(materials.length, 6);
+  const uniqueIds = new Set(materials.map((m) => m.id));
+  assert.equal(uniqueIds.size, 6);
+  assert.equal(materials[0].type, 'Doc');
+  assert.ok(!materials[0].url.endsWith('\\'));
+  assert.equal(materials[1].type, 'Example Account');
+  assert.equal(materials[2].type, 'Video');
+  assert.equal(materials[4].type, 'Video');
+  assert.equal(classifyMaterialUrl('https://youtube.com/@TomSegura', 'Google Doc')?.type, 'Example Channel');
+});
+
+test('buildDiscoveryQueries supports both hashtag and hashtag-less campaigns', () => {
+  const withTags: CampaignRules = {
+    aiBanned: false,
+    aiBanReasons: [],
+    mandatoryHashtags: ['#TomSegura', '#Preposterous'],
+    requiredPhrases: [],
+    requiredBioUrls: [],
+    contentRules: [],
+    prohibitedContent: [],
+    otherRequirements: [],
+  };
+  const tagQueries = buildDiscoveryQueries('Tom Segura Special', withTags, []);
+  assert.ok(tagQueries.includes('#TomSegura'));
+  assert.ok(tagQueries.includes('#Preposterous'));
+
+  const noTags: CampaignRules = { ...withTags, mandatoryHashtags: [] };
+  const noTagQueries = buildDiscoveryQueries('GTA 6 x Foltyn', noTags, []);
+  assert.ok(noTagQueries.some((q) => q.includes('Foltyn')));
+});
+
+test('verifyAndRankVideos sorts by views first, enforces ANY brief hashtag + strict startDate, and falls back to near-matches only when phrases miss', () => {
+  const rules: CampaignRules = {
+    ...extractRulesDeterministically('Must use #TomSegura or #Preposterous\nOriginal Creator Footage Required (No AI Video)', 'Brief'),
+    aiBanned: true,
+    aiBanReasons: ['Original Creator Footage Required (No AI Video)'],
+    mandatoryHashtags: ['#TomSegura', '#Preposterous'],
+    requiredPhrases: [{ text: 'Watch Special', source: 'Brief' }],
+    requiredBioUrls: [],
+    contentRules: [],
+    prohibitedContent: [],
+    otherRequirements: [],
+  };
+
+  const result = verifyAndRankVideos(
+    [
+      {
+        id: 'v_full',
+        campaignId: 'c1',
+        platform: 'TikTok',
+        authorHandle: '@topclipper',
+        videoUrl: 'https://tiktok.com/@topclipper/video/999',
+        caption: 'Watch Special now! #TomSegura',
+        hashtags: ['#TomSegura'],
+        publishedAt: '2026-11-15T12:00:00Z',
+        views: 500000,
+        likes: 25000,
+        comments: 500,
+      },
+      {
+        id: 'v1',
+        campaignId: 'c1',
+        platform: 'YouTube Shorts',
+        authorHandle: '@clipmaster',
+        videoUrl: 'https://youtube.com/shorts/111',
+        caption: 'Funniest moment ever #TomSegura',
+        hashtags: ['#TomSegura'],
+        publishedAt: '2026-11-15T12:00:00Z',
+        views: 420000,
+        likes: 21000,
+        comments: 450,
+      },
+      {
+        id: 'v2',
+        campaignId: 'c1',
+        platform: 'TikTok',
+        authorHandle: '@dailycomedy',
+        videoUrl: 'https://tiktok.com/@dailycomedy/video/222',
+        caption: 'Unrelated clip Watch Special #comedy',
+        hashtags: ['#comedy'],
+        publishedAt: '2026-11-16T12:00:00Z',
+        views: 150000,
+        likes: 5000,
+        comments: 80,
+      },
+      {
+        id: 'v_old',
+        campaignId: 'c1',
+        platform: 'YouTube Shorts',
+        authorHandle: '@oldclipper',
+        videoUrl: 'https://youtube.com/shorts/333',
+        caption: 'Watch Special throwback #TomSegura',
+        hashtags: ['#TomSegura'],
+        publishedAt: '2024-06-01T12:00:00Z',
+        views: 900000,
+        likes: 40000,
+        comments: 900,
+      },
+    ],
+    rules,
+    '2026-11-01',
+    true
+  );
+
+  // Sorted by views desc: v_old (900k rejected) is first, followed by v_full (500k), v1 (420k), v2 (150k)
+  const vOld = result.videos.find((v) => v.id === 'v_old');
+  const vFull = result.videos.find((v) => v.id === 'v_full');
+  const vNear = result.videos.find((v) => v.id === 'v1');
+  const vRejected = result.videos.find((v) => v.id === 'v2');
+
+  assert.equal(vOld?.verificationTier, 'rejected');
+  assert.equal(vFull?.verificationTier, 'full_brief_match');
+  assert.equal(vNear?.verificationTier, 'tag_date_near_match');
+  assert.equal(vRejected?.verificationTier, 'rejected');
+
+  const ytStats = result.platformStats.find((s) => s.platform === 'YouTube Shorts');
+  assert.equal(ytStats?.foundCount, 2);
+  assert.equal(ytStats?.matchedTagsDateCount, 1);
+  // KPIs ignore v_old (900k rejected) and reflect best qualifying video (500k)
+  assert.equal(result.kpis.bestVideoViews, 500000);
+});
+
+test('runPreflightCheck validates hashtags, bio url, duration, and AI footage policy', () => {
+  const campaign: Campaign = {
+    id: 'camp_1',
+    userId: 'u1',
+    crCampaignId: 'cr1',
+    url: 'https://contentrewards.com/c/campaigns/cr1',
+    title: 'Test Campaign',
+    summary: 'Summary',
+    status: 'done',
+    startDateIsApprox: false,
+    materialsLocked: false,
+    diagnostics: [],
+    rules: {
+      aiBanned: true,
+      aiBanReasons: ['No AI Video'],
+      mandatoryHashtags: ['#ClipfyTest'],
+      requiredPhrases: [{ text: 'Watch full episode', source: 'Brief' }],
+      requiredBioUrls: [{ url: 'https://creator.link/promo', source: 'Brief' }],
+      contentRules: [],
+      prohibitedContent: [],
+      otherRequirements: [],
+      minClipSeconds: 15,
+      maxClipSeconds: 60,
+    },
+    materials: [],
+    platformStats: [],
+    videos: [],
+    kpis: { viewsToBeat5th: 0, medianViews: 0, bestVideoViews: 0, avgEngagement: 0 },
+    updatedAt: new Date().toISOString(),
+  };
+
+  const failRes = runPreflightCheck(campaign, {
+    draftCaption: 'Funny clip',
+    bioUrl: 'https://wrong.com',
+    clipDurationSeconds: 10,
+    usesOriginalFootageOnly: false,
+  });
+  assert.equal(failRes.overallPassed, false);
+  assert.ok(failRes.suggestedCompliantCaption.includes('#ClipfyTest'));
+
+  const passRes = runPreflightCheck(campaign, {
+    draftCaption: 'Funny clip Watch full episode #ClipfyTest',
+    bioUrl: 'https://creator.link/promo',
+    clipDurationSeconds: 30,
+    usesOriginalFootageOnly: true,
+  });
+  assert.equal(passRes.overallPassed, true);
+});
+
+test('pure MP4 extraction helpers handle YouTube Shorts IDs, Apify items, and YouTubei progressive streams', () => {
+  assert.equal(
+    extractYouTubeVideoId('https://www.youtube.com/shorts/dQw4w9WgXcQ?feature=share'),
+    'dQw4w9WgXcQ'
+  );
+  assert.equal(extractYouTubeVideoId('https://youtu.be/dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
+  assert.equal(extractYouTubeVideoId('https://tiktok.com/@user/video/123'), null);
+
+  assert.equal(isSocialWebpageUrl('https://www.youtube.com/shorts/dQw4w9WgXcQ'), true);
+  assert.equal(isSocialWebpageUrl('https://cdn.example.com/clip.mp4'), false);
+
+  assert.equal(
+    normalizeApifyActorId('apify/social-media-video-downloader'),
+    'apify~social-media-video-downloader'
+  );
+  assert.throws(() => normalizeApifyActorId('bad actor?foo=1'));
+
+  const picked = pickBestApifyMp4Url([
+    {
+      url: 'https://www.tiktok.com/@creator/video/123',
+      medias: [
+        { url: 'https://cdn.example.com/sd.webm', extension: 'webm', quality: 'sd' },
+        {
+          url: 'https://cdn.example.com/hd-nowm.mp4',
+          extension: 'mp4',
+          quality: 'hd_no_watermark',
+        },
+      ],
+    },
+  ]);
+  assert.equal(picked, 'https://cdn.example.com/hd-nowm.mp4');
+
+  const ytMp4 = pickProgressiveMp4FromYoutubePlayer({
+    streamingData: {
+      formats: [
+        {
+          url: 'https://rr1.googlevideo.com/videoplayback?itag=18',
+          mimeType: 'video/mp4; codecs="avc1.42001E, mp4a.40.2"',
+          bitrate: 450000,
+        },
+        {
+          url: 'https://rr1.googlevideo.com/videoplayback?itag=22',
+          mimeType: 'video/mp4; codecs="avc1.64001F, mp4a.40.2"',
+          bitrate: 1200000,
+        },
+      ],
+    },
+  });
+  assert.equal(ytMp4, 'https://rr1.googlevideo.com/videoplayback?itag=22');
+});
+
+test('parseCampaignStartDate resolves relative launch dates and escaped Next.js timestamps', () => {
+  const ref = new Date('2026-12-03T15:00:00Z');
+  assert.deepEqual(parseCampaignStartDate('<div><span>Launched 1 week ago</span></div>', ref), {
+    startDate: '2026-11-26',
+    startDateIsApprox: true,
+  });
+  assert.deepEqual(parseCampaignStartDate('<div>Launched 3 days ago</div>', ref), {
+    startDate: '2026-11-30',
+    startDateIsApprox: true,
+  });
+  assert.deepEqual(parseCampaignStartDate('<div>Launched yesterday</div>', ref), {
+    startDate: '2026-12-02',
+    startDateIsApprox: true,
+  });
+  assert.deepEqual(
+    parseCampaignStartDate('<script>self.__next_f.push([1,"{\\"createdAt\\":\\"2026-11-23T15:23:19.000Z\\"}"])</script>', ref),
+    {
+      startDate: '2026-11-23',
+      startDateIsApprox: false,
+    }
+  );
+});
+
+test('stripAgencyNoiseFromTitle and buildDiscoveryQueries extract multi-word brand/subject queries and support multi-product ANY hashtags', () => {
+  assert.equal(stripAgencyNoiseFromTitle('Ninja X ViralClips®'), 'Ninja');
+  const emptyRules: CampaignRules = {
+    aiBanned: false,
+    aiBanReasons: [],
+    mandatoryHashtags: [],
+    requiredPhrases: [],
+    requiredBioUrls: [],
+    contentRules: [],
+    prohibitedContent: [],
+    otherRequirements: [],
+  };
+  const fallbackWithContext = buildDiscoveryQueries(
+    'Ninja X ViralClips®',
+    emptyRules,
+    [],
+    'Shark Ninja kitchen and beauty appliances clipping campaign'
+  );
+  assert.ok(fallbackWithContext.some((q) => /Shark Ninja/i.test(q)));
+  assert.ok(!fallbackWithContext.some((q) => /viralclips/i.test(q)));
+
+  const fallbackGeneric = buildDiscoveryQueries('Ninja X ViralClips®', emptyRules, []);
+  assert.ok(fallbackGeneric.includes('Ninja review'));
+  assert.ok(!fallbackGeneric.some((q) => /viralclips/i.test(q)));
+
+  const multiTagRules: CampaignRules = {
+    ...emptyRules,
+    mandatoryHashtags: [
+      '#SharkCryoGlow',
+      '#AutoBarista',
+      '#LuxeCafeMiniPlus',
+      '#SharkPowerDetectSpeed',
+    ],
+  };
+  const verified = verifyAndRankVideos(
+    [
+      {
+        id: 'prod_1',
+        campaignId: 'c_ninja',
+        platform: 'TikTok',
+        authorHandle: '@sharkclipper',
+        videoUrl: 'https://www.tiktok.com/@sharkclipper/video/7440123456789012345',
+        caption: 'Unboxing the espresso machine #AutoBarista',
+        hashtags: ['#AutoBarista'],
+        publishedAt: '2026-11-28T10:00:00Z',
+        views: 210000,
+        likes: 9000,
+        comments: 120,
+      },
+      {
+        id: 'old_2023',
+        campaignId: 'c_ninja',
+        platform: 'YouTube Shorts',
+        authorHandle: '@archiver',
+        videoUrl: 'https://www.youtube.com/shorts/abcdefghijk',
+        caption: 'Old video #SharkCryoGlow',
+        hashtags: ['#SharkCryoGlow'],
+        publishedAt: '2023-08-12T10:00:00Z',
+        views: 800000,
+        likes: 20000,
+        comments: 400,
+      },
+    ],
+    multiTagRules,
+    '2026-11-26',
+    true
+  );
+
+  const prod1 = verified.videos.find((v) => v.id === 'prod_1');
+  const oldVid = verified.videos.find((v) => v.id === 'old_2023');
+  assert.equal(prod1?.verificationTier, 'full_brief_match');
+  assert.equal(oldVid?.verificationTier, 'rejected');
+});
+
+test('verifyAndRankVideos prevents 0-view engagement division spikes and filters off-topic categories', () => {
+  const emptyRules: CampaignRules = {
+    aiBanned: false,
+    aiBanReasons: [],
+    mandatoryHashtags: [],
+    requiredPhrases: [],
+    requiredBioUrls: [],
+    contentRules: [{ text: 'Showcase Shark Ninja kitchen and beauty products', source: 'Brief' }],
+    prohibitedContent: [],
+    otherRequirements: [],
+  };
+
+  const res = verifyAndRankVideos(
+    [
+      {
+        id: 'zero_views_ig',
+        campaignId: 'c_ninja',
+        platform: 'Instagram Reels',
+        authorHandle: '@beautyclipper',
+        videoUrl: 'https://www.instagram.com/reel/DCxZeroView1/',
+        caption: 'Ninja Creami recipe test!',
+        hashtags: ['#NinjaCreami'],
+        publishedAt: '2026-11-29T10:00:00Z',
+        views: 0,
+        likes: 2052,
+        comments: 1,
+      },
+      {
+        id: 'real_views_tt',
+        campaignId: 'c_ninja',
+        platform: 'TikTok',
+        authorHandle: '@kitchenhacks',
+        videoUrl: 'https://www.tiktok.com/@kitchenhacks/video/7440123456789012345',
+        caption: 'Ninja Luxe Cafe unboxing review',
+        hashtags: ['#Ninja'],
+        publishedAt: '2026-11-29T10:00:00Z',
+        views: 100000,
+        likes: 5000,
+        comments: 100,
+      },
+      {
+        id: 'moto_noise',
+        campaignId: 'c_ninja',
+        platform: 'YouTube Shorts',
+        authorHandle: '@bikelife',
+        videoUrl: 'https://www.youtube.com/shorts/zx6rMotoVid',
+        caption: 'Kawasaki Ninja ZX6R top speed highway pull #motorcycle',
+        hashtags: ['#kawasaki'],
+        publishedAt: '2026-11-29T10:00:00Z',
+        views: 500000,
+        likes: 30000,
+        comments: 500,
+      },
+      {
+        id: 'anime_noise',
+        campaignId: 'c_ninja',
+        platform: 'YouTube Shorts',
+        authorHandle: '@animecuts',
+        videoUrl: 'https://www.youtube.com/shorts/narutoShinobi',
+        caption: 'Naruto shinobi ninja fight edit #anime',
+        hashtags: ['#naruto'],
+        publishedAt: '2026-11-29T10:00:00Z',
+        views: 450000,
+        likes: 20000,
+        comments: 300,
+      },
+    ],
+    emptyRules,
+    '2026-11-26',
+    true,
+    { title: 'Ninja X ViralClips®', summary: 'Shark Ninja kitchen and beauty appliances' }
+  );
+
+  const zeroView = res.videos.find((v) => v.id === 'zero_views_ig');
+  const realView = res.videos.find((v) => v.id === 'real_views_tt');
+  const moto = res.videos.find((v) => v.id === 'moto_noise');
+  const anime = res.videos.find((v) => v.id === 'anime_noise');
+
+  assert.equal(zeroView?.engagementRate, 0);
+  assert.equal(realView?.engagementRate, 5.1);
+  assert.equal(res.kpis.avgEngagement, 5.1);
+  assert.equal(moto?.verificationTier, 'rejected');
+  assert.equal(anime?.verificationTier, 'rejected');
+});
+
+test('isValidVideoPostUrl rejects profile/space URLs and accepts genuine video post URLs', () => {
+  assert.equal(isValidVideoPostUrl('https://www.instagram.com/Ninja ViralClips/', 'Instagram Reels'), false);
+  assert.equal(isValidVideoPostUrl('https://www.instagram.com/ninja/', 'Instagram Reels'), false);
+  assert.equal(isValidVideoPostUrl('https://www.instagram.com/reel/DCxAbC12345/', 'Instagram Reels'), true);
+  assert.equal(isValidVideoPostUrl('https://www.tiktok.com/@ninja', 'TikTok'), false);
+  assert.equal(isValidVideoPostUrl('https://www.tiktok.com/@ninja/video/7440123456789012345', 'TikTok'), true);
+  assert.equal(isValidVideoPostUrl('https://www.youtube.com/shorts/dQw4w9WgXcQ', 'YouTube Shorts'), true);
+});
+
+test('Crayo helpers normalize base URL, parse error payloads, and build schema-valid project payloads', () => {
+  assert.equal(normalizeCrayoBaseUrl(), DEFAULT_CRAYO_BASE_URL);
+  assert.equal(normalizeCrayoBaseUrl('https://api.crayo.ai/v1/'), 'https://api.crayo.ai');
+  assert.equal(normalizeCrayoBaseUrl('http://127.0.0.1:4100/'), 'http://127.0.0.1:4100');
+  assert.throws(() => normalizeCrayoBaseUrl('ftp://invalid.host'));
+
+  assert.deepEqual(
+    parseCrayoApiError(
+      { success: false, error: { code: 'UNAUTHORIZED', message: 'Invalid API key' } },
+      401
+    ),
+    { code: 'UNAUTHORIZED', message: 'UNAUTHORIZED: Invalid API key' }
+  );
+  assert.deepEqual(parseCrayoApiError(null, 404), {
+    message: 'Crayo API responded HTTP 404.',
+  });
+
+  assert.equal(shouldUseCrayoAutoClip(18.5), false);
+  assert.equal(shouldUseCrayoAutoClip(59.9), false);
+  assert.equal(shouldUseCrayoAutoClip(120), true);
+  assert.equal(shouldUseCrayoAutoClip(12000), false);
+
+  const proj = buildCrayoProjectPayload({
+    title: 'Ninja CryoGlow Remix',
+    assetId: 'cm7x1k2p40001abcd',
+    durationSeconds: 12.4,
+    aspectRatio: '9:16',
+    hookText: 'Wait until you see this cooling mask!',
+    captionStyle: 'bold_hormozi',
+  });
+  assert.equal(proj.scenes[0].start_ms, 0);
+  assert.equal(proj.scenes[0].end_ms, 12400);
+  assert.equal(proj.scenes[0].fit, 'cover');
+  assert.equal(proj.texts?.[0].start_ms, 0);
+  assert.equal(proj.texts?.[0].end_ms, 3500);
+  assert.equal('subtitles' in proj, false);
+
+  const landscapeProj = buildCrayoProjectPayload({
+    title: 'Short',
+    assetId: 'asset_1',
+    durationSeconds: 2.1,
+    aspectRatio: '16:9',
+    hookText: 'Quick hook',
+  });
+  assert.equal(landscapeProj.scenes[0].fit, 'contain');
+  assert.equal(landscapeProj.texts?.[0].end_ms, 2100);
+});
+
+test('free TikWM and Instagram embed MP4 extractors parse direct stream URLs', () => {
+  assert.equal(
+    pickTikwmMp4Url({
+      code: 0,
+      data: { play: 'https://v16m.tiktokcdn.com/video/no-wm.mp4', wmplay: 'https://wm.mp4' },
+    }),
+    'https://v16m.tiktokcdn.com/video/no-wm.mp4'
+  );
+  assert.equal(
+    pickTikwmMp4Url({
+      code: 0,
+      data: { play: '/video/media/play/123.mp4' },
+    }),
+    'https://www.tikwm.com/video/media/play/123.mp4'
+  );
+
+  assert.equal(
+    extractInstagramShortcode('https://www.instagram.com/reel/DCxAbC12345/?igsh=foo'),
+    'DCxAbC12345'
+  );
+  assert.equal(
+    extractInstagramEmbedMp4Url(
+      '<script>window.__data={"video_url":"https:\\/\\/scontent.cdninstagram.com\\/v\\/t50.mp4?_nc_ht=scontent\\u0026oe=123"};</script>'
+    ),
+    'https://scontent.cdninstagram.com/v/t50.mp4?_nc_ht=scontent&oe=123'
+  );
+  assert.equal(
+    extractInstagramEmbedMp4Url('<video src="https://cdn.example.com/reel.mp4?token=abc"></video>'),
+    'https://cdn.example.com/reel.mp4?token=abc'
+  );
+});
+
+test('boilerplate words like googledoc, google, doc, sent, apply, join, viralclips, brief are excluded from fallback queries', () => {
+  assert.equal(cleanDiscoveryKeyword('Apply GoogleDoc Sent Brief Ninja'), 'Ninja');
+
+  const emptyRules: CampaignRules = {
+    aiBanned: false,
+    aiBanReasons: [],
+    mandatoryHashtags: [],
+    requiredPhrases: [],
+    requiredBioUrls: [],
+    contentRules: [
+      { text: 'Google Doc sent after you Apply and Join ViralClips Brief', source: 'Campaign page' },
+    ],
+    prohibitedContent: [],
+    otherRequirements: [],
+  };
+
+  const queries = buildDiscoveryQueries(
+    'Ninja X ViralClips®',
+    emptyRules,
+    [],
+    'Apply to join to unlock Google Doc brief sent in dashboard'
+  );
+  const joined = queries.join(' ').toLowerCase();
+  for (const banned of ['googledoc', 'google', 'doc', 'sent', 'apply', 'join', 'viralclips', 'brief']) {
+    assert.ok(!joined.includes(banned), `Unexpected boilerplate "${banned}" in queries: ${joined}`);
+  }
+  assert.ok(queries.some((q) => /ninja/i.test(q)));
+});
+
+

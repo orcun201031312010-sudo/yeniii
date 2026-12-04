@@ -1,0 +1,1883 @@
+# Crayo API
+Base URL: https://api.crayo.ai
+Authentication: send "Authorization: Bearer <YOUR_API_KEY>" on every request. Keys start with crayo_sk_.
+POST and PATCH bodies are JSON and need "Content-Type: application/json". GET and DELETE take no body.
+Errors always return {"success": false, "error": {"code": "...", "message": "..."}}.
+Request bodies are capped at 512KB.
+Rate limits per key: 50/minute by default, 10/minute on heavy endpoints, 120/minute on polling endpoints, 20/minute on uploads.
+Credits are spent when a request is accepted and are not returned if the work fails.
+
+# Account
+Plan, credit balances, storage, and your key's limits.
+
+## Get account
+`GET /v1/account`
+Returns the account behind the API key: plan, credit balances by type, storage usage, and the rate limits that apply to your key. Call it before a batch run to confirm you have the credits and storage the run needs.
+Credits: Free
+Rate limit: 50 requests/minute
+
+Parameters:
+None.
+
+Example request:
+```bash
+curl "https://api.crayo.ai/v1/account" \
+  -H "Authorization: Bearer $CRAYO_API_KEY"
+```
+
+Example response:
+```json
+{
+  "success": true,
+  "account": {
+    "id": "cm7x0v8qa0000abcd",
+    "name": "Ada Lovelace",
+    "email": "ada@example.com",
+    "plan": "Clipper"
+  },
+  "credits": {
+    "export": 4210,
+    "voiceover": 9800,
+    "image": 320,
+    "video": 45
+  },
+  "storage": {
+    "used_bytes": 5312000,
+    "trashed_bytes": 0,
+    "allowed_bytes": 107374182400
+  },
+  "rate_limit": {
+    "default": {
+      "requests_per_second": 2,
+      "requests_per_minute": 50
+    },
+    "heavy": {
+      "requests_per_second": 2,
+      "requests_per_minute": 10
+    },
+    "polling": {
+      "requests_per_second": 2,
+      "requests_per_minute": 120
+    },
+    "uploads": {
+      "requests_per_second": 2,
+      "requests_per_minute": 20
+    }
+  }
+}
+```
+
+# Assets and Uploads
+Your media library, plus the two ways to get files into it.
+
+## List assets
+`GET /v1/assets`
+Lists the media in your library, newest first. Every file you upload, import, or generate lands here, and an asset id is what every other endpoint takes as input.
+Credits: Free
+Rate limit: 50 requests/minute
+
+Parameters:
+- `type` (string, query, optional, one of: image, audio, video): Filter by media type.
+- `category` (string, query, optional): Filter by how the asset was made, for example asset for uploads, generation for images, or voiceover for narration.
+- `limit` (integer, query, optional, default 50): Assets per page. 1 to 100.
+- `offset` (integer, query, optional, default 0): Number of assets to skip.
+
+Example request:
+```bash
+curl "https://api.crayo.ai/v1/assets?type=video" \
+  -H "Authorization: Bearer $CRAYO_API_KEY"
+```
+
+Example response:
+```json
+{
+  "success": true,
+  "total": 128,
+  "hasMore": true,
+  "assets": [
+    {
+      "id": "cm7x1k2p40001abcd",
+      "name": "hook-clip.mp4",
+      "key": "user-uploads/cm7x0v8qa0000abcd/api/9f1.../hook-clip.mp4",
+      "url": "https://cdn-crayo.com/user-uploads/cm7x0v8qa0000abcd/api/9f1.../hook-clip.mp4",
+      "type": "video",
+      "category": "asset",
+      "length": 12.4,
+      "size": 8421376,
+      "width": 1080,
+      "height": 1920,
+      "thumbnail": "user-uploads/cm7x0v8qa0000abcd/api/9f1.../thumb.jpg",
+      "thumbnailUrl": "https://cdn-crayo.com/user-uploads/cm7x0v8qa0000abcd/api/9f1.../thumb.jpg",
+      "createdAt": "2026-08-21T14:02:11.000Z"
+    }
+  ]
+}
+```
+
+## Get asset
+`GET /v1/assets/{id}`
+Returns one asset you own, including its playable url and its duration in seconds. Read length here before building scenes: the project schema is measured in milliseconds and per-second endpoints reject assets with no known duration.
+Credits: Free
+Rate limit: 50 requests/minute
+
+Parameters:
+- `id` (string, path, required): The asset id.
+
+Errors:
+- 404 NOT_FOUND: No asset with that id belongs to your account.
+
+Example request:
+```bash
+curl "https://api.crayo.ai/v1/assets/cm7x1k2p40001abcd" \
+  -H "Authorization: Bearer $CRAYO_API_KEY"
+```
+
+Example response:
+```json
+{
+  "success": true,
+  "asset": {
+    "id": "cm7x1k2p40001abcd",
+    "name": "hook-clip.mp4",
+    "key": "user-uploads/cm7x0v8qa0000abcd/api/9f1.../hook-clip.mp4",
+    "url": "https://cdn-crayo.com/user-uploads/cm7x0v8qa0000abcd/api/9f1.../hook-clip.mp4",
+    "type": "video",
+    "category": "asset",
+    "length": 12.4,
+    "size": 8421376,
+    "width": 1080,
+    "height": 1920,
+    "thumbnail": "user-uploads/cm7x0v8qa0000abcd/api/9f1.../thumb.jpg",
+    "thumbnailUrl": "https://cdn-crayo.com/user-uploads/cm7x0v8qa0000abcd/api/9f1.../thumb.jpg",
+    "createdAt": "2026-08-21T14:02:11.000Z"
+  }
+}
+```
+
+## Rename asset
+`PATCH /v1/assets/{id}`
+Changes the display name of an asset you own. Only the name changes: the file, its url, and every project that references it stay exactly as they are.
+Credits: Free
+Rate limit: 50 requests/minute
+
+Parameters:
+- `id` (string, path, required): The asset id.
+- `name` (string, body, required): The new display name. Non-empty, max 200 characters. Leading and trailing whitespace is trimmed.
+
+Errors:
+- 400 VALIDATION_ERROR: name is missing, empty, or too long.
+- 400 UNKNOWN_FIELD: The body carries a field other than name.
+- 404 NOT_FOUND: No asset with that id belongs to your account.
+
+Example request:
+```bash
+curl -X PATCH "https://api.crayo.ai/v1/assets/cm7x1k2p40001abcd" \
+  -H "Authorization: Bearer $CRAYO_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+  "name": "Hook clip v2"
+}'
+```
+
+Example response:
+```json
+{
+  "success": true,
+  "asset": {
+    "id": "cm7x1k2p40001abcd",
+    "name": "Hook clip v2",
+    "key": "user-uploads/cm7x0v8qa0000abcd/api/9f1.../hook-clip.mp4",
+    "url": "https://cdn-crayo.com/user-uploads/cm7x0v8qa0000abcd/api/9f1.../hook-clip.mp4",
+    "type": "video",
+    "category": "asset",
+    "length": 12.4,
+    "size": 8421376,
+    "width": 1080,
+    "height": 1920,
+    "thumbnail": "user-uploads/cm7x0v8qa0000abcd/api/9f1.../thumb.jpg",
+    "thumbnailUrl": "https://cdn-crayo.com/user-uploads/cm7x0v8qa0000abcd/api/9f1.../thumb.jpg",
+    "createdAt": "2026-08-21T14:02:11.000Z"
+  }
+}
+```
+
+## Import asset from URL
+`POST /v1/assets`
+Downloads a file from a public https URL and stores it as an asset. This is the fastest way to bring in media you already host. Files above the import ceiling have to go through the upload flow instead.
+Credits: Free
+Rate limit: 20 requests/minute
+
+Parameters:
+- `url` (string, body, required): Public https URL of the image, audio, or video file to import. Must be reachable and at most 100MB.
+- `name` (string, body, optional): Display name for the asset. Defaults to the filename in the URL. Max 200 characters.
+
+Errors:
+- 400 VALIDATION_ERROR: The URL could not be fetched, or it is not a public https address.
+- 402 STORAGE_LIMIT_EXCEEDED: The file would exceed your storage quota.
+- 413 FILE_TOO_LARGE: The file is larger than 100MB. Use the upload flow.
+- 415 UNSUPPORTED_MEDIA_TYPE: The URL does not serve a supported image, audio, or video type.
+
+Example request:
+```bash
+curl -X POST "https://api.crayo.ai/v1/assets" \
+  -H "Authorization: Bearer $CRAYO_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+  "url": "https://example.com/media/hook-clip.mp4",
+  "name": "Hook clip"
+}'
+```
+
+Example response:
+```json
+{
+  "success": true,
+  "asset": {
+    "id": "cm7x1k2p40001abcd",
+    "name": "hook-clip.mp4",
+    "key": "user-uploads/cm7x0v8qa0000abcd/api/9f1.../hook-clip.mp4",
+    "url": "https://cdn-crayo.com/user-uploads/cm7x0v8qa0000abcd/api/9f1.../hook-clip.mp4",
+    "type": "video",
+    "category": "asset",
+    "length": 12.4,
+    "size": 8421376,
+    "width": 1080,
+    "height": 1920,
+    "thumbnail": "user-uploads/cm7x0v8qa0000abcd/api/9f1.../thumb.jpg",
+    "thumbnailUrl": "https://cdn-crayo.com/user-uploads/cm7x0v8qa0000abcd/api/9f1.../thumb.jpg",
+    "createdAt": "2026-08-21T14:02:11.000Z"
+  }
+}
+```
+
+## Delete asset
+`DELETE /v1/assets/{id}`
+Permanently deletes an asset and frees its storage. Projects that already reference the file keep their timeline entry, but the media behind it stops resolving, so delete only what nothing depends on.
+Credits: Free
+Rate limit: 50 requests/minute
+
+Parameters:
+- `id` (string, path, required): The asset id.
+
+Errors:
+- 404 NOT_FOUND: No asset with that id belongs to your account.
+- 409 ASSET_IN_USE: The asset is the source of an AutoClip job that is still running.
+
+Example request:
+```bash
+curl -X DELETE "https://api.crayo.ai/v1/assets/cm7x1k2p40001abcd" \
+  -H "Authorization: Bearer $CRAYO_API_KEY"
+```
+
+Example response:
+```json
+{
+  "success": true
+}
+```
+
+## Create upload
+`POST /v1/uploads`
+Step one of the upload flow. Declare the file you are about to send and get back a signed URL to PUT the bytes to. The URL is single-use and short-lived, so start the transfer right away.
+Credits: Free
+Rate limit: 20 requests/minute
+
+Parameters:
+- `filename` (string, body, required): Name of the file, used as the asset name. Max 100 characters after sanitizing.
+- `content_type` (string, body, required): MIME type of the file. It must match the bytes you send. One of the supported image, audio, or video types.
+- `size_bytes` (integer, body, required): Size of the file in bytes. Images 20MB, audio 100MB, video 1GB.
+
+Errors:
+- 400 VALIDATION_ERROR: A field is missing or size_bytes is not a whole number.
+- 402 STORAGE_LIMIT_EXCEEDED: The file would exceed your storage quota.
+- 413 FILE_TOO_LARGE: size_bytes is above the cap for that media type.
+- 415 UNSUPPORTED_MEDIA_TYPE: content_type is not a supported type.
+
+Notes:
+- PUT the raw bytes to the returned url with exactly the content-type header it hands back, and begin within 5 minutes.
+- Nothing is stored until you complete the upload. A file that is never completed is discarded.
+
+Example request:
+```bash
+curl -X POST "https://api.crayo.ai/v1/uploads" \
+  -H "Authorization: Bearer $CRAYO_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+  "filename": "hook-clip.mp4",
+  "content_type": "video/mp4",
+  "size_bytes": 8421376
+}'
+```
+
+Example response:
+```json
+{
+  "success": true,
+  "upload": {
+    "id": "5f0c9a1e-7c1b-4a5e-9f0e-6b2a3c4d5e6f",
+    "url": "https://uploads.crayo.ai/user-uploads/.../staging/hook-clip.mp4?X-Amz-Signature=...",
+    "method": "PUT",
+    "headers": {
+      "content-type": "video/mp4"
+    },
+    "expires_at": "2026-08-21T14:07:11.000Z"
+  }
+}
+```
+
+## Complete upload
+`POST /v1/uploads/{id}/complete`
+Step three of the upload flow. Call it once the PUT finishes to have the file checked, measured, and turned into an asset. Size, MIME type, and your storage quota are all enforced here, so a file only becomes an asset if it passes.
+Credits: Free
+Rate limit: 20 requests/minute
+
+Parameters:
+- `id` (string, path, required): The upload id returned by POST /v1/uploads.
+
+Errors:
+- 400 UPLOAD_NOT_FOUND: No bytes have reached the signed URL yet.
+- 404 NOT_FOUND: The upload id is unknown or older than 2 hours.
+- 402 STORAGE_LIMIT_EXCEEDED: The finished file would exceed your storage quota.
+- 413 FILE_TOO_LARGE: The stored file is larger than the cap or than size_bytes.
+- 415 UNSUPPORTED_MEDIA_TYPE: The stored bytes do not match the content_type you declared.
+
+Example request:
+```bash
+curl -X POST "https://api.crayo.ai/v1/uploads/5f0c9a1e-7c1b-4a5e-9f0e-6b2a3c4d5e6f/complete" \
+  -H "Authorization: Bearer $CRAYO_API_KEY"
+```
+
+Example response:
+```json
+{
+  "success": true,
+  "asset": {
+    "id": "cm7x1k2p40001abcd",
+    "name": "hook-clip.mp4",
+    "key": "user-uploads/cm7x0v8qa0000abcd/api/9f1.../hook-clip.mp4",
+    "url": "https://cdn-crayo.com/user-uploads/cm7x0v8qa0000abcd/api/9f1.../hook-clip.mp4",
+    "type": "video",
+    "category": "asset",
+    "length": 12.4,
+    "size": 8421376,
+    "width": 1080,
+    "height": 1920,
+    "thumbnail": "user-uploads/cm7x0v8qa0000abcd/api/9f1.../thumb.jpg",
+    "thumbnailUrl": "https://cdn-crayo.com/user-uploads/cm7x0v8qa0000abcd/api/9f1.../thumb.jpg",
+    "createdAt": "2026-08-21T14:02:11.000Z"
+  }
+}
+```
+
+# Generation
+Images, icons, face swaps, narration, and voice changes.
+
+## Generate image
+`POST /v1/image-generator`
+Generates an image from a text prompt and stores it as an asset you can drop straight into a project scene. Some models accept a reference image to carry over a look, a subject, or a layout.
+Credits: 1 image credit
+Rate limit: 50 requests/minute
+
+Parameters:
+- `prompt` (string, body, required): What to generate. Max 2,000 characters.
+- `model` (string, body, optional, default "black-forest-labs/flux-schnell", one of: black-forest-labs/flux-schnell, bytedance/seedream-4.5, bytedance/seedream-5-lite, ideogram-ai/ideogram-v3-turbo, bria/image-3.2, google/nano-banana, google/nano-banana-pro): Which model renders the image.
+- `aspect_ratio` (string, body, optional, default "1:1", one of: 1:1, 16:9, 9:16, 4:3, 3:4): Output shape.
+- `reference_image_url` (string, body, optional): Public https URL of an image to steer the result. Must be https on port 443. Plain http and non-standard ports are rejected.
+
+Errors:
+- 400 VALIDATION_ERROR: prompt is missing, or aspect_ratio is not a supported value.
+- 402 INSUFFICIENT_CREDITS: You have no image credits left.
+
+Notes:
+- Only the models marked as supporting a reference image read reference_image_url.
+
+Example request:
+```bash
+curl -X POST "https://api.crayo.ai/v1/image-generator" \
+  -H "Authorization: Bearer $CRAYO_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+  "prompt": "a golden retriever surfing a wave at sunset, cinematic",
+  "model": "black-forest-labs/flux-schnell",
+  "aspect_ratio": "9:16"
+}'
+```
+
+Example response:
+```json
+{
+  "image": "https://cdn-crayo.com/user-uploads/cm7x0v8qa0000abcd/9f1.../image.png",
+  "asset": {
+    "id": "cm7x1j0aa0000abcd",
+    "name": "image",
+    "key": "user-uploads/cm7x0v8qa0000abcd/9f1.../image.png",
+    "url": "https://cdn-crayo.com/user-uploads/cm7x0v8qa0000abcd/9f1.../image.png",
+    "type": "image",
+    "category": "generation",
+    "size": 482913,
+    "createdAt": "2026-08-21T14:02:11.000Z"
+  }
+}
+```
+
+## Generate icon
+`POST /v1/icon-generator`
+Generates a single app-style icon on a transparent background from a short concept, for thumbnails, overlays, and channel art. Pass a badge color and an accent color to match a brand palette.
+Credits: 1 image credit
+Rate limit: 50 requests/minute
+
+Parameters:
+- `concept` (string, body, required): The idea the icon should depict. Max 200 characters.
+- `color` (string, body, optional): Badge background color as a hex value or a color name. Near-white values are rejected because the glyph would disappear.
+- `accent_color` (string, body, optional): Glyph color drawn on top of the badge. Must contrast with color.
+- `reference_image_url` (string, body, optional): Public https URL of an image to steer the result. Must be https on port 443. Plain http and non-standard ports are rejected.
+
+Errors:
+- 400 VALIDATION_ERROR: concept is empty, or a color value is rejected.
+- 402 INSUFFICIENT_CREDITS: You have no image credits left.
+- 500 GENERATION_FAILED: The icon could not be produced. The credit stays spent.
+
+Example request:
+```bash
+curl -X POST "https://api.crayo.ai/v1/icon-generator" \
+  -H "Authorization: Bearer $CRAYO_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+  "concept": "rocket launch",
+  "color": "#1B2A4A"
+}'
+```
+
+Example response:
+```json
+{
+  "success": true,
+  "image": "https://cdn-crayo.com/user-uploads/cm7x0v8qa0000abcd/2b8.../icon.png",
+  "asset": {
+    "id": "cm7x1j0aa0000abcd",
+    "name": "rocket launch",
+    "key": "user-uploads/cm7x0v8qa0000abcd/9f1.../image.png",
+    "url": "https://cdn-crayo.com/user-uploads/cm7x0v8qa0000abcd/9f1.../image.png",
+    "type": "image",
+    "category": "icon",
+    "size": 482913,
+    "createdAt": "2026-08-21T14:02:11.000Z"
+  }
+}
+```
+
+## Generate icon set
+`POST /v1/icon-generator/bulk`
+Generates a matching set of icons in one call. Every icon shares one palette so the set looks like a family. Concepts that fail are listed in the response and the set still returns whatever succeeded.
+Credits: 1 image credit per concept
+Rate limit: 50 requests/minute
+
+Parameters:
+- `concepts` (string[], body, optional): The icons to generate. Accepts an array or a comma-separated string. Duplicates are dropped. Omit it to get the default starter set. Max 12 concepts per request, each up to 200 characters.
+- `color` (string, body, optional): Shared badge background color for the whole set.
+- `accent_color` (string, body, optional): Shared glyph color for the whole set.
+- `reference_image_url` (string, body, optional): Public https URL of an image to steer the result. Must be https on port 443. Plain http and non-standard ports are rejected.
+
+Errors:
+- 400 VALIDATION_ERROR: concepts is not a list, or there are more than 12 of them.
+- 402 INSUFFICIENT_CREDITS: Your image balance is below the number of concepts.
+- 500 GENERATION_FAILED: Every concept failed. Credits stay spent.
+
+Example request:
+```bash
+curl -X POST "https://api.crayo.ai/v1/icon-generator/bulk" \
+  -H "Authorization: Bearer $CRAYO_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+  "concepts": [
+    "rocket launch",
+    "camera",
+    "trophy"
+  ],
+  "color": "#1B2A4A"
+}'
+```
+
+Example response:
+```json
+{
+  "success": true,
+  "requested": 3,
+  "generated": 3,
+  "failed": [],
+  "assets": [
+    {
+      "id": "cm7x1j0aa0000abcd",
+      "name": "rocket launch",
+      "key": "user-uploads/cm7x0v8qa0000abcd/9f1.../image.png",
+      "url": "https://cdn-crayo.com/user-uploads/cm7x0v8qa0000abcd/9f1.../image.png",
+      "type": "image",
+      "category": "generation",
+      "size": 482913,
+      "createdAt": "2026-08-21T14:02:11.000Z",
+      "concept": "rocket launch"
+    }
+  ]
+}
+```
+
+## Face swap
+`POST /v1/face-swap`
+Places the face from one image onto a target image and stores the result as an asset. Both images are read from public https URLs, so host them yourself or import them as assets first and use the asset url.
+Credits: 1 image credit
+Rate limit: 50 requests/minute
+
+Parameters:
+- `face_image_url` (string, body, required): Public https URL of the image holding the face to use. Must be https on port 443.
+- `target_image_url` (string, body, required): Public https URL of the image to place the face into. Must be https on port 443.
+- `prompt` (string, body, optional): Optional direction for the blend, for example lighting or expression.
+- `clean_up` (boolean, body, optional, default false): Run an extra pass to smooth blend artifacts.
+
+Errors:
+- 400 VALIDATION_ERROR: An image URL is missing or is not a public https URL.
+- 402 INSUFFICIENT_CREDITS: You have no image credits left.
+
+Example request:
+```bash
+curl -X POST "https://api.crayo.ai/v1/face-swap" \
+  -H "Authorization: Bearer $CRAYO_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+  "face_image_url": "https://example.com/faces/host.jpg",
+  "target_image_url": "https://example.com/scenes/podcast.jpg"
+}'
+```
+
+Example response:
+```json
+{
+  "image": "https://cdn-crayo.com/user-uploads/cm7x0v8qa0000abcd/7d3.../image.png",
+  "asset": {
+    "id": "cm7x1j0aa0000abcd",
+    "name": "Face Swap",
+    "key": "user-uploads/cm7x0v8qa0000abcd/9f1.../image.png",
+    "url": "https://cdn-crayo.com/user-uploads/cm7x0v8qa0000abcd/9f1.../image.png",
+    "type": "image",
+    "category": "face-swap",
+    "size": 482913,
+    "createdAt": "2026-08-21T14:02:11.000Z"
+  }
+}
+```
+
+## Generate voiceover
+`POST /v1/voiceover-generator`
+Turns a script into narration audio and stores it as an asset. The returned asset id is what you pass as narration.asset_id on a project, and duration_seconds tells you how long to make the visuals.
+Credits: 1 voiceover credit per second of narration
+Rate limit: 50 requests/minute
+
+Parameters:
+- `script` (string, body, required): The words to speak. Max 5000 characters.
+- `voice_id` (string, body, required): A voice_id from GET /v1/voices.
+- `title` (string, body, optional): Name for the resulting asset. Trimmed to 25 characters.
+- `settings` (object, body, optional): Delivery controls for the voice.
+- `settings.stability` (integer, body, optional, default 50): Higher values read more evenly, lower values vary more. 0 to 100.
+- `settings.similarity` (integer, body, optional, default 75): How closely the read tracks the original voice. 0 to 100.
+- `settings.exaggeration` (integer, body, optional, default 50): How much expression to put into the read. 0 to 100.
+- `settings.speed` (number, body, optional, default 1): Playback speed multiplier. 0.7 to 1.2.
+
+Errors:
+- 400 INVALID_VOICE: voice_id is not in the voice catalog.
+- 400 VALIDATION_ERROR: The script is too long, or a setting is out of range.
+- 402 INSUFFICIENT_CREDITS: Your voiceover balance is below the script length.
+
+Notes:
+- Cost is estimated from the script length at roughly 750 characters per minute, and charged before the audio is produced.
+
+Example request:
+```bash
+curl -X POST "https://api.crayo.ai/v1/voiceover-generator" \
+  -H "Authorization: Bearer $CRAYO_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+  "script": "Three habits that quietly ruin your mornings. Number one starts before you even wake up.",
+  "voice_id": "v_9f2c41ab77d0e315",
+  "title": "Hook narration",
+  "settings": {
+    "stability": 50,
+    "similarity": 75,
+    "exaggeration": 50,
+    "speed": 1
+  }
+}'
+```
+
+Example response:
+```json
+{
+  "success": true,
+  "asset": {
+    "id": "cm7x1j5bb0002abcd",
+    "name": "Hook narration",
+    "key": "user-uploads/cm7x0v8qa0000abcd/4c2.../hook-narration.mp3",
+    "url": "https://cdn-crayo.com/user-uploads/cm7x0v8qa0000abcd/4c2.../hook-narration.mp3",
+    "type": "audio",
+    "category": "voiceover",
+    "length": 18.4,
+    "size": 294912,
+    "createdAt": "2026-08-21T14:03:02.000Z"
+  },
+  "duration_seconds": 18.4
+}
+```
+
+## Change voice
+`POST /v1/voice-changer`
+Re-performs the speech in an audio or video asset you own with a different voice, keeping the original timing and delivery. The source has to be one of your own assets so the duration, and therefore the cost, is known before the job runs.
+Credits: 1 voiceover credit per second of the source asset
+Rate limit: 50 requests/minute
+
+Parameters:
+- `asset_id` (string, body, required): An audio or video asset you own, with a known duration. Duration drives the credit charge, so assets with unknown length are rejected.
+- `voice_id` (string, body, required): A voice_id from GET /v1/voices.
+- `remove_background_noise` (boolean, body, optional, default false): Strip background noise from the source before converting.
+
+Errors:
+- 400 INVALID_VOICE: voice_id is not in the voice catalog.
+- 400 INVALID_ASSET_TYPE: The asset is an image rather than audio or video.
+- 400 INVALID_ASSET: The asset has no known duration. Upload it again.
+- 404 NOT_FOUND: No asset with that id belongs to your account.
+- 402 INSUFFICIENT_CREDITS: Your voiceover balance is below the media duration.
+
+Notes:
+- Credits are charged up front from the asset duration, before the conversion starts.
+
+Example request:
+```bash
+curl -X POST "https://api.crayo.ai/v1/voice-changer" \
+  -H "Authorization: Bearer $CRAYO_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+  "asset_id": "cm7x1k2p40001abcd",
+  "voice_id": "v_9f2c41ab77d0e315",
+  "remove_background_noise": true
+}'
+```
+
+Example response:
+```json
+{
+  "success": true,
+  "asset": {
+    "id": "cm7x1j5bb0002abcd",
+    "name": "voice-changed",
+    "key": "user-uploads/cm7x0v8qa0000abcd/4c2.../hook-narration.mp3",
+    "url": "https://cdn-crayo.com/user-uploads/cm7x0v8qa0000abcd/4c2.../hook-narration.mp3",
+    "type": "audio",
+    "category": "voice-changer",
+    "length": 18.4,
+    "size": 294912,
+    "createdAt": "2026-08-21T14:03:02.000Z"
+  }
+}
+```
+
+# Catalogs
+Voices, languages, subtitle styles, and background music.
+
+## List voices
+`GET /v1/voices`
+Lists every narration voice available to your account, with a preview file for each one. Voice ids from this endpoint are the only ids accepted by the voiceover generator and the voice changer, so resolve a voice here before generating audio.
+Credits: Free
+Rate limit: 50 requests/minute
+
+Parameters:
+- `gender` (string, query, optional): Filter by voice gender.
+- `accent` (string, query, optional): Filter by accent, for example american or british.
+- `search` (string, query, optional): Case-insensitive match against the voice name.
+- `limit` (integer, query, optional): Voices per page. 1 to 500. Returns every match when omitted.
+- `offset` (integer, query, optional, default 0): Number of voices to skip.
+
+Example request:
+```bash
+curl "https://api.crayo.ai/v1/voices?gender=female" \
+  -H "Authorization: Bearer $CRAYO_API_KEY"
+```
+
+Example response:
+```json
+{
+  "success": true,
+  "total": 412,
+  "voices": [
+    {
+      "voice_id": "v_9f2c41ab77d0e315",
+      "name": "Nova",
+      "gender": "female",
+      "age": "young",
+      "accent": "american",
+      "description": "Bright and conversational",
+      "preview_url": "https://cdn-crayo.com/voices/v_9f2c41ab77d0e315.mp3"
+    }
+  ]
+}
+```
+
+## List voice languages
+`GET /v1/voices/languages`
+Lists the languages narration can be generated in. Voices are multilingual: write the script in the language you want and the voice follows it, so this list is for building language pickers rather than for passing a code to another endpoint.
+Credits: Free
+Rate limit: 50 requests/minute
+
+Parameters:
+None.
+
+Example request:
+```bash
+curl "https://api.crayo.ai/v1/voices/languages" \
+  -H "Authorization: Bearer $CRAYO_API_KEY"
+```
+
+Example response:
+```json
+{
+  "success": true,
+  "total": 32,
+  "languages": [
+    {
+      "code": "en",
+      "name": "English"
+    },
+    {
+      "code": "es",
+      "name": "Spanish"
+    }
+  ]
+}
+```
+
+## List subtitle styles
+`GET /v1/subtitle-styles`
+Lists the burned-in subtitle styles you can attach to a project. Pass a style_id from this list as subtitles.style_id when creating or updating a project.
+Credits: Free
+Rate limit: 50 requests/minute
+
+Parameters:
+None.
+
+Example request:
+```bash
+curl "https://api.crayo.ai/v1/subtitle-styles" \
+  -H "Authorization: Bearer $CRAYO_API_KEY"
+```
+
+Example response:
+```json
+{
+  "success": true,
+  "total": 32,
+  "styles": [
+    {
+      "style_id": "9",
+      "name": "Bold Bounce",
+      "font_family": "Montserrat",
+      "primary_color": "#FFFFFF",
+      "has_background": false,
+      "animation": "word"
+    }
+  ]
+}
+```
+
+## List music
+`GET /v1/music`
+Lists background music tracks from the Crayo library. Pass a track_id as music.track_id on a project to score it without uploading your own audio.
+Credits: Free
+Rate limit: 50 requests/minute
+
+Parameters:
+- `genre` (string, query, optional, one of: recommended, rap, anime, sad, classical, quirky, chill, vlog): Filter by genre. Use recommended for the curated shortlist.
+- `limit` (integer, query, optional, default 50): Tracks per page. 1 to 100.
+- `offset` (integer, query, optional, default 0): Number of tracks to skip.
+
+Errors:
+- 400 VALIDATION_ERROR: genre is not one of the supported genres.
+
+Example request:
+```bash
+curl "https://api.crayo.ai/v1/music?genre=vlog" \
+  -H "Authorization: Bearer $CRAYO_API_KEY"
+```
+
+Example response:
+```json
+{
+  "success": true,
+  "total": 64,
+  "tracks": [
+    {
+      "track_id": "clq0ax9as00d2udfzijarenj2",
+      "name": "Sunday Drive",
+      "genre": "vlog",
+      "duration_seconds": 132,
+      "url": "https://cdn-crayo.com/music/sunday-drive.mp3"
+    }
+  ]
+}
+```
+
+# Transcripts
+Word-level speech-to-text on your own media.
+
+## Create transcript
+`POST /v1/transcripts`
+Transcribes an audio or video asset you own and returns the full text plus word-level timings in milliseconds. Use it to cut scenes on sentence boundaries, build search indexes, or drive your own caption rendering.
+Credits: 1 voiceover credit per second of media
+Rate limit: 10 requests/minute
+
+Parameters:
+- `asset_id` (string, body, required): An audio or video asset you own, with a known duration. At most 30 minutes long.
+
+Errors:
+- 400 INVALID_ASSET_TYPE: The asset is an image rather than audio or video.
+- 400 MEDIA_DURATION_UNKNOWN: The duration could not be read. Upload the file again.
+- 400 MEDIA_TOO_LONG: The media runs longer than 30 minutes.
+- 404 NOT_FOUND: No asset with that id belongs to your account.
+- 402 INSUFFICIENT_CREDITS: Your voiceover balance is below the media duration.
+
+Notes:
+- Transcripts are cached on the asset. Asking for the same asset again returns the stored transcript and costs nothing.
+
+Example request:
+```bash
+curl -X POST "https://api.crayo.ai/v1/transcripts" \
+  -H "Authorization: Bearer $CRAYO_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+  "asset_id": "cm7x1k2p40001abcd"
+}'
+```
+
+Example response:
+```json
+{
+  "success": true,
+  "transcript": {
+    "asset_id": "cm7x1k2p40001abcd",
+    "language": "en",
+    "text": "Three habits that quietly ruin your mornings",
+    "words": [
+      {
+        "word": "Three",
+        "start_ms": 120,
+        "end_ms": 410
+      },
+      {
+        "word": "habits",
+        "start_ms": 410,
+        "end_ms": 780
+      }
+    ]
+  }
+}
+```
+
+# Projects
+Compose scenes into a video, then render it.
+
+## Create project
+`POST /v1/projects`
+Builds a project from a scene list plus optional narration, music, and captions. The schema is strict and every field is validated up front, so a project either comes back ready to export or comes back with the exact field that was wrong. Creating a project costs nothing on its own: you pay when you export it.
+Credits: Free, unless captions are enabled. Transcribing the narration costs 1 voiceover credit per second.
+Rate limit: 10 requests/minute
+
+Parameters:
+- `title` (string, body, required): Name of the project. Max 200 characters.
+- `scenes` (object[], body, required): The visual timeline, in order. Each scene shows one asset for a window of the finished video. 1 to 50 scenes. Scenes may not overlap, and the last end_ms sets the video length.
+- `scenes.asset_id` (string, body, required): A video or image asset you own.
+- `scenes.start_ms` (integer, body, required): When the scene starts on the timeline. 0 or greater, and never before the previous scene ends.
+- `scenes.end_ms` (integer, body, required): When the scene ends on the timeline. Greater than start_ms, and at most 10 minutes.
+- `scenes.trim_start_ms` (integer, body, optional, default 0): How far into the source video the scene starts playing. Video scenes only. The trimmed window must fit inside the source video.
+- `scenes.volume` (integer, body, optional, default 100): Volume of the scene's own audio. Set 0 to mute the source video under narration. 0 to 100.
+- `scenes.fit` (string, body, optional, default "cover", one of: cover, contain): How the asset fills the vertical canvas. cover scales and center-crops it edge to edge; contain shows the whole frame with black bars.
+- `narration` (object, body, optional): Voice track that plays across the whole video.
+- `narration.asset_id` (string, body, required): An audio asset you own.
+- `narration.volume` (integer, body, optional, default 100): Narration volume. 0 to 100.
+- `music` (object, body, optional): Background music bed. Pass exactly one of track_id or asset_id.
+- `music.track_id` (string, body, optional): A track_id from GET /v1/music.
+- `music.asset_id` (string, body, optional): An audio asset you own, to use your own music.
+- `music.volume` (integer, body, optional, default 50): Music volume. 0 to 100.
+- `texts` (object[], body, optional): Text overlays such as hooks and calls to action. They use the same title card as the editor, so they stay editable there. Up to 20 entries. Texts may overlap each other and any scene.
+- `texts.text` (string, body, required): The words to show. Max 200 characters.
+- `texts.start_ms` (integer, body, required): When the text appears. 0 or greater.
+- `texts.end_ms` (integer, body, required): When the text disappears. Greater than start_ms, and no later than the end of the last scene.
+- `texts.position` (string, body, optional, default "top", one of: top, center, bottom): Where the text sits on the canvas.
+- `texts.font_size` (integer, body, optional, default 75): Font size in canvas pixels on the 1080 by 1920 frame. 24 to 200.
+- `texts.color` (string, body, optional, default "#000000"): Text color as a hex value.
+- `texts.background_color` (string, body, optional, default "#ffffff"): Color of the rounded card behind the text, as a hex value or transparent.
+- `subtitles` (object, body, optional): Burned-in captions, timed from the narration track. Requires narration.
+- `subtitles.style_id` (string, body, required): A style_id from GET /v1/subtitle-styles.
+- `subtitles.enabled` (boolean, body, optional, default true): Set false to keep the style on the project without rendering captions.
+- `subtitles.position` (string, body, optional, default "center", one of: top, center, bottom): Where caption lines sit on the canvas.
+
+Errors:
+- 400 UNKNOWN_FIELD: The body carries a field the schema does not define.
+- 400 VALIDATION_ERROR: A scene overlaps, runs past the source, or breaks a range; a text runs past the last scene or uses a bad color.
+- 400 INVALID_SUBTITLE_STYLE: subtitles.style_id is not in the style catalog.
+- 404 NOT_FOUND: A referenced asset or music track does not belong to your account.
+- 403 PROJECT_LIMIT_REACHED: You already have 200 projects.
+- 429 CONCURRENT_REQUEST: Another create or export for this account is still in flight.
+- 402 INSUFFICIENT_CREDITS: Captions are on and the transcript cannot be paid for.
+
+Notes:
+- Scenes play in order and may not overlap. The end_ms of the last scene is the length of the finished video.
+- Set a scene's volume to 0 when it plays under narration, otherwise both audio tracks are heard.
+- Captions are timed from the narration track, so subtitles without narration are rejected.
+- One create or export runs per account at a time. Serialize your calls rather than firing them in parallel.
+
+Example request:
+```bash
+curl -X POST "https://api.crayo.ai/v1/projects" \
+  -H "Authorization: Bearer $CRAYO_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+  "title": "Morning habits short",
+  "scenes": [
+    {
+      "asset_id": "cm7x1k2p40001abcd",
+      "start_ms": 0,
+      "end_ms": 4000,
+      "volume": 0
+    },
+    {
+      "asset_id": "cm7x1k2p40002abcd",
+      "start_ms": 4000,
+      "end_ms": 11500,
+      "trim_start_ms": 2000,
+      "volume": 0,
+      "fit": "cover"
+    }
+  ],
+  "narration": {
+    "asset_id": "cm7x1j5bb0002abcd",
+    "volume": 100
+  },
+  "music": {
+    "track_id": "clq0ax9as00d2udfzijarenj2",
+    "volume": 35
+  },
+  "texts": [
+    {
+      "text": "3 habits that changed my mornings",
+      "start_ms": 0,
+      "end_ms": 3000,
+      "position": "top"
+    }
+  ],
+  "subtitles": {
+    "style_id": "9",
+    "enabled": true,
+    "position": "bottom"
+  }
+}'
+```
+
+Example response:
+```json
+{
+  "success": true,
+  "project": {
+    "id": "cm7x1k9r70004abcd",
+    "title": "Morning habits short",
+    "duration_ms": 11500,
+    "scene_count": 2,
+    "created_at": "2026-08-21T14:05:44.000Z",
+    "edit_url": "https://crayo.ai/edit/cm7x1k9r70004abcd"
+  }
+}
+```
+
+## List projects
+`GET /v1/projects`
+Lists every project on the account, newest first, including ones made in the Crayo editor and clips produced by AutoClip. The source field tells you which is which: api for projects this API created, app for everything else.
+Credits: Free
+Rate limit: 120 requests/minute
+
+Parameters:
+- `limit` (integer, query, optional, default 25): Projects per page. 1 to 100.
+- `offset` (integer, query, optional, default 0): Number of projects to skip.
+
+Notes:
+- Because app projects are listed too, anything made in the editor or by AutoClip can be exported through this API.
+
+Example request:
+```bash
+curl "https://api.crayo.ai/v1/projects" \
+  -H "Authorization: Bearer $CRAYO_API_KEY"
+```
+
+Example response:
+```json
+{
+  "success": true,
+  "total": 42,
+  "hasMore": true,
+  "projects": [
+    {
+      "id": "cm7x1k9r70004abcd",
+      "title": "Morning habits short",
+      "thumbnail_url": "https://cdn-crayo.com/user-uploads/cm7x0v8qa0000abcd/9f1.../thumb.jpg",
+      "duration_ms": 11500,
+      "created_at": "2026-08-21T14:05:44.000Z",
+      "updated_at": "2026-08-21T14:05:44.000Z",
+      "source": "api"
+    }
+  ]
+}
+```
+
+## Get project
+`GET /v1/projects/{id}`
+Returns one project. Projects this API created also return the spec they were built from, which makes it easy to read the current state, change one field, and send it back with PATCH.
+Credits: Free
+Rate limit: 120 requests/minute
+
+Parameters:
+- `id` (string, path, required): The project id.
+
+Errors:
+- 404 NOT_FOUND: No project with that id belongs to your account.
+
+Example request:
+```bash
+curl "https://api.crayo.ai/v1/projects/cm7x1k9r70004abcd" \
+  -H "Authorization: Bearer $CRAYO_API_KEY"
+```
+
+Example response:
+```json
+{
+  "success": true,
+  "project": {
+    "id": "cm7x1k9r70004abcd",
+    "title": "Morning habits short",
+    "thumbnail_url": "https://cdn-crayo.com/user-uploads/cm7x0v8qa0000abcd/9f1.../thumb.jpg",
+    "duration_ms": 11500,
+    "created_at": "2026-08-21T14:05:44.000Z",
+    "updated_at": "2026-08-21T14:05:44.000Z",
+    "source": "api",
+    "spec": {
+      "title": "Morning habits short",
+      "scenes": [
+        {
+          "asset_id": "cm7x1k2p40001abcd",
+          "start_ms": 0,
+          "end_ms": 4000,
+          "volume": 0
+        },
+        {
+          "asset_id": "cm7x1k2p40002abcd",
+          "start_ms": 4000,
+          "end_ms": 11500,
+          "trim_start_ms": 2000,
+          "volume": 0,
+          "fit": "cover"
+        }
+      ],
+      "narration": {
+        "asset_id": "cm7x1j5bb0002abcd",
+        "volume": 100
+      },
+      "music": {
+        "track_id": "clq0ax9as00d2udfzijarenj2",
+        "volume": 35
+      },
+      "texts": [
+        {
+          "text": "3 habits that changed my mornings",
+          "start_ms": 0,
+          "end_ms": 3000,
+          "position": "top"
+        }
+      ],
+      "subtitles": {
+        "style_id": "9",
+        "enabled": true,
+        "position": "bottom"
+      }
+    }
+  }
+}
+```
+
+## Update project
+`PATCH /v1/projects/{id}`
+Changes a project in place. Send only the fields you want to change: they are merged over the stored spec and the whole result is validated again. Sending a field as null removes it, which is how you drop music or captions.
+Credits: Free, unless the change re-times captions against narration that has not been transcribed yet.
+Rate limit: 50 requests/minute
+
+Parameters:
+- `id` (string, path, required): The project id.
+- `title` (string, body, optional): Name of the project. Max 200 characters.
+- `scenes` (object[], body, required): The visual timeline, in order. Each scene shows one asset for a window of the finished video. 1 to 50 scenes. Scenes may not overlap, and the last end_ms sets the video length.
+- `scenes.asset_id` (string, body, required): A video or image asset you own.
+- `scenes.start_ms` (integer, body, required): When the scene starts on the timeline. 0 or greater, and never before the previous scene ends.
+- `scenes.end_ms` (integer, body, required): When the scene ends on the timeline. Greater than start_ms, and at most 10 minutes.
+- `scenes.trim_start_ms` (integer, body, optional, default 0): How far into the source video the scene starts playing. Video scenes only. The trimmed window must fit inside the source video.
+- `scenes.volume` (integer, body, optional, default 100): Volume of the scene's own audio. Set 0 to mute the source video under narration. 0 to 100.
+- `scenes.fit` (string, body, optional, default "cover", one of: cover, contain): How the asset fills the vertical canvas. cover scales and center-crops it edge to edge; contain shows the whole frame with black bars.
+- `narration` (object, body, optional): Voice track that plays across the whole video.
+- `narration.asset_id` (string, body, required): An audio asset you own.
+- `narration.volume` (integer, body, optional, default 100): Narration volume. 0 to 100.
+- `music` (object, body, optional): Background music bed. Pass exactly one of track_id or asset_id.
+- `music.track_id` (string, body, optional): A track_id from GET /v1/music.
+- `music.asset_id` (string, body, optional): An audio asset you own, to use your own music.
+- `music.volume` (integer, body, optional, default 50): Music volume. 0 to 100.
+- `texts` (object[], body, optional): Text overlays such as hooks and calls to action. They use the same title card as the editor, so they stay editable there. Up to 20 entries. Texts may overlap each other and any scene.
+- `texts.text` (string, body, required): The words to show. Max 200 characters.
+- `texts.start_ms` (integer, body, required): When the text appears. 0 or greater.
+- `texts.end_ms` (integer, body, required): When the text disappears. Greater than start_ms, and no later than the end of the last scene.
+- `texts.position` (string, body, optional, default "top", one of: top, center, bottom): Where the text sits on the canvas.
+- `texts.font_size` (integer, body, optional, default 75): Font size in canvas pixels on the 1080 by 1920 frame. 24 to 200.
+- `texts.color` (string, body, optional, default "#000000"): Text color as a hex value.
+- `texts.background_color` (string, body, optional, default "#ffffff"): Color of the rounded card behind the text, as a hex value or transparent.
+- `subtitles` (object, body, optional): Burned-in captions, timed from the narration track. Requires narration.
+- `subtitles.style_id` (string, body, required): A style_id from GET /v1/subtitle-styles.
+- `subtitles.enabled` (boolean, body, optional, default true): Set false to keep the style on the project without rendering captions.
+- `subtitles.position` (string, body, optional, default "center", one of: top, center, bottom): Where caption lines sit on the canvas.
+
+Errors:
+- 400 UNKNOWN_FIELD: The body carries a field the schema does not define.
+- 400 VALIDATION_ERROR: A scene overlaps, runs past the source, or breaks a range; a text runs past the last scene or uses a bad color.
+- 400 INVALID_SUBTITLE_STYLE: subtitles.style_id is not in the style catalog.
+- 404 NOT_FOUND: A referenced asset or music track does not belong to your account.
+- 409 NOT_API_PROJECT: The project was made in the editor, so its content cannot be rewritten here.
+- 404 NOT_FOUND: No project with that id belongs to your account.
+
+Notes:
+- The title can be changed on any project. Scenes, narration, music, texts, and subtitles can only be changed on projects this API created.
+- Editor projects and AutoClip clips can still be renamed and exported through the API.
+
+Example request:
+```bash
+curl -X PATCH "https://api.crayo.ai/v1/projects/cm7x1k9r70004abcd" \
+  -H "Authorization: Bearer $CRAYO_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+  "title": "Morning habits short v2",
+  "music": {
+    "track_id": "clq0ax9as00d2udfzijarenj2",
+    "volume": 20
+  }
+}'
+```
+
+Example response:
+```json
+{
+  "success": true,
+  "project": {
+    "id": "cm7x1k9r70004abcd",
+    "title": "Morning habits short v2",
+    "duration_ms": 11500,
+    "scene_count": 2,
+    "created_at": "2026-08-21T14:05:44.000Z",
+    "edit_url": "https://crayo.ai/edit/cm7x1k9r70004abcd"
+  }
+}
+```
+
+## Delete project
+`DELETE /v1/projects/{id}`
+Permanently deletes a project. Videos already exported from it are separate assets and stay in your library.
+Credits: Free
+Rate limit: 50 requests/minute
+
+Parameters:
+- `id` (string, path, required): The project id.
+
+Errors:
+- 404 NOT_FOUND: No project with that id belongs to your account.
+
+Example request:
+```bash
+curl -X DELETE "https://api.crayo.ai/v1/projects/cm7x1k9r70004abcd" \
+  -H "Authorization: Bearer $CRAYO_API_KEY"
+```
+
+Example response:
+```json
+{
+  "success": true
+}
+```
+
+## Export project
+`POST /v1/projects/{id}/export`
+Queues a render of the project and returns immediately with an export id. Credits are charged at this moment, based on the length of the finished video. Register an export.completed webhook to be told when the file is ready.
+Credits: 1 export credit per second of finished video
+Rate limit: 10 requests/minute
+
+Parameters:
+- `id` (string, path, required): The project id.
+
+Errors:
+- 400 EMPTY_PROJECT: The project has no content to render.
+- 404 NOT_FOUND: No project with that id belongs to your account.
+- 429 EXPORT_LIMIT_REACHED: You already have 2 exports running.
+- 429 CONCURRENT_REQUEST: Another create or export for this account is still in flight.
+- 402 INSUFFICIENT_CREDITS: Your export balance is below the video length.
+
+Notes:
+- Any project on the account can be exported, including editor projects and AutoClip clips.
+- Credits are charged when the render is queued and stay spent if the render fails.
+
+Example request:
+```bash
+curl -X POST "https://api.crayo.ai/v1/projects/cm7x1k9r70004abcd/export" \
+  -H "Authorization: Bearer $CRAYO_API_KEY"
+```
+
+Example response:
+```json
+{
+  "success": true,
+  "export": {
+    "id": "cm7x1kb2p0007abcd",
+    "project_id": "cm7x1k9r70004abcd",
+    "status": "queued",
+    "credits_charged": 12
+  }
+}
+```
+
+# Exports
+Track renders and collect the finished file.
+
+## List exports
+`GET /v1/exports`
+Lists renders on the account, newest first, with their status and progress. Filter by project_id to see every render of one project.
+Credits: Free
+Rate limit: 120 requests/minute
+
+Parameters:
+- `project_id` (string, query, optional): Only return renders of this project.
+- `limit` (integer, query, optional, default 25): Exports per page. 1 to 100.
+- `offset` (integer, query, optional, default 0): Number of exports to skip.
+
+Example request:
+```bash
+curl "https://api.crayo.ai/v1/exports?project_id=cm7x1k9r70004abcd" \
+  -H "Authorization: Bearer $CRAYO_API_KEY"
+```
+
+Example response:
+```json
+{
+  "success": true,
+  "total": 8,
+  "hasMore": false,
+  "exports": [
+    {
+      "id": "cm7x1kb2p0007abcd",
+      "project_id": "cm7x1k9r70004abcd",
+      "status": "processing",
+      "progress": 62,
+      "created_at": "2026-08-21T14:06:03.000Z"
+    }
+  ]
+}
+```
+
+## Get export
+`GET /v1/exports/{id}`
+Returns one render. Status moves through queued, processing, and then completed or failed. Once it completes, the response also carries the finished video asset with a downloadable url.
+Credits: Free
+Rate limit: 120 requests/minute
+
+Parameters:
+- `id` (string, path, required): The export id returned by POST /v1/projects/{id}/export.
+
+Errors:
+- 404 NOT_FOUND: No export with that id belongs to your account.
+
+Notes:
+- Webhooks are the recommended way to learn that a render finished. Polling here is the fallback when you cannot receive one.
+- A failed export carries an error field with a plain-language reason. Credits stay spent.
+
+Example request:
+```bash
+curl "https://api.crayo.ai/v1/exports/cm7x1kb2p0007abcd" \
+  -H "Authorization: Bearer $CRAYO_API_KEY"
+```
+
+Example response:
+```json
+{
+  "success": true,
+  "export": {
+    "id": "cm7x1kb2p0007abcd",
+    "project_id": "cm7x1k9r70004abcd",
+    "status": "completed",
+    "progress": 100,
+    "created_at": "2026-08-21T14:06:03.000Z"
+  },
+  "asset": {
+    "id": "cm7x1kd440009abcd",
+    "name": "Morning habits short",
+    "key": "user-uploads/cm7x0v8qa0000abcd/3a7.../video.mp4",
+    "url": "https://cdn-crayo.com/user-uploads/cm7x0v8qa0000abcd/3a7.../video.mp4",
+    "type": "video",
+    "category": "export",
+    "length": 11.5,
+    "size": 4823104,
+    "width": 1080,
+    "height": 1920,
+    "createdAt": "2026-08-21T14:07:51.000Z"
+  }
+}
+```
+
+# AutoClip
+Turn a long video into vertical shorts automatically.
+
+## Create AutoClip job
+`POST /v1/autoclip`
+Finds the strongest moments in a long video you own and turns each one into a vertical short, cropped to the speaker and captioned. The job runs in the background and every finished clip becomes a project on your account, so you can export clips through the same export endpoint as anything else.
+Credits: 1 video credit per requested clip, charged when the job starts
+Rate limit: 10 requests/minute
+
+Parameters:
+- `asset_id` (string, body, required): A video asset you own to pull clips from. Between 1 minute and 3 hours long.
+- `clip_count` (integer, body, optional, default 5): How many clips to look for. 2 to 20.
+- `clip_length` (integer, body, optional, default 60, one of: 30, 60, 90): Target clip length in seconds. Clips still end on natural sentence boundaries.
+- `edit_level` (string, body, optional, default "full", one of: clips, captions, cropped, full): Which layers to keep: clips cuts only, captions adds subtitles, cropped reframes to vertical, full keeps everything. full and cropped edit at dynamic intensity, captions and clips at balanced, unless you set intensity.
+- `intensity` (string, body, optional, one of: subtle, balanced, dynamic, max): The Editing Intensity from the web editor. dynamic adds filler and silence cuts and transitions, max adds sound effects and denser zooms on top. Layers that edit_level turns off stay off.
+- `formats` (string[], body, optional, default "[\"streamer\"]", one of: streamer, split, black-box, title-subtitles, full-video): Layouts to render each clip in. 1 to 5 unique values.
+- `prompt` (string, body, optional): Steer what counts as a good moment, for example focus on product demos. Max 500 characters.
+- `mode` (string, body, optional, default "speech", one of: speech, energy): How moments are found. speech reads the transcript, energy follows audio intensity for footage with little dialogue.
+- `language` (string, body, optional, one of: en, af, ar, hy, be, bn, bs, bg, ca, zh, hr, cs, da, nl, et, tl, fi, fr, ka, de, el, gu, he, hi, hu, id, it, ja, kn, kk, ko, lv, lt, mk, ms, mr, ne, no, fa, pl, pt, pa, ro, ru, sr, sk, sl, es, sv, ta, te, th, tr, uk, ur, vi): Spoken language of the source. Defaults to automatic detection, which can pick the wrong language on videos with a dubbed audio track.
+
+Errors:
+- 400 UNKNOWN_FIELD: The body carries a field this endpoint does not accept.
+- 400 VALIDATION_ERROR: The asset is not a video, the source is too short or too long, or an option is out of range.
+- 404 NOT_FOUND: No asset with that id belongs to your account.
+- 429 JOB_LIMIT_REACHED: You already have 3 AutoClip jobs running.
+- 402 INSUFFICIENT_CREDITS: Your video balance is below clip_count.
+
+Notes:
+- energy mode only works with edit_level clips, because captions and cropping both need speech.
+- Credits are charged for the clips you asked for when the job starts, and stay spent if the job finds fewer.
+
+Example request:
+```bash
+curl -X POST "https://api.crayo.ai/v1/autoclip" \
+  -H "Authorization: Bearer $CRAYO_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+  "asset_id": "cm7x1k2p40001abcd",
+  "clip_count": 5,
+  "clip_length": 60,
+  "edit_level": "full",
+  "intensity": "max"
+}'
+```
+
+Example response:
+```json
+{
+  "success": true,
+  "autoclip": {
+    "id": "cm7x1m8880001abcd",
+    "status": "queued",
+    "clip_count": 5,
+    "intensities": [
+      "max"
+    ],
+    "credits_charged": 5
+  }
+}
+```
+
+## List AutoClip jobs
+`GET /v1/autoclip`
+Lists AutoClip jobs on the account, newest first, with the stage each one is in and how many clips are ready so far.
+Credits: Free
+Rate limit: 120 requests/minute
+
+Parameters:
+- `limit` (integer, query, optional, default 25): Jobs per page. 1 to 100.
+- `offset` (integer, query, optional, default 0): Number of jobs to skip.
+
+Example request:
+```bash
+curl "https://api.crayo.ai/v1/autoclip" \
+  -H "Authorization: Bearer $CRAYO_API_KEY"
+```
+
+Example response:
+```json
+{
+  "success": true,
+  "total": 3,
+  "hasMore": false,
+  "autoclips": [
+    {
+      "id": "cm7x1m8880001abcd",
+      "status": "processing",
+      "stage": "editing",
+      "progress": 55,
+      "clip_count": 5,
+      "intensities": [
+        "max"
+      ],
+      "clips_ready": 2,
+      "created_at": "2026-08-21T15:11:02.000Z"
+    }
+  ]
+}
+```
+
+## Get AutoClip job
+`GET /v1/autoclip/{id}`
+Returns one AutoClip job and the clips it has finished. Each clip carries a project_id, which is what you pass to the export endpoint to render and download it.
+Credits: Free
+Rate limit: 120 requests/minute
+
+Parameters:
+- `id` (string, path, required): The AutoClip job id.
+
+Errors:
+- 404 NOT_FOUND: No AutoClip job with that id belongs to your account.
+
+Notes:
+- Register autoclip.completed and autoclip.failed webhooks instead of polling this endpoint on a timer.
+- intensities is the Editing Intensity the job ran with. Jobs made in the web editor can cycle several intensities across their clips.
+
+Example request:
+```bash
+curl "https://api.crayo.ai/v1/autoclip/cm7x1m8880001abcd" \
+  -H "Authorization: Bearer $CRAYO_API_KEY"
+```
+
+Example response:
+```json
+{
+  "success": true,
+  "autoclip": {
+    "id": "cm7x1m8880001abcd",
+    "status": "completed",
+    "stage": "finalizing",
+    "progress": 100,
+    "clip_count": 5,
+    "intensities": [
+      "max"
+    ],
+    "created_at": "2026-08-21T15:11:02.000Z",
+    "clips": [
+      {
+        "project_id": "cm7x1n0120003abcd",
+        "title": "The habit that costs you an hour",
+        "thumbnail_url": "https://cdn-crayo.com/user-uploads/cm7x0v8qa0000abcd/6b2.../thumb.jpg",
+        "duration_ms": 58400
+      }
+    ]
+  }
+}
+```
+
+# Speech Enhancer
+Studio-clean speech from any recording, with separate speech, music and background levels.
+
+## Create enhancement
+`POST /v1/speech-enhancer`
+Cleans up the speech in an audio or video asset you own. The job runs on GPU in the background and separates the recording into three stems: the cleaned voice, any music, and the room tone and ambience. Poll the job or subscribe to speech_enhancer.completed, then export the mix you want with the levels you want.
+Credits: 1 voiceover credit per second of the source asset, charged when the job starts
+Rate limit: 10 requests/minute
+
+Parameters:
+- `asset_id` (string, body, required): An audio or video asset you own, with a known duration. Up to 10 minutes long. Duration drives the credit charge, so assets with unknown length are rejected.
+
+Errors:
+- 400 UNKNOWN_FIELD: The body carries a field this endpoint does not accept.
+- 400 INVALID_ASSET_TYPE: The asset is an image rather than audio or video.
+- 400 INVALID_ASSET: The asset has no known duration. Upload it again.
+- 400 VALIDATION_ERROR: The source is longer than 10 minutes.
+- 404 NOT_FOUND: No asset with that id belongs to your account.
+- 429 JOB_LIMIT_REACHED: You already have 8 enhancements running.
+- 402 INSUFFICIENT_CREDITS: Your voiceover balance is below the media duration.
+
+Notes:
+- A typical recording finishes in one to three minutes.
+- Credits are charged when the job starts and stay spent if it fails.
+
+Example request:
+```bash
+curl -X POST "https://api.crayo.ai/v1/speech-enhancer" \
+  -H "Authorization: Bearer $CRAYO_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+  "asset_id": "cm7x1k2p40001abcd"
+}'
+```
+
+Example response:
+```json
+{
+  "success": true,
+  "enhancement": {
+    "id": "cm7x1p4e10002abcd",
+    "status": "queued",
+    "credits_charged": 72
+  }
+}
+```
+
+## List enhancements
+`GET /v1/speech-enhancer`
+Lists enhancements on the account, newest first, with the stage and progress of each.
+Credits: Free
+Rate limit: 120 requests/minute
+
+Parameters:
+- `limit` (integer, query, optional, default 25): Page size. 1 to 100.
+- `offset` (integer, query, optional, default 0): Skip this many, newest first.
+
+Example request:
+```bash
+curl "https://api.crayo.ai/v1/speech-enhancer" \
+  -H "Authorization: Bearer $CRAYO_API_KEY"
+```
+
+Example response:
+```json
+{
+  "success": true,
+  "total": 2,
+  "hasMore": false,
+  "enhancements": [
+    {
+      "id": "cm7x1p4e10002abcd",
+      "status": "completed",
+      "progress": 100,
+      "asset_id": "cm7x1k2p40001abcd",
+      "created_at": "2026-09-06T21:38:40.000Z"
+    },
+    {
+      "id": "cm7x1p4e10002abcd",
+      "status": "processing",
+      "progress": 30,
+      "asset_id": "cm7x1k2p40001abcd",
+      "created_at": "2026-09-06T21:38:40.000Z",
+      "stage": "Enhancing speech"
+    }
+  ]
+}
+```
+
+## Get enhancement
+`GET /v1/speech-enhancer/{id}`
+Returns one enhancement. Once it has completed, the response carries a URL for each stem (lossless WAV plus a small AAC preview), the current levels, and every export made from it.
+Credits: Free
+Rate limit: 120 requests/minute
+
+Parameters:
+- `id` (string, path, required): The enhancement id returned when the job was created.
+
+Errors:
+- 404 NOT_FOUND: No enhancement with that id belongs to your account.
+
+Notes:
+- Stems are the building blocks: mix them yourself, or call the export endpoint and let us render the mix.
+- A failed enhancement carries an error string and no stems.
+
+Example request:
+```bash
+curl "https://api.crayo.ai/v1/speech-enhancer/cm7x1p4e10002abcd" \
+  -H "Authorization: Bearer $CRAYO_API_KEY"
+```
+
+Example response:
+```json
+{
+  "success": true,
+  "enhancement": {
+    "id": "cm7x1p4e10002abcd",
+    "status": "completed",
+    "progress": 100,
+    "asset_id": "cm7x1k2p40001abcd",
+    "created_at": "2026-09-06T21:38:40.000Z",
+    "source": {
+      "asset_id": "cm7x1k2p40001abcd",
+      "type": "video",
+      "duration_ms": 71200
+    },
+    "credits_charged": 72,
+    "levels": {
+      "speech": 1,
+      "music": 0.1,
+      "background": 0.1
+    },
+    "stems": {
+      "speech": {
+        "url": "https://cdn-crayo.com/user-uploads/cm7x0v8qa0000abcd/cm7x1p4e10002abcd/speech.wav",
+        "preview_url": "https://cdn-crayo.com/user-uploads/cm7x0v8qa0000abcd/cm7x1p4e10002abcd/speech.m4a"
+      },
+      "music": {
+        "url": "https://cdn-crayo.com/user-uploads/cm7x0v8qa0000abcd/cm7x1p4e10002abcd/music.wav",
+        "preview_url": "https://cdn-crayo.com/user-uploads/cm7x0v8qa0000abcd/cm7x1p4e10002abcd/music.m4a"
+      },
+      "background": {
+        "url": "https://cdn-crayo.com/user-uploads/cm7x0v8qa0000abcd/cm7x1p4e10002abcd/background.wav",
+        "preview_url": "https://cdn-crayo.com/user-uploads/cm7x0v8qa0000abcd/cm7x1p4e10002abcd/background.m4a"
+      },
+      "original": {
+        "url": "https://cdn-crayo.com/user-uploads/cm7x0v8qa0000abcd/cm7x1p4e10002abcd/original.wav",
+        "preview_url": "https://cdn-crayo.com/user-uploads/cm7x0v8qa0000abcd/cm7x1p4e10002abcd/original.m4a"
+      }
+    },
+    "exports": [
+      {
+        "asset_id": "cm7x1p9k70005abcd",
+        "format": "mp4",
+        "levels": {
+          "speech": 1,
+          "music": 0.1,
+          "background": 0.1
+        },
+        "url": "https://cdn-crayo.com/user-uploads/cm7x0v8qa0000abcd/6b1.../enhanced.mp4",
+        "created_at": "2026-09-06T21:41:09.000Z"
+      }
+    ]
+  }
+}
+```
+
+## Export a mix
+`POST /v1/speech-enhancer/{id}/export`
+Renders the three stems at the levels you give and returns the finished file as an asset. Video sources come back as the original video with the new audio in place; audio sources come back as WAV by default. Identical levels reuse the earlier export instead of rendering again.
+Credits: Free
+Rate limit: 50 requests/minute
+
+Parameters:
+- `id` (string, path, required): The enhancement id returned when the job was created.
+- `speech` (number, body, optional): Level of the cleaned voice. 0 to 2. 1 keeps the stem at its processed level; 0 removes it.
+- `music` (number, body, optional): Level of any music separated from the recording. 0 to 2. 1 keeps the stem at its processed level; 0 removes it.
+- `background` (number, body, optional): Level of room tone and ambience. 0 to 2. 1 keeps the stem at its processed level; 0 removes it.
+- `format` (string, body, optional, default "mp4 for video, wav for audio", one of: mp4, wav, mp3): Container for the export. Video sources always export as mp4.
+
+Errors:
+- 400 UNKNOWN_FIELD: The body carries a field this endpoint does not accept.
+- 400 VALIDATION_ERROR: A level is out of range, or format mp4 was asked of an audio source.
+- 404 NOT_FOUND: No enhancement with that id belongs to your account.
+- 409 NOT_READY: The enhancement has not completed yet.
+
+Notes:
+- The request blocks for the few seconds the render takes, so the asset is in the response and appears in your library at once.
+- Levels you send are saved on the enhancement and become the default for later exports.
+
+Example request:
+```bash
+curl -X POST "https://api.crayo.ai/v1/speech-enhancer/cm7x1p4e10002abcd/export" \
+  -H "Authorization: Bearer $CRAYO_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+  "speech": 1,
+  "music": 0.1,
+  "background": 0.1
+}'
+```
+
+Example response:
+```json
+{
+  "success": true,
+  "levels": {
+    "speech": 1,
+    "music": 0.1,
+    "background": 0.1
+  },
+  "asset": {
+    "id": "cm7x1p9k70005abcd",
+    "name": "Founder interview (enhanced)",
+    "key": "user-uploads/cm7x0v8qa0000abcd/6b1.../enhanced.mp4",
+    "url": "https://cdn-crayo.com/user-uploads/cm7x0v8qa0000abcd/6b1.../enhanced.mp4",
+    "type": "video",
+    "category": "enhanced-speech",
+    "length": 71.2,
+    "size": 32653494,
+    "width": 1080,
+    "height": 1920,
+    "createdAt": "2026-09-06T21:41:09.000Z"
+  }
+}
+```
+
+## Delete enhancement
+`DELETE /v1/speech-enhancer/{id}`
+Removes an enhancement and its stems. A queued job is canceled first. Exports already made from it stay in your library, and so does the source asset.
+Credits: Free
+Rate limit: 50 requests/minute
+
+Parameters:
+- `id` (string, path, required): The enhancement id returned when the job was created.
+
+Errors:
+- 404 NOT_FOUND: No enhancement with that id belongs to your account.
+- 409 JOB_IN_PROGRESS: The enhancement is still running.
+
+Example request:
+```bash
+curl -X DELETE "https://api.crayo.ai/v1/speech-enhancer/cm7x1p4e10002abcd" \
+  -H "Authorization: Bearer $CRAYO_API_KEY"
+```
+
+Example response:
+```json
+{
+  "success": true
+}
+```
+
+# Webhooks
+Get told when long-running work finishes.
+
+## Create webhook
+`POST /v1/webhooks`
+Registers an https endpoint of yours to receive events. The signing secret comes back once, in this response, and is never shown again, so store it before you do anything else.
+Credits: Free
+Rate limit: 50 requests/minute
+
+Parameters:
+- `url` (string, body, required): Public https URL that will receive POST deliveries.
+- `events` (string[], body, required): Events to subscribe to. Non-empty. One or more of: export.completed, export.failed, autoclip.completed, autoclip.failed, speech_enhancer.completed, speech_enhancer.failed.
+
+Errors:
+- 400 VALIDATION_ERROR: The URL is not a valid public https address, or an event name is unknown.
+- 409 WEBHOOK_LIMIT_REACHED: You already have 5 endpoints registered.
+
+Notes:
+- Store the secret now. Listing webhooks later returns only a masked prefix.
+
+Example request:
+```bash
+curl -X POST "https://api.crayo.ai/v1/webhooks" \
+  -H "Authorization: Bearer $CRAYO_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+  "url": "https://example.com/hooks/crayo",
+  "events": [
+    "export.completed",
+    "export.failed"
+  ]
+}'
+```
+
+Example response:
+```json
+{
+  "success": true,
+  "webhook": {
+    "id": "cm7x1p4990001abcd",
+    "url": "https://example.com/hooks/crayo",
+    "events": [
+      "export.completed",
+      "export.failed"
+    ],
+    "disabled": false,
+    "created_at": "2026-08-21T13:58:20.000Z",
+    "secret": "crayo_whsec_8Kd2mQ1rXv7pLb0aY3sTuW9e"
+  }
+}
+```
+
+## List webhooks
+`GET /v1/webhooks`
+Lists your registered endpoints, the events each one is subscribed to, and whether it has been disabled after repeated delivery failures. Secrets are masked.
+Credits: Free
+Rate limit: 50 requests/minute
+
+Parameters:
+None.
+
+Example request:
+```bash
+curl "https://api.crayo.ai/v1/webhooks" \
+  -H "Authorization: Bearer $CRAYO_API_KEY"
+```
+
+Example response:
+```json
+{
+  "success": true,
+  "webhooks": [
+    {
+      "id": "cm7x1p4990001abcd",
+      "url": "https://example.com/hooks/crayo",
+      "events": [
+        "export.completed",
+        "export.failed"
+      ],
+      "disabled": false,
+      "created_at": "2026-08-21T13:58:20.000Z",
+      "secret": "crayo_whsec_8Kd2••••••••"
+    }
+  ]
+}
+```
+
+## Delete webhook
+`DELETE /v1/webhooks/{id}`
+Removes an endpoint and stops all deliveries to it. This is also how you replace a leaked secret: delete the endpoint and register it again to get a new one.
+Credits: Free
+Rate limit: 50 requests/minute
+
+Parameters:
+- `id` (string, path, required): The webhook endpoint id.
+
+Errors:
+- 404 NOT_FOUND: No webhook with that id belongs to your account.
+
+Example request:
+```bash
+curl -X DELETE "https://api.crayo.ai/v1/webhooks/cm7x1p4990001abcd" \
+  -H "Authorization: Bearer $CRAYO_API_KEY"
+```
+
+Example response:
+```json
+{
+  "success": true
+}
+```
+
+## Send test delivery
+`POST /v1/webhooks/{id}/test`
+Sends a signed test.ping delivery to the endpoint so you can confirm your receiver is reachable and your signature check passes. The test is attempted once rather than retried.
+Credits: Free
+Rate limit: 50 requests/minute
+
+Parameters:
+- `id` (string, path, required): The webhook endpoint id.
+
+Errors:
+- 404 NOT_FOUND: No webhook with that id belongs to your account.
+- 409 WEBHOOK_DISABLED: The endpoint was disabled after repeated failures. Delete it and register it again.
+
+Example request:
+```bash
+curl -X POST "https://api.crayo.ai/v1/webhooks/cm7x1p4990001abcd/test" \
+  -H "Authorization: Bearer $CRAYO_API_KEY"
+```
+
+Example response:
+```json
+{
+  "success": true,
+  "delivery_id": "evt_7Yc2mQ1rXv7pLb0a"
+}
+```
+
+# Webhook events
+Every delivery is a POST with {"id", "event", "created_at", "data"}. The id is stable across retries. Verify the crayo-signature header: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<raw body>" with your webhook secret>.
+- `export.completed`: A project render finished. The payload carries the finished video asset.
+- `export.failed`: A project render failed. Credits stay spent.
+- `autoclip.completed`: An AutoClip job finished and its clips are ready.
+- `autoclip.failed`: An AutoClip job failed.
+- `speech_enhancer.completed`: A speech enhancement finished. Fetch it for stems and export the mix you want.
+- `speech_enhancer.failed`: A speech enhancement failed. Credits stay spent.

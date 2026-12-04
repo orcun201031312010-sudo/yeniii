@@ -1,0 +1,1067 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import type {
+  ActivityItem,
+  BotSessionEntry,
+  Campaign,
+  CandidateVideo,
+  CreditLedgerEntry,
+  PublicBotSessionEntry,
+  PublicUser,
+  PublishedClip,
+  RemixJob,
+  SystemConfig,
+  User,
+} from '../shared/types';
+import {
+  calculateCampaignOpportunityScore,
+  normalizeCampaignSlug,
+  sanitizeHashtagList,
+  stableUrlHash,
+  verifyAndRankVideos,
+} from '../shared/engine';
+import { hashPassword } from './vault';
+
+export interface ClipfyDatabase {
+  users: User[];
+  systemConfig: SystemConfig;
+  campaigns: Campaign[];
+  remixJobs: RemixJob[];
+  activities: ActivityItem[];
+  creditLedger: CreditLedgerEntry[];
+  publishedClips: PublishedClip[];
+  topVideosBySlug?: Record<string, CandidateVideo[]>;
+}
+
+export type StorageBackendMode = 'supabase' | 'local_json';
+
+export interface SupabaseStateClient {
+  loadState(rowId: string): Promise<{ data: Partial<ClipfyDatabase> | null; error?: string }>;
+  saveState(rowId: string, payload: ClipfyDatabase, updatedAtIso: string): Promise<{ error?: string }>;
+}
+
+export const CLIPFY_STATE_ROW_ID = 'primary';
+const SUPABASE_WRITE_DEBOUNCE_MS = 250;
+
+function resolveDataDir(): string {
+  return path.resolve(process.cwd(), 'data');
+}
+
+function resolveDbPath(): string {
+  return path.resolve(resolveDataDir(), 'clipfy-db.json');
+}
+
+export const UPLOADS_DIR = path.resolve(process.cwd(), 'data', 'uploads');
+
+function ensureLocalDataDirs(): void {
+  fs.mkdirSync(resolveDataDir(), { recursive: true });
+  fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+}
+
+ensureLocalDataDirs();
+
+export const defaultDb = (): ClipfyDatabase => ({
+  users: [],
+  systemConfig: {
+    botStatus: 'not_configured',
+    auto_join_enabled: true,
+    botPool: [],
+    researchCooldownSeconds: 15,
+    telemetry: { geminiCalls: 0, crayoJobs: 0, cacheHits: 0 },
+  },
+  campaigns: [],
+  remixJobs: [],
+  activities: [],
+  creditLedger: [],
+  publishedClips: [],
+  topVideosBySlug: {},
+});
+
+/**
+ * Normalizes and runs backward-compatible schema migrations on loaded state
+ * from either Supabase JSONB (`clipfy_state.data`) or local `/data/clipfy-db.json`.
+ */
+export function normalizeLoadedDb(rawInput: unknown): ClipfyDatabase {
+  if (!rawInput || typeof rawInput !== 'object') {
+    return defaultDb();
+  }
+
+  const parsed = rawInput as Partial<ClipfyDatabase> & {
+    settings?: Partial<SystemConfig>;
+    botPool?: BotSessionEntry[];
+    ledger?: CreditLedgerEntry[];
+    trackedClips?: PublishedClip[];
+  };
+
+  const campaigns = Array.isArray(parsed.campaigns) ? parsed.campaigns : [];
+
+  for (const c of campaigns) {
+    if (Array.isArray(c.materials)) {
+      const seenMat = new Set<string>();
+      for (const m of c.materials) {
+        if (m.id.includes('68747470733a') || seenMat.has(m.id)) {
+          m.id = `mat_${stableUrlHash(m.url)}`;
+        }
+        if (seenMat.has(m.id)) {
+          m.id = `${m.id}_${seenMat.size}`;
+        }
+        seenMat.add(m.id);
+      }
+    }
+    if (Array.isArray(c.videos)) {
+      const seenVid = new Set<string>();
+      for (const v of c.videos) {
+        if (v.id.includes('68747470733a') || seenVid.has(v.id)) {
+          const prefix =
+            v.platform === 'TikTok'
+              ? 'tt'
+              : v.platform === 'Instagram Reels'
+              ? 'ig'
+              : 'yt';
+          v.id = `${prefix}_${stableUrlHash(v.videoUrl)}`;
+        }
+        if (seenVid.has(v.id)) {
+          v.id = `${v.id}_${seenVid.size}`;
+        }
+        seenVid.add(v.id);
+      }
+    }
+    if (typeof c.viewsToBeatTop5 !== 'number') {
+      c.viewsToBeatTop5 = c.kpis?.viewsToBeat5th ?? 0;
+    }
+    if (typeof c.budgetRemaining !== 'number') {
+      c.budgetRemaining = 2500;
+    }
+    if (typeof c.budgetRemainingPercent !== 'number') {
+      c.budgetRemainingPercent = 65;
+    }
+    if (typeof c.cpmRate !== 'number') {
+      c.cpmRate = 1.5;
+    }
+    if (typeof c.maxPayoutPerClip !== 'number') {
+      c.maxPayoutPerClip = 500;
+    }
+    if (typeof c.opportunityScore !== 'number') {
+      c.opportunityScore = calculateCampaignOpportunityScore({
+        budgetRemaining: c.budgetRemaining,
+        budgetRemainingPercent: c.budgetRemainingPercent,
+        cpmRate: c.cpmRate,
+        viewsToBeatTop5: c.viewsToBeatTop5,
+        aiBanned: c.rules?.aiBanned,
+      });
+    }
+    if (!c.cachedAt) {
+      c.cachedAt = c.updatedAt;
+    }
+    if (!c.campaignSlug) {
+      c.campaignSlug = normalizeCampaignSlug(c.crCampaignId || c.id);
+    }
+    if (c.rules && Array.isArray(c.rules.mandatoryHashtags)) {
+      c.rules.mandatoryHashtags = sanitizeHashtagList(c.rules.mandatoryHashtags);
+    }
+    if (Array.isArray(c.videos)) {
+      c.videos = c.videos.map((v) => ({ ...v, campaignId: c.id }));
+      c.topVideos = c.videos;
+    } else {
+      c.videos = [];
+      c.topVideos = [];
+    }
+  }
+
+  const rawTopVideosBySlug =
+    parsed.topVideosBySlug && typeof parsed.topVideosBySlug === 'object'
+      ? parsed.topVideosBySlug
+      : {};
+  const topVideosBySlug: Record<string, CandidateVideo[]> = {};
+  for (const [slug, list] of Object.entries(rawTopVideosBySlug)) {
+    const cleanSlug = normalizeCampaignSlug(slug);
+    if (cleanSlug && Array.isArray(list)) {
+      topVideosBySlug[cleanSlug] = list;
+    }
+  }
+  for (const c of campaigns) {
+    const slug = c.campaignSlug || normalizeCampaignSlug(c.crCampaignId || c.id);
+    if (slug && !topVideosBySlug[slug] && c.videos.length > 0) {
+      topVideosBySlug[slug] = c.videos;
+    }
+  }
+
+  const rawSys = parsed.systemConfig ?? parsed.settings;
+  const candidatePool = Array.isArray(rawSys?.botPool)
+    ? rawSys.botPool
+    : Array.isArray(parsed.botPool)
+    ? parsed.botPool
+    : [];
+
+  const rawPool: BotSessionEntry[] = candidatePool.filter(
+    (b): b is BotSessionEntry =>
+      Boolean(b && typeof b === 'object' && typeof b.id === 'string' && b.cookiesEncrypted)
+  );
+
+  // Automatic backward-compatible migration: promote legacy botCookiesEncrypted as Bot #1
+  if (rawPool.length === 0 && rawSys?.botCookiesEncrypted) {
+    rawPool.push({
+      id: 'bot_legacy_1',
+      label: 'Primary Shared Bot',
+      cookiesEncrypted: rawSys.botCookiesEncrypted,
+      cookieSummary: rawSys.botCookieSummary || 'Migrated session',
+      status: rawSys.botStatus === 'active' ? 'active' : 'expired',
+      lastCheckedAt: rawSys.lastBotJoinAt,
+      lastError: rawSys.botStatus !== 'active' ? rawSys.botStatusMessage : undefined,
+      successCount: 0,
+    });
+  }
+
+  const activePoolBot = rawPool.find((b) => b.status === 'active');
+
+  const systemConfig: SystemConfig = {
+    ...(rawSys && typeof rawSys === 'object' ? rawSys : {}),
+    botPool: rawPool,
+    botStatus: activePoolBot
+      ? 'active'
+      : rawSys?.botStatus || (rawSys?.botCookiesEncrypted ? 'active' : 'not_configured'),
+    auto_join_enabled:
+      typeof rawSys?.auto_join_enabled === 'boolean' ? rawSys.auto_join_enabled : true,
+    researchCooldownSeconds:
+      typeof rawSys?.researchCooldownSeconds === 'number' &&
+      Number.isFinite(rawSys.researchCooldownSeconds)
+        ? Math.max(0, Math.min(300, rawSys.researchCooldownSeconds))
+        : 15,
+    telemetry: {
+      geminiCalls: Number(rawSys?.telemetry?.geminiCalls ?? 0) || 0,
+      crayoJobs: Number(rawSys?.telemetry?.crayoJobs ?? 0) || 0,
+      cacheHits: Number(rawSys?.telemetry?.cacheHits ?? 0) || 0,
+    },
+  };
+
+  const rawUsers = Array.isArray(parsed.users) ? parsed.users : [];
+  const users = rawUsers
+    .filter(
+      (u): u is User =>
+        Boolean(u && typeof u === 'object' && typeof u.id === 'string' && u.id.trim())
+    )
+    .map((u) => ({
+      ...u,
+      isModerator: Boolean(u.isModerator),
+      channelKits: Array.isArray(u.channelKits) ? u.channelKits : [],
+      remixBlueprints: Array.isArray(u.remixBlueprints) ? u.remixBlueprints : [],
+      totalSpentCredits:
+        typeof u.totalSpentCredits === 'number' && Number.isFinite(u.totalSpentCredits)
+          ? u.totalSpentCredits
+          : 0,
+    }));
+
+  const rawLedger = Array.isArray(parsed.creditLedger)
+    ? parsed.creditLedger
+    : Array.isArray(parsed.ledger)
+    ? parsed.ledger
+    : [];
+  const rawTrackedClips = Array.isArray(parsed.publishedClips)
+    ? parsed.publishedClips
+    : Array.isArray(parsed.trackedClips)
+    ? parsed.trackedClips
+    : [];
+
+  return {
+    users,
+    systemConfig,
+    campaigns,
+    remixJobs: Array.isArray(parsed.remixJobs) ? parsed.remixJobs : [],
+    activities: Array.isArray(parsed.activities) ? parsed.activities : [],
+    creditLedger: rawLedger,
+    publishedClips: rawTrackedClips,
+    topVideosBySlug,
+  };
+}
+
+function readDbFromDisk(dbPath = resolveDbPath()): ClipfyDatabase {
+  ensureLocalDataDirs();
+  if (!fs.existsSync(dbPath)) {
+    const initial = defaultDb();
+    fs.writeFileSync(dbPath, JSON.stringify(initial, null, 2), 'utf8');
+    return initial;
+  }
+  try {
+    const raw = fs.readFileSync(dbPath, 'utf8');
+    return normalizeLoadedDb(JSON.parse(raw));
+  } catch (err) {
+    console.error('Failed to read clipfy-db.json:', err instanceof Error ? err.message : err);
+    return defaultDb();
+  }
+}
+
+function writeDbAtomicallyToDisk(db: ClipfyDatabase, dbPath = resolveDbPath()): void {
+  ensureLocalDataDirs();
+  const tmpPath = `${dbPath}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify(db, null, 2), 'utf8');
+  fs.renameSync(tmpPath, dbPath);
+}
+
+function createSdkSupabaseStateClient(url: string, serviceKey: string): SupabaseStateClient {
+  const client: SupabaseClient = createClient(url, serviceKey, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+    },
+  });
+
+  return {
+    async loadState(rowId: string) {
+      const { data, error } = await client
+        .from('clipfy_state')
+        .select('id, data, updated_at')
+        .eq('id', rowId)
+        .maybeSingle();
+
+      if (error) {
+        return { data: null, error: error.message };
+      }
+      if (!data || !data.data) {
+        return { data: null };
+      }
+      return { data: data.data as Partial<ClipfyDatabase> };
+    },
+    async saveState(rowId: string, payload: ClipfyDatabase, updatedAtIso: string) {
+      const { error } = await client.from('clipfy_state').upsert(
+        {
+          id: rowId,
+          data: payload,
+          updated_at: updatedAtIso,
+        },
+        { onConflict: 'id' }
+      );
+      return error ? { error: error.message } : {};
+    },
+  };
+}
+
+export interface StorageControllerOptions {
+  supabaseClient?: SupabaseStateClient | null;
+  debounceMs?: number;
+  dbPath?: string;
+  forceMode?: StorageBackendMode;
+  logger?: Pick<Console, 'log' | 'error'>;
+}
+
+export function createDbController(options: StorageControllerOptions = {}) {
+  const logger = options.logger ?? console;
+  const debounceMs = options.debounceMs ?? SUPABASE_WRITE_DEBOUNCE_MS;
+
+  let activeMode: StorageBackendMode = 'local_json';
+  let activeSupabase: SupabaseStateClient | null = null;
+  let memoryCache: ClipfyDatabase | null = null;
+  let initialized = false;
+  let fallbackLogged = false;
+  let cachedCwd = process.cwd();
+  let dbRevision = 0;
+  let persistedRevision = 0;
+  let mutationQueue: Promise<void> = Promise.resolve();
+  let flushQueue: Promise<void> = Promise.resolve();
+  let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  let initPromise: Promise<void> | null = null;
+
+  function resolveTargetPath(): string {
+    return options.dbPath ?? resolveDbPath();
+  }
+
+  function resolveConfiguredMode(): {
+    mode: StorageBackendMode;
+    url?: string;
+    key?: string;
+  } {
+    if (options.forceMode === 'supabase' && options.supabaseClient) {
+      return { mode: 'supabase' };
+    }
+    if (options.forceMode === 'local_json') {
+      return { mode: 'local_json' };
+    }
+    const url = process.env.SUPABASE_URL?.trim();
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+    if (url && key) {
+      return { mode: 'supabase', url, key };
+    }
+    return { mode: 'local_json' };
+  }
+
+  function ensureLocalHydrated(): ClipfyDatabase {
+    const cwdChanged = !options.dbPath && process.cwd() !== cachedCwd;
+    if (!memoryCache || cwdChanged) {
+      cachedCwd = process.cwd();
+      memoryCache = readDbFromDisk(resolveTargetPath());
+      if (!fallbackLogged) {
+        logger.log('[DB] Running in local JSON fallback mode');
+        fallbackLogged = true;
+      }
+      initialized = true;
+    }
+    return memoryCache;
+  }
+
+  async function persistSupabaseRevision(): Promise<void> {
+    if (activeMode !== 'supabase' || !activeSupabase || !memoryCache) return;
+
+    while (persistedRevision < dbRevision) {
+      const targetRevision = dbRevision;
+      const snapshotPayload = structuredClone(memoryCache);
+      const result = await activeSupabase.saveState(
+        CLIPFY_STATE_ROW_ID,
+        snapshotPayload,
+        new Date().toISOString()
+      );
+      if (result.error) {
+        logger.error('[DB] Supabase clipfy_state upsert failed:', result.error);
+        break;
+      }
+      persistedRevision = Math.max(persistedRevision, targetRevision);
+    }
+  }
+
+  function scheduleSupabaseFlush(): void {
+    if (debounceTimer) {
+      clearTimeout(debounceTimer);
+      debounceTimer = null;
+    }
+    debounceTimer = setTimeout(() => {
+      debounceTimer = null;
+      flushQueue = flushQueue.then(persistSupabaseRevision, persistSupabaseRevision);
+    }, debounceMs);
+    if (typeof debounceTimer.unref === 'function') {
+      debounceTimer.unref();
+    }
+  }
+
+  async function initDb(): Promise<void> {
+    if (initPromise) return initPromise;
+
+    initPromise = (async () => {
+      const config = resolveConfiguredMode();
+
+      if (config.mode === 'supabase') {
+        activeSupabase =
+          options.supabaseClient ??
+          createSdkSupabaseStateClient(config.url!, config.key!);
+
+        const loaded = await activeSupabase.loadState(CLIPFY_STATE_ROW_ID);
+        if (loaded.error) {
+          logger.error(
+            `[DB] Supabase clipfy_state read error (${loaded.error}) — falling back to local JSON`
+          );
+          activeMode = 'local_json';
+          activeSupabase = null;
+          ensureLocalHydrated();
+          return;
+        }
+
+        activeMode = 'supabase';
+        if (loaded.data) {
+          memoryCache = normalizeLoadedDb(loaded.data);
+        } else {
+          const targetPath = resolveTargetPath();
+          const initialSeed = fs.existsSync(targetPath)
+            ? readDbFromDisk(targetPath)
+            : defaultDb();
+          memoryCache = initialSeed;
+          const seedSave = await activeSupabase.saveState(
+            CLIPFY_STATE_ROW_ID,
+            structuredClone(memoryCache),
+            new Date().toISOString()
+          );
+          if (seedSave.error) {
+            logger.error('[DB] Supabase initial seed failed:', seedSave.error);
+          }
+        }
+        initialized = true;
+        logger.log('[DB] Connected to Supabase Postgres (clipfy_state)');
+        return;
+      }
+
+      activeMode = 'local_json';
+      activeSupabase = null;
+      ensureLocalHydrated();
+    })();
+
+    try {
+      await initPromise;
+    } finally {
+      initPromise = null;
+    }
+  }
+
+  function getDbSnapshot(): ClipfyDatabase {
+    if (activeMode === 'supabase' && memoryCache) {
+      return memoryCache;
+    }
+    return ensureLocalHydrated();
+  }
+
+  async function mutateDb<T>(
+    mutator: (db: ClipfyDatabase) => Promise<T> | T
+  ): Promise<T> {
+    let result!: T;
+    const run = async () => {
+      if (!initialized && resolveConfiguredMode().mode === 'supabase') {
+        await initDb();
+      }
+      const base =
+        activeMode === 'supabase' && memoryCache
+          ? memoryCache
+          : ensureLocalHydrated();
+
+      const draft = structuredClone(base);
+      result = await mutator(draft);
+      memoryCache = draft;
+      dbRevision += 1;
+
+      if (activeMode === 'supabase' && activeSupabase) {
+        scheduleSupabaseFlush();
+      } else {
+        writeDbAtomicallyToDisk(draft, resolveTargetPath());
+        persistedRevision = dbRevision;
+      }
+    };
+
+    mutationQueue = mutationQueue.then(run, run);
+    await mutationQueue;
+    return result;
+  }
+
+  async function flushDbWrites(): Promise<void> {
+    await mutationQueue;
+    if (debounceTimer) {
+      clearTimeout(debounceTimer);
+      debounceTimer = null;
+    }
+    if (activeMode === 'supabase' && activeSupabase) {
+      flushQueue = flushQueue.then(persistSupabaseRevision, persistSupabaseRevision);
+      await flushQueue;
+    }
+  }
+
+  function getStorageMode(): StorageBackendMode {
+    return activeMode;
+  }
+
+  return {
+    initDb,
+    getDbSnapshot,
+    mutateDb,
+    flushDbWrites,
+    getStorageMode,
+  };
+}
+
+const defaultController = createDbController();
+
+export const initDb = defaultController.initDb;
+export const getDbSnapshot = defaultController.getDbSnapshot;
+export const mutateDb = defaultController.mutateDb;
+export const flushDbWrites = defaultController.flushDbWrites;
+export const getStorageMode = defaultController.getStorageMode;
+
+export const DEFAULT_REMIX_DEFAULTS = {
+  aspectRatio: '9:16' as const,
+  captionStyle: 'bold_hormozi' as const,
+  autoIncludeMandatoryHashtags: true,
+  autoIncludeRequiredCaption: true,
+};
+
+const DEFAULT_ADMIN_EMAIL = 'orcunkaan@gmail.com';
+const DEFAULT_ADMIN_PASSWORD_SCRYPT_HASH =
+  '8f7fed2a1062d7db44dac7ea286698f7:0f041a2aa68c67f753fec46afa21271895ce1376b64f6c56bbccac7916b6ea5dbcebf2956bc4b51012e259a2eee02de2d1c45b2a71ec26faf95655025bc887f4';
+
+export function getConfiguredAdminEmail(): string {
+  const fromEnv = process.env.ADMIN_EMAIL?.trim().toLowerCase();
+  return fromEnv && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(fromEnv)
+    ? fromEnv
+    : DEFAULT_ADMIN_EMAIL;
+}
+
+export function ensureDefaultAdminUserInDraft(db: ClipfyDatabase): boolean {
+  const adminEmail = getConfiguredAdminEmail();
+  const envPassword = process.env.ADMIN_PASSWORD?.trim();
+  const existing = db.users.find((u) => u.email.toLowerCase() === adminEmail);
+
+  if (existing) {
+    let changed = false;
+    if (!existing.is_admin) {
+      existing.is_admin = true;
+      changed = true;
+    }
+    if (!existing.passwordHash) {
+      existing.passwordHash = envPassword
+        ? hashPassword(envPassword)
+        : DEFAULT_ADMIN_PASSWORD_SCRYPT_HASH;
+      changed = true;
+    } else if (envPassword) {
+      existing.passwordHash = hashPassword(envPassword);
+      changed = true;
+    }
+    return changed;
+  }
+
+  const adminUser: User = {
+    id: `usr_admin_${stableUrlHash(adminEmail)}`,
+    email: adminEmail,
+    name: adminEmail === DEFAULT_ADMIN_EMAIL ? 'Orcun Kaan' : 'Workspace Admin',
+    passwordHash: envPassword
+      ? hashPassword(envPassword)
+      : DEFAULT_ADMIN_PASSWORD_SCRYPT_HASH,
+    is_admin: true,
+    isModerator: false,
+    credits: 500,
+    totalSpentCredits: 0,
+    personalCrStatus: 'not_connected',
+    remixDefaults: { ...DEFAULT_REMIX_DEFAULTS },
+    channelKits: [],
+    remixBlueprints: [],
+    createdAt: new Date().toISOString(),
+  };
+
+  db.users.push(adminUser);
+  if (db.campaigns.length === 0) {
+    seedStarterWorkspaceForUser(db, adminUser.id);
+  }
+  appendActivity(db, {
+    userId: adminUser.id,
+    type: 'admin_adjustment',
+    title: 'Primary Admin Account Provisioned',
+    detail: `Configured administrator access for ${adminEmail}.`,
+    creditsDelta: adminUser.credits,
+  });
+  appendCreditLedger(db, {
+    userId: adminUser.id,
+    delta: adminUser.credits,
+    reason: 'Initial administrator workspace credit balance',
+  });
+  return true;
+}
+
+export async function ensureDefaultAdminAccount(): Promise<void> {
+  await mutateDb((db) => {
+    ensureDefaultAdminUserInDraft(db);
+  });
+}
+
+export function toPublicUser(user: User): PublicUser {
+  if (!user || typeof user.id !== 'string' || !user.id.trim()) {
+    throw new Error('User record is missing a valid id.');
+  }
+  const {
+    passwordHash: _ph,
+    personalCrCookiesEncrypted: _cr,
+    crayoApiKeyEncrypted: _ck,
+    ...rest
+  } = user;
+  return {
+    ...rest,
+    credits: typeof rest.credits === 'number' && Number.isFinite(rest.credits) ? rest.credits : 0,
+    is_admin: Boolean(rest.is_admin),
+    isModerator: Boolean(rest.isModerator),
+    totalSpentCredits:
+      typeof rest.totalSpentCredits === 'number' && Number.isFinite(rest.totalSpentCredits)
+        ? rest.totalSpentCredits
+        : 0,
+    channelKits: Array.isArray(rest.channelKits) ? rest.channelKits : [],
+    remixBlueprints: Array.isArray(rest.remixBlueprints) ? rest.remixBlueprints : [],
+    personalCrStatus: rest.personalCrStatus || 'not_connected',
+    remixDefaults: {
+      ...DEFAULT_REMIX_DEFAULTS,
+      ...(rest.remixDefaults && typeof rest.remixDefaults === 'object'
+        ? rest.remixDefaults
+        : {}),
+    },
+  };
+}
+
+export function toPublicBotSession(entry: BotSessionEntry): PublicBotSessionEntry {
+  const { cookiesEncrypted: _enc, ...rest } = entry;
+  return rest;
+}
+
+export function appendActivity(
+  db: ClipfyDatabase,
+  entry: Omit<ActivityItem, 'id' | 'createdAt'>
+): ActivityItem {
+  const item: ActivityItem = {
+    ...entry,
+    id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    createdAt: new Date().toISOString(),
+  };
+  db.activities.unshift(item);
+  if (db.activities.length > 250) {
+    db.activities = db.activities.slice(0, 250);
+  }
+  return item;
+}
+
+export function appendCreditLedger(
+  db: ClipfyDatabase,
+  entry: Omit<CreditLedgerEntry, 'id' | 'createdAt'>
+): CreditLedgerEntry {
+  if (!Array.isArray(db.creditLedger)) {
+    db.creditLedger = [];
+  }
+  const item: CreditLedgerEntry = {
+    ...entry,
+    id: `led_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    createdAt: new Date().toISOString(),
+  };
+  db.creditLedger.unshift(item);
+  if (db.creditLedger.length > 1000) {
+    db.creditLedger = db.creditLedger.slice(0, 1000);
+  }
+  return item;
+}
+
+export function seedStarterWorkspaceForUser(db: ClipfyDatabase, userId: string): void {
+  const existingUserCampaigns = db.campaigns.filter((c) => c.userId === userId);
+  if (existingUserCampaigns.length > 0) return;
+
+  const now = new Date().toISOString();
+
+  // Campaign 1: AI-Banned Comedy Podcast Clipping Campaign
+  const camp1Id = `camp_${userId.slice(0, 8)}_segura`;
+  const camp1Rules: Campaign['rules'] = {
+    aiBanned: true,
+    aiBanReasons: [
+      'Original Creator Footage Required (No AI Video or Generative AI Avatars)',
+    ],
+    mandatoryHashtags: ['#TomSegura', '#Preposterous'],
+    requiredPhrases: [
+      {
+        text: 'Watch the full special on Netflix',
+        source: 'Google Doc',
+        docUrl: 'https://docs.google.com/document/d/1ClipfyBriefSeguraDemo/edit',
+      },
+    ],
+    requiredBioUrls: [
+      {
+        url: 'https://tomsegura.com/special',
+        source: 'Campaign page (after join)',
+      },
+    ],
+    contentRules: [
+      {
+        text: 'Must be vertical 9:16 with bold readable captions and clean audio.',
+        source: 'Google Doc',
+        docUrl: 'https://docs.google.com/document/d/1ClipfyBriefSeguraDemo/edit',
+      },
+      {
+        text: 'Minimum 18 seconds and maximum 60 seconds runtime per clip.',
+        source: 'Google Doc',
+        docUrl: 'https://docs.google.com/document/d/1ClipfyBriefSeguraDemo/edit',
+      },
+    ],
+    prohibitedContent: [
+      {
+        text: 'No generative AI video, deepfake voiceovers, or AI-synthesized reaction faces.',
+        source: 'Google Doc',
+        docUrl: 'https://docs.google.com/document/d/1ClipfyBriefSeguraDemo/edit',
+      },
+      {
+        text: 'Do not include slurs or gambling watermarks ("stake", "roobet").',
+        source: 'Campaign page (after join)',
+      },
+    ],
+    otherRequirements: [
+      {
+        text: 'Target US/UK/CA English-speaking comedy audiences.',
+        source: 'Campaign page (after join)',
+      },
+    ],
+    minClipSeconds: 18,
+    maxClipSeconds: 60,
+    audienceGeoRequirement: 'US / UK / CA',
+  };
+
+  const camp1RawVideos = [
+    {
+      id: `vid_${camp1Id}_1`,
+      campaignId: camp1Id,
+      platform: 'YouTube Shorts' as const,
+      authorHandle: '@ComedyVaultClips',
+      videoUrl: 'https://www.youtube.com/shorts/dQw4w9WgXcQ',
+      caption: 'Tom Segura loses it talking about airport luggage fees — Watch the full special on Netflix #TomSegura #Preposterous',
+      hashtags: ['#TomSegura', '#Preposterous'],
+      publishedAt: '2026-11-18T14:30:00Z',
+      views: 684200,
+      likes: 49200,
+      comments: 1420,
+    },
+    {
+      id: `vid_${camp1Id}_2`,
+      campaignId: camp1Id,
+      platform: 'TikTok' as const,
+      authorHandle: '@standupdaily.tv',
+      videoUrl: 'https://www.tiktok.com/@standupdaily.tv/video/743901223344',
+      caption: 'When your friend exaggerates every story — Watch the full special on Netflix #TomSegura #Preposterous',
+      hashtags: ['#TomSegura', '#Preposterous'],
+      publishedAt: '2026-11-20T18:10:00Z',
+      views: 512900,
+      likes: 41800,
+      comments: 980,
+    },
+    {
+      id: `vid_${camp1Id}_3`,
+      campaignId: camp1Id,
+      platform: 'Instagram Reels' as const,
+      authorHandle: '@micdropmoments',
+      videoUrl: 'https://www.instagram.com/reel/DC9xYzAb123/',
+      caption: 'Tom Segura crowd work gone sideways #TomSegura',
+      hashtags: ['#TomSegura'],
+      publishedAt: '2026-11-22T09:15:00Z',
+      views: 348500,
+      likes: 22100,
+      comments: 615,
+    },
+    {
+      id: `vid_${camp1Id}_4`,
+      campaignId: camp1Id,
+      platform: 'YouTube Shorts' as const,
+      authorHandle: '@podcasthighlights',
+      videoUrl: 'https://www.youtube.com/shorts/9bZkp7q19f0',
+      caption: 'This 30 second bit had the whole theater crying — Watch the full special on Netflix #TomSegura #Preposterous',
+      hashtags: ['#TomSegura', '#Preposterous'],
+      publishedAt: '2026-11-24T21:00:00Z',
+      views: 289400,
+      likes: 19400,
+      comments: 410,
+    },
+    {
+      id: `vid_${camp1Id}_5`,
+      campaignId: camp1Id,
+      platform: 'TikTok' as const,
+      authorHandle: '@late_night_cuts',
+      videoUrl: 'https://www.tiktok.com/@late_night_cuts/video/743911889900',
+      caption: 'Never tell Tom Segura about your diet — Watch the full special on Netflix #TomSegura #Preposterous',
+      hashtags: ['#TomSegura', '#Preposterous'],
+      publishedAt: '2026-11-25T16:40:00Z',
+      views: 214700,
+      likes: 16200,
+      comments: 350,
+    },
+  ];
+
+  const camp1Verified = verifyAndRankVideos(camp1RawVideos, camp1Rules, '2026-11-10', false);
+  const camp1Budget = 6800;
+  const camp1BudgetPct = 68;
+  const camp1Cpm = 2.0;
+  const camp1MaxPayout = 1000;
+
+  const camp1: Campaign = {
+    id: camp1Id,
+    userId,
+    crCampaignId: 'tom-segura-preposterous',
+    campaignSlug: 'tom-segura-preposterous',
+    url: 'https://contentrewards.com/c/campaigns/tom-segura-preposterous',
+    title: 'Tom Segura — Preposterous Clips Bounty',
+    summary:
+      'Clip high-retention standup and podcast moments from Tom Segura’s Preposterous special. Original creator footage only with Netflix CTA and mandatory hashtags.',
+    status: 'done',
+    startDate: '2026-11-10',
+    startDateIsApprox: false,
+    endDate: '2026-12-30',
+    materialsLocked: false,
+    diagnostics: [
+      'Unlocked campaign materials via Read-Only brief + Google Doc export',
+      'Extracted 2 mandatory hashtags and Netflix CTA from brief document',
+      'Evaluated top 5 viral competitor clips sorted by descending views',
+    ],
+    rules: camp1Rules,
+    materials: [
+      {
+        id: 'mat_segura_doc',
+        type: 'Doc',
+        label: 'Official Preposterous Clipping Brief',
+        url: 'https://docs.google.com/document/d/1ClipfyBriefSeguraDemo/edit',
+        source: 'Campaign page (after join)',
+        docReadStatus: 'read',
+        docCharCount: 2840,
+      },
+      {
+        id: 'mat_segura_drive',
+        type: 'Video',
+        label: 'Google Drive Raw Standup Cuts (4K)',
+        url: 'https://drive.google.com/drive/folders/1SeguraRawClips',
+        source: 'Campaign page (after join)',
+      },
+      {
+        id: 'mat_segura_tt',
+        type: 'Example Account',
+        label: '@standupdaily.tv (TikTok)',
+        url: 'https://www.tiktok.com/@standupdaily.tv',
+        source: 'Google Doc',
+      },
+      {
+        id: 'mat_segura_yt',
+        type: 'Example Channel',
+        label: '@ComedyVaultClips (YouTube)',
+        url: 'https://www.youtube.com/@ComedyVaultClips',
+        source: 'Google Doc',
+      },
+    ],
+    platformStats: camp1Verified.platformStats,
+    videos: camp1Verified.videos,
+    topVideos: camp1Verified.videos,
+    kpis: camp1Verified.kpis,
+    budgetRemaining: camp1Budget,
+    budgetRemainingPercent: camp1BudgetPct,
+    cpmRate: camp1Cpm,
+    maxPayoutPerClip: camp1MaxPayout,
+    viewsToBeatTop5: camp1Verified.kpis.viewsToBeat5th,
+    opportunityScore: calculateCampaignOpportunityScore({
+      budgetRemaining: camp1Budget,
+      budgetRemainingPercent: camp1BudgetPct,
+      cpmRate: camp1Cpm,
+      viewsToBeatTop5: camp1Verified.kpis.viewsToBeat5th,
+      aiBanned: camp1Rules.aiBanned,
+    }),
+    cachedAt: now,
+    updatedAt: now,
+  };
+
+  // Campaign 2: Hashtag-less Gaming Campaign (AI Remix Allowed)
+  const camp2Id = `camp_${userId.slice(0, 8)}_foltyn`;
+  const camp2Rules: Campaign['rules'] = {
+    aiBanned: false,
+    aiBanReasons: [],
+    mandatoryHashtags: [],
+    requiredPhrases: [],
+    requiredBioUrls: [],
+    contentRules: [
+      {
+        text: 'Focus on Foltyn GTA 6 trailer breakdowns, reactions, and high-energy gaming hooks.',
+        source: 'Campaign page',
+      },
+      {
+        text: 'Clip duration between 15s and 55s with dynamic animated subtitles.',
+        source: 'Campaign page',
+      },
+    ],
+    prohibitedContent: [
+      {
+        text: 'No static unedited re-uploads or watermarked competitor logos ("capcut watermark").',
+        source: 'Campaign page',
+      },
+    ],
+    otherRequirements: [],
+    minClipSeconds: 15,
+    maxClipSeconds: 55,
+  };
+
+  const camp2RawVideos = [
+    {
+      id: `vid_${camp2Id}_1`,
+      campaignId: camp2Id,
+      platform: 'YouTube Shorts' as const,
+      authorHandle: '@FoltynClipsHD',
+      videoUrl: 'https://www.youtube.com/shorts/3JZ_D3ELwOQ',
+      caption: 'Foltyn reacts to hidden GTA 6 map details you missed!',
+      hashtags: ['#GTA6', '#Foltyn'],
+      publishedAt: '2026-11-24T12:00:00Z',
+      views: 492000,
+      likes: 38100,
+      comments: 890,
+    },
+    {
+      id: `vid_${camp2Id}_2`,
+      campaignId: camp2Id,
+      platform: 'TikTok' as const,
+      authorHandle: '@gta6insiderclips',
+      videoUrl: 'https://www.tiktok.com/@gta6insiderclips/video/743955443322',
+      caption: 'Foltyn breaks down the Vice City leak frame by frame',
+      hashtags: ['#GTA6'],
+      publishedAt: '2026-11-26T15:20:00Z',
+      views: 318400,
+      likes: 24900,
+      comments: 540,
+    },
+    {
+      id: `vid_${camp2Id}_3`,
+      campaignId: camp2Id,
+      platform: 'Instagram Reels' as const,
+      authorHandle: '@gamingcliphub',
+      videoUrl: 'https://www.instagram.com/reel/DD12AbCdEf/',
+      caption: 'Foltyn losing his mind over GTA 6 physics engine',
+      hashtags: ['#gaming'],
+      publishedAt: '2026-11-27T19:45:00Z',
+      views: 194000,
+      likes: 12700,
+      comments: 210,
+    },
+  ];
+
+  const camp2Verified = verifyAndRankVideos(camp2RawVideos, camp2Rules, '2026-11-15', true);
+  const camp2Budget = 4200;
+  const camp2BudgetPct = 84;
+  const camp2Cpm = 2.5;
+  const camp2MaxPayout = 750;
+
+  const camp2: Campaign = {
+    id: camp2Id,
+    userId,
+    crCampaignId: 'gta-6-x-foltyn',
+    campaignSlug: 'gta-6-x-foltyn',
+    url: 'https://contentrewards.com/c/campaigns/gta-6-x-foltyn',
+    title: 'GTA 6 x Foltyn Creator Clips',
+    summary:
+      'Hashtag-less gaming discovery campaign featuring Foltyn GTA 6 reactions and commentary. AI captions, hooks, and Crayo remixes permitted.',
+    status: 'done',
+    startDate: '2026-11-15',
+    startDateIsApprox: true,
+    materialsLocked: false,
+    diagnostics: [
+      'No mandatory hashtags declared — automatically built keyword queries ("Foltyn GTA 6", "Foltyn")',
+      'Evaluated 3 platforms ranked by descending views',
+    ],
+    rules: camp2Rules,
+    materials: [
+      {
+        id: 'mat_foltyn_yt',
+        type: 'Example Channel',
+        label: '@FoltynClipsHD (YouTube)',
+        url: 'https://www.youtube.com/@FoltynClipsHD',
+        source: 'Campaign page',
+      },
+      {
+        id: 'mat_foltyn_dropbox',
+        type: 'Video',
+        label: 'Dropbox B-Roll & Stream VoDs',
+        url: 'https://www.dropbox.com/sh/foltyngta6/vods',
+        source: 'Campaign page',
+      },
+    ],
+    platformStats: camp2Verified.platformStats,
+    videos: camp2Verified.videos,
+    topVideos: camp2Verified.videos,
+    kpis: camp2Verified.kpis,
+    budgetRemaining: camp2Budget,
+    budgetRemainingPercent: camp2BudgetPct,
+    cpmRate: camp2Cpm,
+    maxPayoutPerClip: camp2MaxPayout,
+    viewsToBeatTop5: camp2Verified.kpis.viewsToBeat5th,
+    opportunityScore: calculateCampaignOpportunityScore({
+      budgetRemaining: camp2Budget,
+      budgetRemainingPercent: camp2BudgetPct,
+      cpmRate: camp2Cpm,
+      viewsToBeatTop5: camp2Verified.kpis.viewsToBeat5th,
+      aiBanned: camp2Rules.aiBanned,
+    }),
+    cachedAt: now,
+    updatedAt: now,
+  };
+
+  db.campaigns.push(camp1, camp2);
+  if (!db.topVideosBySlug) db.topVideosBySlug = {};
+  db.topVideosBySlug['tom-segura-preposterous'] = camp1Verified.videos;
+  db.topVideosBySlug['gta-6-x-foltyn'] = camp2Verified.videos;
+
+  appendActivity(db, {
+    userId,
+    type: 'video_scan',
+    title: 'Workspace Initialized with Reference Campaigns',
+    detail: 'Loaded Tom Segura — Preposterous and GTA 6 x Foltyn campaign briefs for immediate auditing.',
+    creditsDelta: 0,
+  });
+}
