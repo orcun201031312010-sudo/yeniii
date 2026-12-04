@@ -3,7 +3,11 @@ import type {
   AdminAuditFeedItem,
   AdminOverview,
   Campaign,
+  CampaignRules,
+  CaptionVariationItem,
   ChannelKit,
+  ClipperDNA,
+  ConnectedYouTubeChannel,
   CookieHealthCheckResult,
   CreditLedgerEntry,
   FeaturedCampaignItem,
@@ -26,9 +30,11 @@ import type {
   RemixBlueprint,
   RemixDefaults,
   RemixJob,
+  SocialThemePage,
   SupportChatMessage,
   SupportThread,
   UserNotification,
+  WinnerXRayResult,
   WorkspaceMetaPayload,
   YouTubeTimestampsResult,
 } from '../../shared/types';
@@ -95,7 +101,15 @@ async function apiRequest<T>(
   }
 
   if (!resp.ok) {
-    throw new Error(data?.error || `Request failed with HTTP ${resp.status}`);
+    const err = new Error(
+      data?.error || `Request failed with HTTP ${resp.status}`
+    ) as Error & { status?: number; code?: string };
+    err.status = resp.status;
+    const maybeCode = (data as { code?: unknown } | null)?.code;
+    if (typeof maybeCode === 'string') {
+      err.code = maybeCode;
+    }
+    throw err;
   }
   if (!data || typeof data !== 'object') {
     throw new Error('Server returned an unexpected non-JSON response.');
@@ -120,11 +134,33 @@ export interface TrackerClipItem extends PublishedClip {
   budgetBurnWarning?: boolean;
 }
 
+export interface PlatformEarningsBreakdownItem {
+  platform: 'tiktok' | 'youtube' | 'instagram';
+  label: string;
+  earnings: number;
+  views: number;
+  clipCount: number;
+  sharePercent: number;
+}
+
 export interface TrackerPayload {
   clips: TrackerClipItem[];
   totalEstimatedEarnings: number;
   totalViews: number;
   hasLowBudgetWarning: boolean;
+  monthlyGoalUsd?: number;
+  verifiedPaidTotal?: number;
+  approvedTotal?: number;
+  pendingReviewTotal?: number;
+  approvedPendingTotal?: number;
+  progressPercent?: number;
+  pipelineProgressPercent?: number;
+  platformBreakdown?: PlatformEarningsBreakdownItem[];
+}
+
+export interface SyncYouTubeClipsResponse extends TrackerPayload {
+  syncedCount: number;
+  autoImportedCount: number;
 }
 
 export interface HookVariationResponse {
@@ -187,7 +223,7 @@ export const api = {
   },
 
   getPublicAuditFeed: () =>
-    apiRequest<{ feed: PublicAuditFeedItem[] }>('/api/public/audit-feed'),
+    apiRequest<{ feed: PublicAuditFeedItem[]; foundingSpotsClaimed?: number }>('/api/public/audit-feed'),
   listCampaigns: () => apiRequest<{ campaigns: Campaign[] }>('/api/campaigns'),
   getWorkspaceMeta: () =>
     apiRequest<WorkspaceMetaPayload>('/api/campaigns/workspace-meta'),
@@ -231,7 +267,11 @@ export const api = {
     id: string,
     payload: { customAngle?: string; focusVideoUrl?: string; forceRefresh?: boolean }
   ) =>
-    apiRequest<{ studio: HookAndBlueprintStudioResult; cached?: boolean }>(
+    apiRequest<{
+      studio: HookAndBlueprintStudioResult;
+      cached?: boolean;
+      tailoredToDna?: boolean;
+    }>(
       `/api/campaigns/${id}/hook-studio`,
       {
         method: 'POST',
@@ -526,9 +566,122 @@ export const api = {
     }),
   syncTrackerClips: () =>
     apiRequest<TrackerPayload>('/api/tracker/sync', { method: 'POST' }),
+  syncYouTubeClips: (payload?: {
+    autoImportMatched?: boolean;
+    campaignId?: string;
+    refreshChannels?: boolean;
+  }) =>
+    apiRequest<SyncYouTubeClipsResponse>('/api/clips/sync-youtube', {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    }),
   deleteTrackerClip: (id: string) =>
     apiRequest<TrackerPayload>(`/api/tracker/clips/${id}`, {
       method: 'DELETE',
+    }),
+  updateMonthlyGoal: (monthlyGoalUsd: number) =>
+    apiRequest<TrackerPayload & { user?: PublicUser }>('/api/tracker/goal', {
+      method: 'PUT',
+      body: JSON.stringify({ monthlyGoalUsd }),
+    }),
+  buildClipperDna: () =>
+    apiRequest<{ clipperDna: ClipperDNA; user: PublicUser }>('/api/clipper-dna', {
+      method: 'POST',
+    }),
+
+  // Connected YouTube Channels, Theme Pages & Anti-Shadowban Caption Spinner
+  getChannels: () =>
+    apiRequest<{
+      connectedYouTubeChannels: ConnectedYouTubeChannel[];
+      socialThemePages: SocialThemePage[];
+      hasYoutubeKey: boolean;
+    }>('/api/channels'),
+  connectYouTubeChannel: (handleOrUrl: string) =>
+    apiRequest<{
+      channel: ConnectedYouTubeChannel;
+      connectedYouTubeChannels: ConnectedYouTubeChannel[];
+      user: PublicUser;
+    }>('/api/channels/connect-youtube', {
+      method: 'POST',
+      body: JSON.stringify({ handleOrUrl }),
+    }),
+  syncYouTubeChannel: (channelId: string) =>
+    apiRequest<{
+      channel: ConnectedYouTubeChannel;
+      connectedYouTubeChannels: ConnectedYouTubeChannel[];
+      user: PublicUser;
+    }>(`/api/channels/youtube/${encodeURIComponent(channelId)}/sync`, {
+      method: 'POST',
+    }),
+  disconnectYouTubeChannel: (channelId: string) =>
+    apiRequest<{
+      connectedYouTubeChannels: ConnectedYouTubeChannel[];
+      user: PublicUser;
+    }>(`/api/channels/youtube/${encodeURIComponent(channelId)}`, {
+      method: 'DELETE',
+    }),
+  addSocialThemePage: (payload: {
+    platform: 'tiktok' | 'instagram' | 'youtube';
+    handle: string;
+    name?: string;
+    bioUrl?: string;
+  }) =>
+    apiRequest<{
+      page: SocialThemePage;
+      socialThemePages: SocialThemePage[];
+      user: PublicUser;
+    }>('/api/channels/pages', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  toggleThemePagePosted: (id: string, campaignId: string) =>
+    apiRequest<{
+      page: SocialThemePage;
+      posted: boolean;
+      socialThemePages: SocialThemePage[];
+      user: PublicUser;
+    }>(`/api/channels/pages/${encodeURIComponent(id)}/toggle-posted`, {
+      method: 'PATCH',
+      body: JSON.stringify({ campaignId }),
+    }),
+  deleteSocialThemePage: (id: string) =>
+    apiRequest<{
+      socialThemePages: SocialThemePage[];
+      user: PublicUser;
+    }>(`/api/channels/pages/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  generateCaptionVariations: (payload: {
+    campaignId?: string;
+    baseCaption?: string;
+    platform?: string;
+  }) =>
+    apiRequest<{ variations: CaptionVariationItem[]; modelUsed: string }>(
+      '/api/caption-variations',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+  reverseEngineerClip: (payload: {
+    clipUrl: string;
+    clipTitle: string;
+    platform: string;
+    views: number;
+    viewsPerDay: number;
+    campaignId?: string;
+    campaignTitle?: string;
+    campaignRules?: Partial<CampaignRules>;
+  }) =>
+    apiRequest<{
+      result: WinnerXRayResult;
+      remainingDailyScans: number | null;
+      dailyLimit: number | null;
+      modelUsed: string;
+      user?: PublicUser;
+    }>('/api/reverse-engineer', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     }),
 
   // Advanced Admin Control Center
@@ -895,10 +1048,15 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  getSupportThread: (email?: string) =>
-    apiRequest<{ thread: SupportThread | null }>(
-      email ? `/api/support/my-thread?email=${encodeURIComponent(email)}` : '/api/support/my-thread'
-    ),
+  getSupportThread: (email?: string, options?: { peek?: boolean }) => {
+    const params = new URLSearchParams();
+    if (email) params.set('email', email);
+    if (options?.peek) params.set('peek', '1');
+    const qs = params.toString();
+    return apiRequest<{ thread: SupportThread | null }>(
+      qs ? `/api/support/my-thread?${qs}` : '/api/support/my-thread'
+    );
+  },
   sendSupportMessage: (payload: { email?: string; category?: string; text: string; name?: string }) =>
     apiRequest<{ thread: SupportThread }>('/api/support/messages', {
       method: 'POST',

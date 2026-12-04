@@ -81,7 +81,8 @@ supportRouter.get('/my-thread', async (req, res) => {
     res.json({ thread: null });
     return;
   }
-  if (thread.unreadByUser) {
+  const isPeeking = req.query.peek === '1' || req.query.peek === 'true' || req.query.markRead === 'false';
+  if (!isPeeking && thread.unreadByUser) {
     await mutateDb((dbDraft) => {
       const target = (dbDraft.supportThreads || []).find((t) => t.id === thread.id);
       if (target) {

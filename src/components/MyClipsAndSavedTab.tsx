@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Award,
   Bookmark,
+  Check,
   CheckSquare,
   Columns3,
   DollarSign,
@@ -12,18 +13,28 @@ import {
   Film,
   FolderKanban,
   Loader2,
+  Pencil,
   Pin,
   Plus,
   RefreshCw,
   Search,
   Square,
+  Target,
   Trash2,
   X,
+  Youtube,
 } from 'lucide-react';
-import type { Campaign, PublishedClipStatus } from '../../shared/types';
+import type {
+  Campaign,
+  PublicUser,
+  PublishedClipStatus,
+} from '../../shared/types';
 import {
   computeCampaignRulesCount,
   computeEnhancedOpportunityScore,
+  computeMonthlyPayoutSummary,
+  normalizeClipPayoutStage,
+  type NormalizedClipPayoutStage,
 } from '../../shared/engine';
 import { api, type TrackerPayload } from '../lib/api';
 import { CelebrationBurst } from './ui/CelebrationBurst';
@@ -32,19 +43,28 @@ import { useToast } from './ui/ToastStack';
 interface MyClipsAndSavedTabProps {
   campaigns: Campaign[];
   activeCampaign: Campaign | null;
+  user?: PublicUser | null;
+  hasConnectedYouTube?: boolean;
+  onUserUpdated?: (user: PublicUser) => void;
   onSelectCampaign: (campaign: Campaign) => void;
   onCampaignsChanged: (campaigns: Campaign[]) => void;
+  onTrackerUpdated?: (payload: TrackerPayload) => void;
 }
 
-const CLIP_STATUSES: PublishedClipStatus[] = [
-  'Drafting',
-  'Posted',
-  'Submitted',
+const PIPELINE_STAGES: NormalizedClipPayoutStage[] = [
+  'Pending Review',
+  'Approved',
   'Paid',
 ];
 
+function stripCsvEmojis(value: string): string {
+  return value
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, '')
+    .trim();
+}
+
 function csvCell(value: string | number | undefined): string {
-  const str = String(value ?? '');
+  const str = stripCsvEmojis(String(value ?? ''));
   if (/[",\n]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }
@@ -54,19 +74,33 @@ function csvCell(value: string | number | undefined): string {
 export function MyClipsAndSavedTab({
   campaigns,
   activeCampaign,
+  user,
+  hasConnectedYouTube = false,
+  onUserUpdated,
   onSelectCampaign,
   onCampaignsChanged,
+  onTrackerUpdated,
 }: MyClipsAndSavedTabProps) {
   const { pushToast } = useToast();
   const [tracker, setTracker] = useState<TrackerPayload | null>(null);
   const [loadingTracker, setLoadingTracker] = useState(true);
   const [syncing, setSyncing] = useState(false);
+  const [syncingYouTube, setSyncingYouTube] = useState(false);
+  const [autoImportMatched, setAutoImportMatched] = useState(true);
+
+  // Monthly Goal editing state
+  const [editingGoal, setEditingGoal] = useState(false);
+  const [goalDraft, setGoalDraft] = useState<string>(
+    String(user?.monthlyGoalUsd || 1500)
+  );
+  const [savingGoal, setSavingGoal] = useState(false);
 
   // Add clip form
   const [selectedCampaignId, setSelectedCampaignId] = useState<string>('');
   const [postUrl, setPostUrl] = useState('');
   const [initialViews, setInitialViews] = useState('0');
-  const [initialStatus, setInitialStatus] = useState<PublishedClipStatus>('Posted');
+  const [initialStatus, setInitialStatus] =
+    useState<PublishedClipStatus>('Pending Review');
   const [submittingClip, setSubmittingClip] = useState(false);
   const [addBurst, setAddBurst] = useState(false);
 
@@ -85,6 +119,7 @@ export function MyClipsAndSavedTab({
     try {
       const data = await api.listTrackerClips();
       setTracker(data);
+      onTrackerUpdated?.(data);
     } catch (err) {
       pushToast({
         kind: 'error',
@@ -94,11 +129,18 @@ export function MyClipsAndSavedTab({
     } finally {
       setLoadingTracker(false);
     }
-  }, [pushToast]);
+  }, [pushToast, onTrackerUpdated]);
 
   useEffect(() => {
     void loadTracker();
   }, [loadTracker]);
+
+  useEffect(() => {
+    const resolvedGoal = tracker?.monthlyGoalUsd ?? user?.monthlyGoalUsd;
+    if (typeof resolvedGoal === 'number' && !editingGoal) {
+      setGoalDraft(String(resolvedGoal));
+    }
+  }, [tracker?.monthlyGoalUsd, user?.monthlyGoalUsd, editingGoal]);
 
   useEffect(() => {
     if (activeCampaign?.id) {
@@ -199,6 +241,7 @@ export function MyClipsAndSavedTab({
         status: initialStatus,
       });
       setTracker(payload);
+      onTrackerUpdated?.(payload);
       setPostUrl('');
       setInitialViews('0');
       setAddBurst(true);
@@ -227,6 +270,7 @@ export function MyClipsAndSavedTab({
     try {
       const payload = await api.updateTrackerClip(clipId, patch);
       setTracker(payload);
+      onTrackerUpdated?.(payload);
       pushToast({
         kind: 'success',
         title: 'Clip Updated',
@@ -248,6 +292,7 @@ export function MyClipsAndSavedTab({
     try {
       const payload = await api.deleteTrackerClip(clipId);
       setTracker(payload);
+      onTrackerUpdated?.(payload);
       pushToast({
         kind: 'info',
         title: 'Clip Removed',
@@ -269,6 +314,7 @@ export function MyClipsAndSavedTab({
     try {
       const payload = await api.syncTrackerClips();
       setTracker(payload);
+      onTrackerUpdated?.(payload);
       pushToast({
         kind: 'success',
         title: 'Metrics Synced',
@@ -285,12 +331,78 @@ export function MyClipsAndSavedTab({
     }
   }
 
+  async function handleSyncYouTubeViews() {
+    setSyncingYouTube(true);
+    try {
+      const payload = await api.syncYouTubeClips({
+        autoImportMatched: hasConnectedYouTube && autoImportMatched,
+        campaignId: activeCampaign?.id,
+        refreshChannels: hasConnectedYouTube && autoImportMatched,
+      });
+      setTracker(payload);
+      onTrackerUpdated?.(payload);
+      pushToast({
+        kind: 'success',
+        title: 'YouTube Views Synced',
+        detail: `Updated ${payload.syncedCount} YouTube clip(s)${
+          payload.autoImportedCount > 0
+            ? ` and auto-imported ${payload.autoImportedCount} matched Short(s).`
+            : '.'
+        }`,
+      });
+    } catch (err) {
+      pushToast({
+        kind: 'error',
+        title: 'YouTube Sync Failed',
+        detail: err instanceof Error ? err.message : 'Unable to sync YouTube views.',
+      });
+    } finally {
+      setSyncingYouTube(false);
+    }
+  }
+
+  async function handleSaveMonthlyGoal(e: React.FormEvent) {
+    e.preventDefault();
+    const parsedGoal = Math.round(Number(goalDraft));
+    if (!Number.isFinite(parsedGoal) || parsedGoal < 50 || parsedGoal > 1_000_000) {
+      pushToast({
+        kind: 'error',
+        title: 'Invalid Monthly Target',
+        detail: 'Enter a target between $50 and $1,000,000.',
+      });
+      return;
+    }
+    setSavingGoal(true);
+    try {
+      const payload = await api.updateMonthlyGoal(parsedGoal);
+      setTracker(payload);
+      onTrackerUpdated?.(payload);
+      if (payload.user) {
+        onUserUpdated?.(payload.user);
+      }
+      setEditingGoal(false);
+      pushToast({
+        kind: 'success',
+        title: 'Monthly Goal Updated',
+        detail: `Target set to $${parsedGoal.toLocaleString()} per month.`,
+      });
+    } catch (err) {
+      pushToast({
+        kind: 'error',
+        title: 'Save Failed',
+        detail: err instanceof Error ? err.message : 'Unable to save monthly goal.',
+      });
+    } finally {
+      setSavingGoal(false);
+    }
+  }
+
   function handleExportCsv() {
     const clips = tracker?.clips || [];
     const header = [
       'Campaign',
       'Platform',
-      'Status',
+      'Payout Status',
       'Post URL',
       'Views',
       'CPM ($)',
@@ -302,7 +414,7 @@ export function MyClipsAndSavedTab({
       [
         csvCell(c.campaignTitle),
         csvCell(c.platform),
-        csvCell(c.status || 'Posted'),
+        csvCell(normalizeClipPayoutStage(c.status)),
         csvCell(c.postUrl),
         csvCell(c.views),
         csvCell(c.cpmRate),
@@ -316,7 +428,7 @@ export function MyClipsAndSavedTab({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `clipfy-my-clips-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `clipfy-payout-ledger-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   }
@@ -366,25 +478,65 @@ export function MyClipsAndSavedTab({
   }
 
   const clips = tracker?.clips || [];
+  const payoutSummary = useMemo(
+    () =>
+      computeMonthlyPayoutSummary(
+        clips,
+        tracker?.monthlyGoalUsd ?? user?.monthlyGoalUsd
+      ),
+    [clips, tracker?.monthlyGoalUsd, user?.monthlyGoalUsd]
+  );
+
+  const platformBarColors: Record<'tiktok' | 'youtube' | 'instagram', string> = {
+    tiktok: 'bg-indigo-500',
+    youtube: 'bg-rose-500',
+    instagram: 'bg-amber-400',
+  };
+
+  const platformDotColors: Record<'tiktok' | 'youtube' | 'instagram', string> = {
+    tiktok: 'bg-indigo-400',
+    youtube: 'bg-rose-400',
+    instagram: 'bg-amber-400',
+  };
 
   return (
     <div className="space-y-6">
-      {/* Portfolio KPIs & Tracker */}
+      {/* Portfolio KPIs & Financial Cockpit */}
       <section className="rounded-xl studio-card p-5 sm:p-6 space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
               <FolderKanban className="w-4 h-4 text-indigo-400 shrink-0" strokeWidth={1.75} />
               <h2 className="text-base sm:text-lg font-semibold text-zinc-100 tracking-tight">
-                My Clips &amp; Payout Tracker
+                My Clips &amp; Payout Pipeline
               </h2>
             </div>
             <p className="text-xs sm:text-sm text-zinc-400">
-              Track live views, submission status, and capped payouts across every clip you publish.
+              Track live views, approval pipeline status, monthly payout targets, and platform earnings across every clip.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {hasConnectedYouTube && (
+              <label className="inline-flex items-center gap-1.5 px-2.5 h-9 rounded-lg bg-[#09090B] border border-zinc-800 text-[11px] font-medium text-zinc-300 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={autoImportMatched}
+                  onChange={(e) => setAutoImportMatched(e.target.checked)}
+                  className="accent-indigo-500 rounded"
+                />
+                <span>Auto-import matched Shorts</span>
+              </label>
+            )}
+            <button
+              type="button"
+              onClick={handleSyncYouTubeViews}
+              disabled={syncingYouTube || (clips.length === 0 && !hasConnectedYouTube)}
+              className="h-9 px-3.5 rounded-lg bg-[#18181B] border border-zinc-700 hover:border-zinc-500 disabled:opacity-50 text-xs font-medium text-zinc-100 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+            >
+              <Youtube className={`w-3.5 h-3.5 text-rose-400 ${syncingYouTube ? 'animate-pulse' : ''}`} strokeWidth={1.75} />
+              <span>{syncingYouTube ? 'Syncing YouTube...' : 'Sync YouTube Views'}</span>
+            </button>
             <button
               type="button"
               onClick={handleSyncMetrics}
@@ -392,7 +544,7 @@ export function MyClipsAndSavedTab({
               className="h-9 px-3.5 rounded-lg bg-[#18181B] border border-zinc-800 hover:border-zinc-700 disabled:opacity-50 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
             >
               <RefreshCw className={`w-3.5 h-3.5 text-zinc-400 ${syncing ? 'animate-spin' : ''}`} strokeWidth={1.75} />
-              <span>Sync Metrics</span>
+              <span>Sync All</span>
             </button>
             <button
               type="button"
@@ -406,6 +558,151 @@ export function MyClipsAndSavedTab({
           </div>
         </div>
 
+        {/* Editable Monthly Income Goal Card */}
+        <div
+          aria-label="Monthly Income Goal Tracker"
+          className="rounded-xl bg-[#09090B] border border-zinc-800/80 p-4 sm:p-5 space-y-4"
+        >
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <Target className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
+                <span className="text-xs font-medium text-zinc-400">
+                  Monthly Income Goal
+                </span>
+                {!editingGoal ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGoalDraft(String(payoutSummary.monthlyGoalUsd));
+                      setEditingGoal(true);
+                    }}
+                    className="h-6 px-2 rounded-md bg-[#18181B] border border-zinc-800 hover:border-zinc-600 text-[11px] font-medium text-zinc-300 inline-flex items-center gap-1 cursor-pointer transition-colors"
+                  >
+                    <Pencil className="w-3 h-3 text-zinc-400" strokeWidth={1.75} />
+                    <span>Edit Goal</span>
+                  </button>
+                ) : (
+                  <form
+                    onSubmit={handleSaveMonthlyGoal}
+                    className="inline-flex items-center gap-1.5"
+                  >
+                    <span className="text-xs font-mono-num text-zinc-400">$</span>
+                    <input
+                      type="number"
+                      min={50}
+                      max={1000000}
+                      step={50}
+                      aria-label="Monthly income goal in USD"
+                      value={goalDraft}
+                      onChange={(e) => setGoalDraft(e.target.value)}
+                      className="w-24 h-7 px-2 rounded-md bg-[#111113] border border-zinc-700 focus:border-zinc-500 focus:outline-none text-xs font-mono-num text-zinc-100"
+                    />
+                    <button
+                      type="submit"
+                      disabled={savingGoal}
+                      className="h-7 px-2.5 rounded-md bg-emerald-500/15 border border-emerald-500/30 hover:bg-emerald-500/25 text-[11px] font-medium text-emerald-400 inline-flex items-center gap-1 cursor-pointer transition-colors"
+                    >
+                      {savingGoal ? (
+                        <Loader2 className="w-3 h-3 animate-spin" strokeWidth={1.75} />
+                      ) : (
+                        <Check className="w-3 h-3" strokeWidth={1.75} />
+                      )}
+                      <span>Save</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingGoal(false)}
+                      className="h-7 px-2 rounded-md bg-[#18181B] border border-zinc-800 text-[11px] text-zinc-400 hover:text-zinc-200 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </form>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-baseline gap-2.5">
+                <span className="text-2xl sm:text-3xl font-semibold tabular-nums font-mono-num text-emerald-400">
+                  $
+                  {payoutSummary.verifiedPaidTotal.toLocaleString(undefined, {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}
+                </span>
+                <span className="text-xs tabular-nums font-mono-num text-zinc-400">
+                  paid of ${payoutSummary.monthlyGoalUsd.toLocaleString()} target ({payoutSummary.progressPercent}%)
+                </span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 shrink-0">
+              <div className="rounded-lg bg-[#111113] border border-emerald-500/20 px-3.5 py-2.5 space-y-0.5">
+                <div className="text-[11px] font-medium text-emerald-400">
+                  Verified Paid
+                </div>
+                <div className="text-base font-semibold tabular-nums font-mono-num text-zinc-100">
+                  $
+                  {payoutSummary.verifiedPaidTotal.toLocaleString(undefined, {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}
+                </div>
+              </div>
+
+              <div className="rounded-lg bg-[#111113] border border-indigo-500/20 px-3.5 py-2.5 space-y-0.5">
+                <div className="text-[11px] font-medium text-indigo-300">
+                  Approved / Pending
+                </div>
+                <div className="text-base font-semibold tabular-nums font-mono-num text-zinc-100">
+                  $
+                  {payoutSummary.approvedPendingTotal.toLocaleString(undefined, {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}
+                </div>
+              </div>
+
+              <div className="col-span-2 sm:col-span-1 rounded-lg bg-[#111113] border border-zinc-800/80 px-3.5 py-2.5 space-y-0.5">
+                <div className="text-[11px] font-medium text-zinc-400">
+                  Total Pipeline
+                </div>
+                <div className="text-base font-semibold tabular-nums font-mono-num text-zinc-100">
+                  $
+                  {payoutSummary.totalEstimatedEarnings.toLocaleString(undefined, {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Goal Progress Bar */}
+          <div className="space-y-1.5">
+            <div className="relative w-full h-2 rounded-full bg-zinc-900 border border-zinc-800 overflow-hidden">
+              {payoutSummary.pipelineProgressPercent > payoutSummary.progressPercent && (
+                <div
+                  style={{ width: `${payoutSummary.pipelineProgressPercent}%` }}
+                  className="absolute inset-y-0 left-0 bg-indigo-500/35 transition-all duration-500"
+                />
+              )}
+              <div
+                style={{ width: `${payoutSummary.progressPercent}%` }}
+                className="relative h-full rounded-full bg-emerald-500 transition-all duration-500"
+              />
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] tabular-nums font-mono-num text-zinc-500">
+              <span>
+                Approved: ${payoutSummary.approvedTotal.toFixed(2)} &middot; Pending Review: ${payoutSummary.pendingReviewTotal.toFixed(2)}
+              </span>
+              <span>
+                Pipeline Pace: {payoutSummary.pipelineProgressPercent}% of ${payoutSummary.monthlyGoalUsd.toLocaleString()} goal
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* Portfolio KPIs + Platform Earnings Split */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
           <div className="rounded-lg bg-[#09090B] border border-zinc-800/80 p-4 space-y-1">
             <div className="flex items-center gap-1.5 text-xs font-medium text-zinc-400">
@@ -427,17 +724,40 @@ export function MyClipsAndSavedTab({
             </div>
           </div>
 
-          <div className="rounded-lg bg-[#09090B] border border-emerald-500/20 p-4 space-y-1">
-            <div className="flex items-center gap-1.5 text-xs font-medium text-emerald-400">
-              <DollarSign className="w-3.5 h-3.5" strokeWidth={1.75} />
-              <span>Estimated Earnings</span>
+          <div className="rounded-lg bg-[#09090B] border border-zinc-800/80 p-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 text-xs font-medium text-zinc-400">
+              <span className="inline-flex items-center gap-1.5">
+                <DollarSign className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} />
+                <span>Platform Earnings Split</span>
+              </span>
+              <span className="text-[11px] font-mono-num text-zinc-500">
+                ${payoutSummary.totalEstimatedEarnings.toFixed(2)}
+              </span>
             </div>
-            <div className="text-2xl font-semibold font-mono-num text-emerald-400">
-              $
-              {(tracker?.totalEstimatedEarnings || 0).toLocaleString(undefined, {
-                minimumFractionDigits: 2,
-                maximumFractionDigits: 2,
-              })}
+            <div className="w-full h-2 rounded-full bg-zinc-900 overflow-hidden flex">
+              {payoutSummary.totalEstimatedEarnings > 0 ? (
+                payoutSummary.platformBreakdown.map((item) =>
+                  item.sharePercent > 0 ? (
+                    <div
+                      key={item.platform}
+                      style={{ width: `${item.sharePercent}%` }}
+                      title={`${item.label}: $${item.earnings.toFixed(2)} (${item.sharePercent}%)`}
+                      className={`h-full ${platformBarColors[item.platform]} transition-all duration-500`}
+                    />
+                  ) : null
+                )
+              ) : (
+                <div className="w-full h-full bg-zinc-800/70" />
+              )}
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] tabular-nums font-mono-num text-zinc-400">
+              {payoutSummary.platformBreakdown.map((item) => (
+                <span key={item.platform} className="inline-flex items-center gap-1.5">
+                  <span className={`w-1.5 h-1.5 rounded-full ${platformDotColors[item.platform]}`} />
+                  <span>{item.platform === 'youtube' ? 'YT Shorts' : item.platform === 'instagram' ? 'IG Reels' : 'TikTok'}</span>
+                  <span className="text-zinc-200">${item.earnings.toFixed(2)}</span>
+                </span>
+              ))}
             </div>
           </div>
         </div>
@@ -522,7 +842,7 @@ export function MyClipsAndSavedTab({
               htmlFor="clip-status"
               className="block text-xs font-medium text-zinc-400"
             >
-              Status
+              Payout Stage
             </label>
             <select
               id="clip-status"
@@ -530,7 +850,7 @@ export function MyClipsAndSavedTab({
               onChange={(e) => setInitialStatus(e.target.value as PublishedClipStatus)}
               className="w-full h-9 px-3 rounded-lg bg-[#111113] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs text-zinc-100"
             >
-              {CLIP_STATUSES.map((s) => (
+              {PIPELINE_STAGES.map((s) => (
                 <option key={s} value={s}>
                   {s}
                 </option>
@@ -606,27 +926,49 @@ export function MyClipsAndSavedTab({
                       {clip.maxPayoutPerClip > 0
                         ? `$${clip.maxPayoutPerClip.toLocaleString()}`
                         : 'Uncapped'}
+                      {clip.lastSyncedAt
+                        ? ` · Synced ${new Date(clip.lastSyncedAt).toLocaleString()}`
+                        : ''}
                     </div>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <select
-                      aria-label={`Status for clip ${clip.id}`}
-                      value={clip.status || 'Posted'}
-                      disabled={isBusy}
-                      onChange={(e) =>
-                        handleUpdateClip(clip.id, {
-                          status: e.target.value as PublishedClipStatus,
-                        })
-                      }
-                      className="h-8 px-2.5 rounded-lg bg-[#111113] border border-zinc-800 text-xs font-medium text-zinc-200 focus:outline-none focus:border-zinc-600"
+                    <div
+                      role="group"
+                      aria-label={`Payout status for clip ${clip.id}`}
+                      className="inline-flex items-center p-0.5 rounded-lg bg-[#111113] border border-zinc-800"
                     >
-                      {CLIP_STATUSES.map((s) => (
-                        <option key={s} value={s}>
-                          {s}
-                        </option>
-                      ))}
-                    </select>
+                      {PIPELINE_STAGES.map((stage) => {
+                        const currentStage = normalizeClipPayoutStage(clip.status);
+                        const active = currentStage === stage;
+                        const activeStyle =
+                          stage === 'Paid'
+                            ? 'bg-emerald-500/15 border border-emerald-500/35 text-emerald-400'
+                            : stage === 'Approved'
+                            ? 'bg-indigo-500/15 border border-indigo-500/35 text-indigo-300'
+                            : 'bg-amber-500/15 border border-amber-500/35 text-amber-300';
+                        return (
+                          <button
+                            key={stage}
+                            type="button"
+                            disabled={isBusy}
+                            aria-pressed={active}
+                            onClick={() => {
+                              if (!active) {
+                                void handleUpdateClip(clip.id, { status: stage });
+                              }
+                            }}
+                            className={`h-7 px-2 rounded-md text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors border ${
+                              active
+                                ? activeStyle
+                                : 'border-transparent text-zinc-500 hover:text-zinc-200'
+                            }`}
+                          >
+                            {stage}
+                          </button>
+                        );
+                      })}
+                    </div>
 
                     <div className="flex items-center gap-1.5">
                       <input

@@ -2,27 +2,19 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
-  Bell,
-  CheckCheck,
-  ChevronDown,
-  Cookie,
-  Crown,
+  ClipboardPaste,
   FileText,
   Flame,
   FolderKanban,
-  Gift,
-  Home,
   Link2,
   Loader2,
-  LogOut,
   Megaphone,
+  Radar,
+  Radio,
   RefreshCw,
   Search,
-  Shield,
   ShieldCheck,
   Sparkles,
-  Trophy,
-  User,
   Wand2,
   X,
 } from 'lucide-react';
@@ -33,13 +25,16 @@ import type {
   GlobalAnnouncement,
   PublicUser,
   UserNotification,
+  WinnerXRayResult,
 } from '../shared/types';
-import { normalizeCampaignSlug } from '../shared/engine';
-import { api, getAuthToken, setAuthToken } from './lib/api';
+import { computeVideoViewsPerDay, normalizeCampaignSlug } from '../shared/engine';
+import { api, getAuthToken, setAuthToken, type TrackerPayload } from './lib/api';
 import { AdminAccessModal } from './components/AdminAccessModal';
 import { AdminPanelModal } from './components/AdminPanelModal';
 import { AuthScreen } from './components/AuthScreen';
+import { CampaignRadarTab } from './components/CampaignRadarTab';
 import { CampaignRulesPanel } from './components/CampaignRulesPanel';
+import { ConnectedChannelsTab } from './components/ConnectedChannelsTab';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { HookCapCutStudioTab } from './components/HookCapCutStudioTab';
 import { LandingPage } from './components/LandingPage';
@@ -48,7 +43,8 @@ import { OfflineIndicator } from './components/PWAInstallButton';
 import { RejectionShieldTab } from './components/RejectionShieldTab';
 import { SettingsModal } from './components/SettingsModal';
 import { Top5VideosPanel } from './components/Top5VideosPanel';
-import { ClipfyLogo } from './components/ui/ClipfyLogo';
+import { WinnerXRayModal } from './components/WinnerXRayModal';
+import { WorkspaceNavbar } from './components/WorkspaceNavbar';
 import { PricingModal } from './components/PricingModal';
 import { CheckoutModal } from './components/CheckoutModal';
 import { ReferralModal } from './components/ReferralModal';
@@ -59,7 +55,13 @@ import { CookieConsent } from './components/CookieConsent';
 import { SupportWidget } from './components/SupportWidget';
 import { ToastProvider, useToast } from './components/ui/ToastStack';
 
-type WorkspaceTab = 'brief' | 'studio' | 'shield' | 'my_clips';
+type WorkspaceTab =
+  | 'brief'
+  | 'studio'
+  | 'shield'
+  | 'radar'
+  | 'channels'
+  | 'my_clips';
 
 const WORKSPACE_TABS: {
   id: WorkspaceTab;
@@ -69,6 +71,8 @@ const WORKSPACE_TABS: {
   { id: 'brief', label: 'Brief & Top 5', icon: FileText },
   { id: 'studio', label: 'AI Hook Studio', icon: Wand2 },
   { id: 'shield', label: 'Rejection Shield', icon: ShieldCheck },
+  { id: 'radar', label: 'Campaign Radar', icon: Radar },
+  { id: 'channels', label: 'Connected Channels', icon: Radio },
   { id: 'my_clips', label: 'My Clips', icon: FolderKanban },
 ];
 
@@ -91,6 +95,17 @@ function ClipfyWorkspace() {
   const [studioFocusVideoUrl, setStudioFocusVideoUrl] = useState<string | null>(
     null
   );
+  const [studioSeedAngle, setStudioSeedAngle] = useState<string | null>(null);
+  const [studioAutoGenerateSeq, setStudioAutoGenerateSeq] = useState(0);
+
+  // Winner X-Ray drawer state
+  const [xrayOpen, setXrayOpen] = useState(false);
+  const [xrayVideo, setXrayVideo] = useState<CandidateVideo | null>(null);
+  const [xrayLoading, setXrayLoading] = useState(false);
+  const [xrayError, setXrayError] = useState<string | null>(null);
+  const [xrayQuotaExceeded, setXrayQuotaExceeded] = useState(false);
+  const [xrayResult, setXrayResult] = useState<WinnerXRayResult | null>(null);
+  const [xrayRemainingScans, setXrayRemainingScans] = useState<number | null>(null);
 
   const [featuredCampaigns, setFeaturedCampaigns] = useState<
     FeaturedCampaignItem[]
@@ -119,15 +134,20 @@ function ClipfyWorkspace() {
   const [leaderboardModalOpen, setLeaderboardModalOpen] = useState(false);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [supportWidgetOpen, setSupportWidgetOpen] = useState(false);
   const [checkoutCycle, setCheckoutCycle] = useState<'monthly' | 'yearly'>('monthly');
   const [checkoutPlan, setCheckoutPlan] = useState<'pro' | 'agency'>('pro');
 
   const [notifications, setNotifications] = useState<UserNotification[]>([]);
   const [unreadNotifCount, setUnreadNotifCount] = useState(0);
-  const [notifPopoverOpen, setNotifPopoverOpen] = useState(false);
+  const [hasUnreadSupport, setHasUnreadSupport] = useState(false);
   const [watchingBusy, setWatchingBusy] = useState(false);
 
   const [hasActiveSession, setHasActiveSession] = useState<boolean>(false);
+  const [trackerPayload, setTrackerPayload] = useState<TrackerPayload | null>(
+    null
+  );
+  const [syncingOverview, setSyncingOverview] = useState(false);
 
   const [viewingLanding, setViewingLanding] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
@@ -138,12 +158,14 @@ function ClipfyWorkspace() {
 
   const loadWorkspaceData = useCallback(async () => {
     try {
-      const [campRes, sessionRes, metaRes, notifRes] = await Promise.all([
-        api.listCampaigns(),
-        api.getCrSessionStatus().catch(() => null),
-        api.getWorkspaceMeta().catch(() => null),
-        api.getNotifications().catch(() => null),
-      ]);
+      const [campRes, sessionRes, metaRes, notifRes, trackerRes] =
+        await Promise.all([
+          api.listCampaigns(),
+          api.getCrSessionStatus().catch(() => null),
+          api.getWorkspaceMeta().catch(() => null),
+          api.getNotifications().catch(() => null),
+          api.listTrackerClips().catch(() => null),
+        ]);
       const nextCampaigns = Array.isArray(campRes?.campaigns)
         ? campRes.campaigns
         : [];
@@ -168,6 +190,9 @@ function ClipfyWorkspace() {
           Array.isArray(notifRes.notifications) ? notifRes.notifications : []
         );
         setUnreadNotifCount(Number(notifRes.unreadCount || 0));
+      }
+      if (trackerRes) {
+        setTrackerPayload(trackerRes);
       }
     } catch (err) {
       setWorkspaceError(
@@ -253,6 +278,33 @@ function ClipfyWorkspace() {
     }
   }, [userId, loadWorkspaceData]);
 
+  const isStaffAdmin = Boolean(user?.is_admin || user?.isModerator);
+
+  useEffect(() => {
+    if (!userId || !isStaffAdmin) {
+      setHasUnreadSupport(false);
+      return;
+    }
+    let active = true;
+    const pollSupportThreads = () => {
+      api
+        .adminGetSupportThreads()
+        .then((res) => {
+          if (!active || !Array.isArray(res?.threads)) return;
+          setHasUnreadSupport(
+            res.threads.some((t) => t.unreadByAdmin || t.status === 'open')
+          );
+        })
+        .catch(() => {});
+    };
+    pollSupportThreads();
+    const interval = window.setInterval(pollSupportThreads, 20_000);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+    };
+  }, [userId, isStaffAdmin, adminModalOpen]);
+
   useEffect(() => {
     if (!userId) return;
     const interval = window.setInterval(() => {
@@ -297,6 +349,7 @@ function ClipfyWorkspace() {
           setActiveCampaignId(res.campaign.id);
           setCampaignUrl(res.campaign.url);
           setStudioFocusVideoUrl(null);
+          setStudioSeedAngle(null);
           pushToast({
             kind: 'success',
             title: 'Campaign Brief Ready',
@@ -335,6 +388,42 @@ function ClipfyWorkspace() {
     await analyzeCampaignUrl(campaignUrl);
   }
 
+  async function handlePasteUrlAndAnalyze() {
+    if (analyzing || refreshing) return;
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.clipboard ||
+      typeof navigator.clipboard.readText !== 'function'
+    ) {
+      pushToast({
+        kind: 'info',
+        title: 'Clipboard Unavailable',
+        detail: 'Paste the Content Rewards campaign URL manually into the bar.',
+      });
+      return;
+    }
+
+    try {
+      const clipText = (await navigator.clipboard.readText()).trim();
+      if (!clipText) {
+        pushToast({
+          kind: 'info',
+          title: 'Clipboard Empty',
+          detail: 'Copy a Content Rewards campaign URL first, then tap Paste.',
+        });
+        return;
+      }
+      setCampaignUrl(clipText);
+      await analyzeCampaignUrl(clipText);
+    } catch {
+      pushToast({
+        kind: 'error',
+        title: 'Clipboard Permission Denied',
+        detail: 'Allow clipboard read access or paste the campaign URL directly.',
+      });
+    }
+  }
+
   async function handleForceRefresh() {
     if (!activeCampaign?.id) return;
     setWorkspaceError(null);
@@ -362,7 +451,89 @@ function ClipfyWorkspace() {
 
   function handleAnalyzeHookFromVideo(video: CandidateVideo) {
     setStudioFocusVideoUrl(video.videoUrl);
+    setStudioSeedAngle(null);
     setActiveTab('studio');
+  }
+
+  function handleInstantGenerateViralHooks() {
+    if (!activeCampaign) return;
+    const pool = (
+      Array.isArray(activeCampaign.topVideos) && activeCampaign.topVideos.length > 0
+        ? activeCampaign.topVideos
+        : activeCampaign.videos || []
+    ).filter((v) => v.verificationTier !== 'rejected');
+    const topClip = [...pool].sort((a, b) => (b.views || 0) - (a.views || 0))[0];
+    setStudioFocusVideoUrl(topClip?.videoUrl || null);
+    setStudioSeedAngle(null);
+    setStudioAutoGenerateSeq((seq) => seq + 1);
+    setActiveTab('studio');
+  }
+
+  async function handleXRayClip(video: CandidateVideo) {
+    setXrayVideo(video);
+    setXrayResult(null);
+    setXrayError(null);
+    setXrayQuotaExceeded(false);
+    setXrayLoading(true);
+    setXrayOpen(true);
+
+    const viewsPerDay = computeVideoViewsPerDay(video);
+    try {
+      const res = await api.reverseEngineerClip({
+        clipUrl: video.videoUrl,
+        clipTitle: video.title || video.caption || video.authorHandle || 'Winning Clip',
+        platform: video.platform,
+        views: video.views || 0,
+        viewsPerDay,
+        campaignId: activeCampaign?.id,
+        campaignTitle: activeCampaign?.title,
+        campaignRules: activeCampaign?.rules,
+      });
+      setXrayResult(res.result);
+      setXrayRemainingScans(res.remainingDailyScans);
+      if (res.user?.id) {
+        setUser(res.user);
+      }
+    } catch (err) {
+      const typedErr = err as Error & { status?: number; code?: string };
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Unable to reverse-engineer clip right now.';
+      const hitLimit =
+        typedErr?.status === 402 ||
+        typedErr?.code === 'XRAY_DAILY_LIMIT' ||
+        /daily.*limit/i.test(msg);
+      setXrayQuotaExceeded(hitLimit);
+      if (hitLimit) {
+        setXrayRemainingScans(0);
+      }
+      setXrayError(msg);
+    } finally {
+      setXrayLoading(false);
+    }
+  }
+
+  function handleSendXRayToHookStudio(
+    result: WinnerXRayResult,
+    video: CandidateVideo | null
+  ) {
+    setXrayOpen(false);
+    if (video?.videoUrl) {
+      setStudioFocusVideoUrl(video.videoUrl);
+    }
+    setStudioSeedAngle(
+      `${result.clonedBlueprint.openingHook} — ${result.clonedBlueprint.coreAngle}`.slice(
+        0,
+        240
+      )
+    );
+    setActiveTab('studio');
+    pushToast({
+      kind: 'success',
+      title: 'Sent Blueprint to AI Hook Studio',
+      detail: 'Clip and cloned angle pre-loaded — click Generate Studio Kit to build full CapCut timelines.',
+    });
   }
 
   function handleDismissAnnouncement() {
@@ -421,6 +592,44 @@ function ClipfyWorkspace() {
     }
   }
 
+  async function handleOverviewSyncShortsAndViews() {
+    const hasYt = (user?.connectedYouTubeChannels?.length || 0) > 0;
+    const hasClips = (trackerPayload?.clips?.length || 0) > 0;
+    if (!hasYt && !hasClips) {
+      setActiveTab('channels');
+      return;
+    }
+    setSyncingOverview(true);
+    try {
+      const payload = await api.syncYouTubeClips({
+        autoImportMatched: hasYt,
+        refreshChannels: hasYt,
+      });
+      setTrackerPayload(payload);
+      const refreshedMe = await api.me().catch(() => null);
+      if (refreshedMe?.user?.id) {
+        setUser(refreshedMe.user);
+      }
+      pushToast({
+        kind: 'success',
+        title: 'Shorts & Views Synced',
+        detail: `Synced ${payload.syncedCount} clip(s)${
+          payload.autoImportedCount > 0
+            ? ` and imported ${payload.autoImportedCount} matched Short(s).`
+            : '.'
+        }`,
+      });
+    } catch (err) {
+      pushToast({
+        kind: 'error',
+        title: 'Sync Failed',
+        detail: err instanceof Error ? err.message : 'Unable to sync Shorts and views.',
+      });
+    } finally {
+      setSyncingOverview(false);
+    }
+  }
+
   function handleSignOut() {
     setAuthToken(null);
     setAuthError(null);
@@ -433,9 +642,17 @@ function ClipfyWorkspace() {
     setWorkspaceError(null);
     setActiveTab('brief');
     setStudioFocusVideoUrl(null);
+    setStudioSeedAngle(null);
+    setXrayOpen(false);
+    setXrayVideo(null);
+    setXrayResult(null);
+    setXrayError(null);
+    setXrayQuotaExceeded(false);
+    setXrayRemainingScans(null);
     setNotifications([]);
     setUnreadNotifCount(0);
-    setNotifPopoverOpen(false);
+    setHasUnreadSupport(false);
+    setTrackerPayload(null);
   }
 
   if (booting) {
@@ -521,6 +738,36 @@ function ClipfyWorkspace() {
       ).length
     : 0;
 
+  const linkedYoutubeChannels = user.connectedYouTubeChannels || [];
+  const linkedThemePages = user.socialThemePages || [];
+  const connectedChannelsCount =
+    linkedYoutubeChannels.length + linkedThemePages.length;
+  const planStatusLabel = isAgencyOwner
+    ? 'Agency'
+    : user.agencyOwnerEmail
+    ? 'Team Pro'
+    : user.proTrialExpiresAt &&
+      Date.parse(user.proTrialExpiresAt) > Date.now() &&
+      (user.ownPlanTier || 'free') === 'free'
+    ? 'Pro Trial'
+    : isPro
+    ? 'Pro'
+    : 'Free';
+  const trackedClipsCount = trackerPayload?.clips?.length ?? 0;
+  const livePortfolioEarnings = trackerPayload?.totalEstimatedEarnings ?? 0;
+
+  const analyzedSlugSet = new Set(
+    campaigns.map((c) =>
+      normalizeCampaignSlug(c.campaignSlug || c.crCampaignId || c.title)
+    )
+  );
+  const unanalyzedFeatured = featuredCampaigns.filter((f) => {
+    const slugMatch = f.url.match(/\/campaigns\/([a-zA-Z0-9_-]+)/i)?.[1] || '';
+    const slug = normalizeCampaignSlug(slugMatch || f.title);
+    return !analyzedSlugSet.has(slug);
+  });
+  const radarCount = campaigns.length + unanalyzedFeatured.length;
+
   return (
     <div className="relative min-h-screen bg-[#09090B] text-zinc-100 flex flex-col overflow-x-hidden">
       <div
@@ -555,257 +802,37 @@ function ClipfyWorkspace() {
         </div>
       )}
 
-      {/* Slim 56px Studio Top Bar */}
-      <header className="relative h-14 border-b border-zinc-800/80 bg-[#09090B]/90 backdrop-blur-md sticky top-0 z-30">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-full flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <button
-              type="button"
-              onClick={() => setViewingLanding(true)}
-              title="Back to Home"
-              className="flex items-center shrink-0 hover:opacity-90 transition-opacity cursor-pointer"
-            >
-              <ClipfyLogo size="sm" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setViewingLanding(true)}
-              className="hidden md:inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-medium text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <Home className="w-3.5 h-3.5" strokeWidth={1.75} />
-              <span>Home</span>
-            </button>
-
-            {campaigns.length > 0 && (
-              <div className="relative flex items-center min-w-0">
-                <select
-                  value={activeCampaignId || ''}
-                  onChange={(e) => {
-                    const next = campaigns.find((c) => c.id === e.target.value);
-                    setActiveCampaignId(e.target.value);
-                    if (next?.url) setCampaignUrl(next.url);
-                    setWorkspaceError(null);
-                  }}
-                  aria-label="Recent Campaigns"
-                  className="appearance-none h-8 bg-[#111113] hover:bg-[#18181B] border border-zinc-800 hover:border-zinc-700 rounded-lg pl-3 pr-7 text-xs font-medium text-zinc-200 truncate max-w-[140px] sm:max-w-xs cursor-pointer focus:outline-none focus:border-zinc-600 transition-colors"
-                >
-                  {campaigns.map((c) => (
-                    <option
-                      key={c.id}
-                      value={c.id}
-                      className="bg-[#111113] text-zinc-100"
-                    >
-                      {c.isPinned ? `[Pinned] ${c.title}` : c.title}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="w-3.5 h-3.5 text-zinc-400 pointer-events-none absolute right-2 top-1/2 -translate-y-1/2" strokeWidth={1.75} />
-              </div>
-            )}
-          </div>
-
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => setCommandPaletteOpen(true)}
-              className="h-8 px-2.5 rounded-lg bg-[#111113] border border-zinc-800 hover:border-zinc-600 text-xs font-medium text-zinc-400 hover:text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-              title="Open Command Palette (⌘K)"
-            >
-              <Search className="w-3.5 h-3.5" strokeWidth={1.75} />
-              <span className="hidden sm:inline">Search ⌘K</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setLeaderboardModalOpen(true)}
-              className="h-8 px-2.5 rounded-lg bg-[#111113] border border-zinc-800 hover:border-zinc-700 hover:bg-[#18181B] text-xs font-medium text-zinc-300 hover:text-zinc-100 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-            >
-              <Trophy className="w-3.5 h-3.5 text-amber-400" strokeWidth={1.75} />
-              <span className="hidden lg:inline">Leaderboard</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setReferralModalOpen(true)}
-              className="h-8 px-2.5 rounded-lg bg-[#111113] border border-zinc-800 hover:border-zinc-700 hover:bg-[#18181B] text-xs font-medium text-zinc-300 hover:text-zinc-100 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-            >
-              <Gift className="w-3.5 h-3.5 text-indigo-400" strokeWidth={1.75} />
-              <span className="hidden md:inline">Referrals</span>
-            </button>
-
-            {/* Notification Bell + Alert Feed */}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setNotifPopoverOpen((v) => !v)}
-                aria-label="Campaign and budget alerts"
-                title="Watchlist and Budget Alerts"
-                className="relative h-8 px-2.5 rounded-lg bg-[#111113] hover:bg-[#18181B] border border-zinc-800 hover:border-zinc-700 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-              >
-                <Bell
-                  className={`w-4 h-4 ${
-                    unreadNotifCount > 0 ? 'text-amber-400' : 'text-zinc-400'
-                  }`}
-                  strokeWidth={1.75}
-                />
-                {unreadNotifCount > 0 && (
-                  <span className="px-1.5 py-0.5 rounded-md bg-rose-500/20 border border-rose-500/30 text-rose-300 text-[10px] font-mono-num font-semibold leading-none">
-                    {unreadNotifCount > 9 ? '9+' : unreadNotifCount}
-                  </span>
-                )}
-              </button>
-
-              {notifPopoverOpen && (
-                <div
-                  onClick={(e) => e.stopPropagation()}
-                  className="absolute right-0 mt-2 w-80 sm:w-96 rounded-xl bg-[#111113] border border-white/[0.08] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06),0_24px_64px_rgba(0,0,0,0.85)] z-50 overflow-hidden animate-studio-modal"
-                >
-                  <div className="px-4 py-2.5 border-b border-zinc-800/80 flex items-center justify-between gap-2 bg-[#09090B]">
-                    <span className="text-xs font-medium text-zinc-200 flex items-center gap-1.5">
-                      <Bell className="w-3.5 h-3.5 text-amber-400" strokeWidth={1.75} />
-                      <span>Watchlist Alerts ({unreadNotifCount} unread)</span>
-                    </span>
-                    {unreadNotifCount > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => void handleMarkNotificationsRead()}
-                        className="text-[11px] font-medium text-indigo-400 hover:text-indigo-300 inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <CheckCheck className="w-3.5 h-3.5" strokeWidth={1.75} />
-                        <span>Mark all read</span>
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="max-h-80 overflow-y-auto divide-y divide-zinc-800/70">
-                    {notifications.length === 0 ? (
-                      <div className="p-6 text-center text-xs text-zinc-500">
-                        No alerts yet. Click <span className="font-medium text-zinc-300">Watch Campaign</span> on any brief to receive alerts when remaining budget drops below 25%.
-                      </div>
-                    ) : (
-                      notifications.map((n) => (
-                        <div
-                          key={n.id}
-                          onClick={() => {
-                            if (!n.read) void handleMarkNotificationsRead(n.id);
-                            if (n.campaignUrl) {
-                              setNotifPopoverOpen(false);
-                              setCampaignUrl(n.campaignUrl);
-                              void analyzeCampaignUrl(n.campaignUrl);
-                            }
-                          }}
-                          className={`p-3.5 space-y-1 text-xs cursor-pointer transition-colors ${
-                            n.read
-                              ? 'bg-transparent hover:bg-zinc-900/60 text-zinc-400'
-                              : 'bg-indigo-500/10 hover:bg-indigo-500/15 text-zinc-100'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-medium text-zinc-100">{n.title}</span>
-                            {!n.read && (
-                              <span className="w-1.5 h-1.5 rounded-full bg-indigo-400 shrink-0" />
-                            )}
-                          </div>
-                          <p className="text-[11px] leading-relaxed text-zinc-400">
-                            {n.message}
-                          </p>
-                          <div className="text-[10px] font-mono-num text-zinc-500">
-                            {new Date(n.createdAt).toLocaleString()}
-                          </div>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Live Plan Indicator */}
-            {isPro ? (
-              <button
-                type="button"
-                onClick={() => setAccountModalOpen(true)}
-                title="Manage Plan"
-                className="hidden sm:inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-xs font-medium text-emerald-400 hover:bg-emerald-500/15 transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <Crown className="w-3.5 h-3.5" strokeWidth={1.75} />
-                <span>
-                  {isAgencyOwner
-                    ? 'Agency (5 Seats)'
-                    : user.agencyOwnerEmail
-                    ? 'Team Pro'
-                    : user.proTrialExpiresAt &&
-                      Date.parse(user.proTrialExpiresAt) > Date.now() &&
-                      (user.ownPlanTier || 'free') === 'free'
-                    ? 'Pro Trial'
-                    : 'Pro'}
-                </span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setPricingModalOpen(true)}
-                className="h-8 px-2.5 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <Crown className="w-3.5 h-3.5" strokeWidth={1.75} />
-                <span>Upgrade</span>
-              </button>
-            )}
-
-            {/* Account Button */}
-            <button
-              type="button"
-              onClick={() => setAccountModalOpen(true)}
-              title="My Account & Plan"
-              className="h-8 px-2.5 rounded-lg bg-[#111113] hover:bg-[#18181B] border border-zinc-800 hover:border-zinc-700 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer transition-colors max-w-[120px] sm:max-w-[160px] shrink-0"
-            >
-              <User className="w-3.5 h-3.5 text-zinc-400 shrink-0" strokeWidth={1.75} />
-              <span className="truncate">{user.handle || user.name || 'Account'}</span>
-            </button>
-
-            {/* Admin Button */}
-            {(user.is_admin || user.isModerator) && (
-              <button
-                type="button"
-                onClick={() => setAdminModalOpen(true)}
-                className="h-8 px-2.5 rounded-lg bg-indigo-500/10 border border-indigo-500/25 hover:bg-indigo-500/20 text-xs font-medium text-indigo-300 inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
-              >
-                <Shield className="w-3.5 h-3.5" strokeWidth={1.75} />
-                <span className="hidden sm:inline">Admin</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setCookieModalOpen(true)}
-              title="Content Rewards Session Cookie"
-              className={`h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
-                hasActiveSession || user.personalCrStatus === 'connected'
-                  ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400 hover:bg-emerald-500/15'
-                  : 'bg-[#111113] border-zinc-800 hover:border-zinc-700 text-zinc-300 hover:bg-[#18181B]'
-              }`}
-            >
-              <Cookie className="w-3.5 h-3.5" strokeWidth={1.75} />
-              <span className="hidden xl:inline">
-                {hasActiveSession || user.personalCrStatus === 'connected'
-                  ? 'Cookie Ready'
-                  : 'Session Cookie'}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleSignOut}
-              aria-label="Sign out"
-              title="Sign Out"
-              className="h-8 px-2.5 rounded-lg bg-[#111113] hover:bg-[#18181B] border border-zinc-800 hover:border-zinc-700 text-xs font-medium text-zinc-400 hover:text-zinc-100 inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
-            >
-              <LogOut className="w-3.5 h-3.5" strokeWidth={1.75} />
-            </button>
-          </div>
-        </div>
-      </header>
+      <WorkspaceNavbar
+        user={user}
+        campaigns={campaigns}
+        activeCampaign={activeCampaign}
+        planStatusLabel={planStatusLabel}
+        cookieReady={Boolean(hasActiveSession || user.personalCrStatus === 'connected')}
+        notifications={notifications}
+        unreadNotifCount={unreadNotifCount}
+        hasUnreadSupport={hasUnreadSupport}
+        onGoHome={() => setViewingLanding(true)}
+        onSelectCampaign={(selected) => {
+          setActiveCampaignId(selected?.id || null);
+          if (selected?.url) setCampaignUrl(selected.url);
+          setWorkspaceError(null);
+        }}
+        onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+        onOpenLeaderboard={() => setLeaderboardModalOpen(true)}
+        onOpenReferrals={() => setReferralModalOpen(true)}
+        onMarkNotificationsRead={(notificationId) => {
+          void handleMarkNotificationsRead(notificationId);
+        }}
+        onAnalyzeNotificationCampaign={(url) => {
+          setCampaignUrl(url);
+          void analyzeCampaignUrl(url);
+        }}
+        onOpenAdmin={() => setAdminModalOpen(true)}
+        onOpenAccount={() => setAccountModalOpen(true)}
+        onOpenPricing={() => setPricingModalOpen(true)}
+        onOpenCookieSettings={() => setCookieModalOpen(true)}
+        onSignOut={handleSignOut}
+      />
 
       {/* Main Content */}
       <main className="relative flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 space-y-5">
@@ -873,7 +900,7 @@ function ClipfyWorkspace() {
             onSubmit={handleAnalyzeSubmit}
             className="flex flex-col sm:flex-row gap-2 bg-[#111113] border border-zinc-800 focus-within:border-zinc-600 rounded-xl p-1.5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)] transition-colors"
           >
-            <div className="relative flex-1">
+            <div className="relative flex-1 flex items-center">
               <Link2 className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" strokeWidth={1.75} />
               <input
                 type="url"
@@ -882,8 +909,19 @@ function ClipfyWorkspace() {
                 onChange={(e) => setCampaignUrl(e.target.value)}
                 placeholder="Paste https://contentrewards.com/c/campaigns/..."
                 aria-label="Content Rewards campaign URL"
-                className="w-full h-10 pl-10 pr-3.5 rounded-lg bg-transparent focus:outline-none text-sm text-zinc-100 placeholder:text-zinc-500"
+                className="w-full h-10 pl-10 pr-24 rounded-lg bg-transparent focus:outline-none text-sm text-zinc-100 placeholder:text-zinc-500"
               />
+              <button
+                type="button"
+                disabled={analyzing || refreshing}
+                onClick={() => void handlePasteUrlAndAnalyze()}
+                title="1-tap paste campaign link from clipboard and analyze"
+                aria-label="Paste campaign URL from clipboard"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 h-8 px-2.5 rounded-md bg-zinc-900/90 hover:bg-zinc-800 border border-zinc-800 hover:border-zinc-700 disabled:opacity-50 text-xs font-medium text-zinc-300 hover:text-zinc-100 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <ClipboardPaste className="w-3.5 h-3.5 text-zinc-400" strokeWidth={1.75} />
+                <span>Paste</span>
+              </button>
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
@@ -954,8 +992,15 @@ function ClipfyWorkspace() {
             const countBadge =
               tab.id === 'brief' && activeCampaign
                 ? activeTopCount
-                : tab.id === 'my_clips' && campaigns.length > 0
-                ? campaigns.length
+                : tab.id === 'radar' && radarCount > 0
+                ? radarCount
+                : tab.id === 'channels' && connectedChannelsCount > 0
+                ? connectedChannelsCount
+                : tab.id === 'my_clips' &&
+                  (trackedClipsCount > 0 || campaigns.length > 0)
+                ? trackedClipsCount > 0
+                  ? trackedClipsCount
+                  : campaigns.length
                 : null;
             return (
               <button
@@ -1006,22 +1051,238 @@ function ClipfyWorkspace() {
             <div key={activeTab} className="animate-studio-enter">
               {activeTab === 'brief' &&
                 (!activeCampaign ? (
-                  <div className="rounded-xl studio-card p-12 text-center space-y-3">
-                    <div className="w-10 h-10 rounded-lg bg-[#18181B] border border-zinc-800 flex items-center justify-center mx-auto text-zinc-400">
-                      <Link2 className="w-5 h-5" strokeWidth={1.75} />
-                    </div>
-                    <h1 className="text-base sm:text-lg font-semibold text-zinc-100 tracking-tight">
-                      Paste a Content Rewards campaign URL
-                    </h1>
-                    <p className="text-xs sm:text-sm text-zinc-400 max-w-lg mx-auto leading-relaxed">
-                      Enter any campaign link above or select a featured brief to extract its rules, source footage links, payout estimator, and Top 5 highest-viewed matching clips.
-                    </p>
+                  <div className="space-y-5">
+                    {/* 1. Portfolio Snapshot Bar */}
+                    <section
+                      aria-label="Portfolio Snapshot"
+                      className="grid grid-cols-1 sm:grid-cols-3 gap-3.5"
+                    >
+                      <div className="rounded-xl studio-card p-4 space-y-1">
+                        <div className="text-[11px] font-medium text-zinc-400">
+                          Tracked Clips
+                        </div>
+                        <div className="text-2xl font-semibold font-mono-num text-zinc-100">
+                          {trackedClipsCount}
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl studio-card p-4 space-y-1 border-emerald-500/20">
+                        <div className="text-[11px] font-medium text-emerald-400">
+                          Live Portfolio Earnings
+                        </div>
+                        <div className="text-2xl font-semibold font-mono-num text-emerald-400">
+                          $
+                          {livePortfolioEarnings.toLocaleString(undefined, {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          })}
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl studio-card p-4 space-y-1">
+                        <div className="text-[11px] font-medium text-zinc-400">
+                          Plan Status
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xl font-semibold text-zinc-100">
+                            {planStatusLabel}
+                          </span>
+                          {!isPro && (
+                            <button
+                              type="button"
+                              onClick={() => setPricingModalOpen(true)}
+                              className="text-[11px] font-medium text-indigo-400 hover:text-indigo-300 cursor-pointer"
+                            >
+                              Upgrade
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </section>
+
+                    {/* 2. Saved & Watched Briefs Grid */}
+                    <section className="rounded-xl studio-card p-5 sm:p-6 space-y-4">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div className="space-y-1">
+                          <h1 className="text-base font-semibold text-zinc-100 tracking-tight">
+                            Saved &amp; Watched Briefs
+                          </h1>
+                          <p className="text-xs text-zinc-400">
+                            Paste a Content Rewards URL above to audit a new campaign, or reopen an existing brief below.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('radar')}
+                          className="h-8 px-3 rounded-lg bg-[#18181B] border border-zinc-800 hover:border-zinc-700 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer self-start sm:self-auto"
+                        >
+                          <Radar className="w-3.5 h-3.5 text-indigo-400" strokeWidth={1.75} />
+                          <span>Open Campaign Radar</span>
+                        </button>
+                      </div>
+
+                      {campaigns.length === 0 && featuredCampaigns.length === 0 ? (
+                        <div className="rounded-lg bg-[#09090B] border border-zinc-800/80 p-8 text-center space-y-2">
+                          <p className="text-xs sm:text-sm font-medium text-zinc-200">
+                            Paste a Content Rewards campaign URL above to get started
+                          </p>
+                          <p className="text-xs text-zinc-500 max-w-md mx-auto">
+                            Every brief you analyze is saved here with its CPM rate, mandatory rules, and Top 5 highest-viewed clips.
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                          {campaigns.slice(0, 6).map((c) => {
+                            const slug = normalizeCampaignSlug(
+                              c.campaignSlug || c.crCampaignId
+                            );
+                            const isWatched = Boolean(
+                              slug &&
+                                (user.watchedCampaignSlugs || []).includes(slug)
+                            );
+                            return (
+                              <div
+                                key={c.id}
+                                className="rounded-lg bg-[#09090B] border border-zinc-800 hover:border-zinc-700 p-4 flex flex-col justify-between gap-3 transition-colors"
+                              >
+                                <div className="space-y-2">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="font-mono-num text-xs font-semibold text-emerald-400">
+                                      {typeof c.cpmRate === 'number' && c.cpmRate > 0
+                                        ? `$${c.cpmRate.toFixed(2)} CPM`
+                                        : 'CPM N/A'}
+                                    </span>
+                                    <div className="flex items-center gap-1">
+                                      {isWatched && (
+                                        <span className="px-1.5 py-0.5 rounded bg-amber-500/10 border border-amber-500/20 text-[10px] font-medium text-amber-300">
+                                          Watched
+                                        </span>
+                                      )}
+                                      {typeof c.budgetRemainingPercent === 'number' && (
+                                        <span className="px-1.5 py-0.5 rounded bg-zinc-900 text-[10px] font-mono-num text-zinc-400">
+                                          {c.budgetRemainingPercent}% left
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                  <div className="text-sm font-medium text-zinc-100 line-clamp-2">
+                                    {c.title}
+                                  </div>
+                                </div>
+
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setActiveCampaignId(c.id);
+                                    setCampaignUrl(c.url);
+                                  }}
+                                  className="h-8 px-3 rounded-lg bg-zinc-100 text-zinc-950 hover:bg-white text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                                >
+                                  <span>Open Brief</span>
+                                  <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.75} />
+                                </button>
+                              </div>
+                            );
+                          })}
+
+                          {unanalyzedFeatured.slice(0, 3).map((item) => (
+                            <div
+                              key={item.id}
+                              className="rounded-lg bg-[#09090B] border border-zinc-800 hover:border-zinc-700 p-4 flex flex-col justify-between gap-3 transition-colors"
+                            >
+                              <div className="space-y-2">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-mono-num text-xs font-semibold text-emerald-400">
+                                    {item.cpmBadge || 'Featured'}
+                                  </span>
+                                  <span className="px-1.5 py-0.5 rounded bg-zinc-800 text-[10px] font-medium text-zinc-300">
+                                    {item.tag || 'Featured'}
+                                  </span>
+                                </div>
+                                <div className="text-sm font-medium text-zinc-100 line-clamp-2">
+                                  {item.title}
+                                </div>
+                              </div>
+
+                              <button
+                                type="button"
+                                disabled={analyzing}
+                                onClick={() => {
+                                  setCampaignUrl(item.url);
+                                  void analyzeCampaignUrl(item.url);
+                                }}
+                                className="h-8 px-3 rounded-lg bg-[#18181B] border border-zinc-700 hover:border-zinc-500 text-xs font-medium text-zinc-100 inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50"
+                              >
+                                <span>Open Brief</span>
+                                <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.75} />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </section>
+
+                    {/* 3. Connected Channels Quick Status */}
+                    <section className="rounded-xl studio-card p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <Radio className="w-4 h-4 text-indigo-400 shrink-0" strokeWidth={1.75} />
+                          <h2 className="text-sm font-semibold text-zinc-100">
+                            Connected Channels Status
+                          </h2>
+                          <span className="px-2 py-0.5 rounded-md bg-zinc-900 border border-zinc-800 font-mono-num text-[11px] text-zinc-300">
+                            {linkedYoutubeChannels.length} YouTube &middot;{' '}
+                            {linkedThemePages.length} TikTok/IG
+                          </span>
+                        </div>
+                        <p className="text-xs text-zinc-400">
+                          {connectedChannelsCount > 0
+                            ? `Linked pages: ${[
+                                ...linkedYoutubeChannels.map((c) => c.handle),
+                                ...linkedThemePages.map((p) => p.handle),
+                              ]
+                                .slice(0, 4)
+                                .join(', ')}`
+                            : 'Link your YouTube, TikTok, or Instagram clipping pages to verify bio compliance and auto-sync Shorts views.'}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('channels')}
+                          className="h-9 px-3.5 rounded-lg bg-[#18181B] border border-zinc-800 hover:border-zinc-700 text-xs font-medium text-zinc-200 cursor-pointer whitespace-nowrap transition-colors"
+                        >
+                          Manage Channels
+                        </button>
+                        <button
+                          type="button"
+                          disabled={syncingOverview}
+                          onClick={() => void handleOverviewSyncShortsAndViews()}
+                          className="h-9 px-3.5 rounded-lg bg-zinc-100 text-zinc-950 hover:bg-white disabled:opacity-50 text-xs font-medium inline-flex items-center gap-1.5 shadow-sm cursor-pointer whitespace-nowrap transition-colors"
+                        >
+                          <RefreshCw
+                            className={`w-3.5 h-3.5 ${
+                              syncingOverview ? 'animate-spin' : ''
+                            }`}
+                            strokeWidth={1.75}
+                          />
+                          <span>
+                            {syncingOverview ? 'Syncing...' : 'Sync Shorts & Views'}
+                          </span>
+                        </button>
+                      </div>
+                    </section>
                   </div>
                 ) : (
                   <div className="space-y-6">
                     <CampaignRulesPanel
                       campaign={activeCampaign}
+                      clipperDna={user.clipperDna}
                       onOpenCookieSettings={() => setCookieModalOpen(true)}
+                      onOpenChannels={() => setActiveTab('channels')}
+                      onGenerateViralHooks={handleInstantGenerateViralHooks}
+                      onXRayTopClip={(video) => void handleXRayClip(video)}
                       isWatched={isActiveCampaignWatched}
                       onToggleWatch={() => void handleToggleWatchActive()}
                       watchingBusy={watchingBusy}
@@ -1031,6 +1292,7 @@ function ClipfyWorkspace() {
                     <Top5VideosPanel
                       campaign={activeCampaign}
                       onAnalyzeHook={handleAnalyzeHookFromVideo}
+                      onXRayClip={(video) => void handleXRayClip(video)}
                     />
                   </div>
                 ))}
@@ -1038,7 +1300,10 @@ function ClipfyWorkspace() {
               {activeTab === 'studio' && (
                 <HookCapCutStudioTab
                   campaign={activeCampaign}
+                  clipperDna={user.clipperDna}
                   initialFocusVideoUrl={studioFocusVideoUrl}
+                  initialCustomAngle={studioSeedAngle}
+                  autoGenerateTrigger={studioAutoGenerateSeq}
                   isPro={isPro}
                   onOpenUpgrade={() => setPricingModalOpen(true)}
                 />
@@ -1052,10 +1317,50 @@ function ClipfyWorkspace() {
                 />
               )}
 
+              {activeTab === 'radar' && (
+                <CampaignRadarTab
+                  campaigns={campaigns}
+                  featuredCampaigns={featuredCampaigns}
+                  activeCampaign={activeCampaign}
+                  watchedSlugs={user.watchedCampaignSlugs || []}
+                  analyzing={analyzing}
+                  onOpenBrief={(selected) => {
+                    setActiveCampaignId(selected.id);
+                    setCampaignUrl(selected.url);
+                    setActiveTab('brief');
+                  }}
+                  onAnalyzeUrl={(url) => {
+                    setCampaignUrl(url);
+                    void analyzeCampaignUrl(url);
+                  }}
+                />
+              )}
+
+              {activeTab === 'channels' && (
+                <ConnectedChannelsTab
+                  user={user}
+                  campaigns={campaigns}
+                  activeCampaign={activeCampaign}
+                  trackedClips={trackerPayload?.clips || []}
+                  onUserUpdated={(u) => {
+                    if (u?.id) setUser(u);
+                  }}
+                  onClipImported={(payload) => {
+                    setTrackerPayload(payload);
+                  }}
+                  onOpenUpgrade={() => setPricingModalOpen(true)}
+                />
+              )}
+
               {activeTab === 'my_clips' && (
                 <MyClipsAndSavedTab
                   campaigns={campaigns}
                   activeCampaign={activeCampaign}
+                  user={user}
+                  hasConnectedYouTube={linkedYoutubeChannels.length > 0}
+                  onUserUpdated={(u) => {
+                    if (u?.id) setUser(u);
+                  }}
                   onSelectCampaign={(selected) => {
                     setActiveCampaignId(selected.id);
                     setCampaignUrl(selected.url);
@@ -1069,6 +1374,9 @@ function ClipfyWorkspace() {
                     ) {
                       setActiveCampaignId(updatedList[0]?.id || null);
                     }
+                  }}
+                  onTrackerUpdated={(payload) => {
+                    setTrackerPayload(payload);
                   }}
                 />
               )}
@@ -1179,15 +1487,44 @@ function ClipfyWorkspace() {
           if (tabId === 'brief') setActiveTab('brief');
           else if (tabId === 'hook' || tabId === 'studio') setActiveTab('studio');
           else if (tabId === 'shield') setActiveTab('shield');
-          else if (tabId === 'clips') setActiveTab('my_clips');
+          else if (tabId === 'radar') setActiveTab('radar');
+          else if (tabId === 'channels') setActiveTab('channels');
+          else if (tabId === 'clips' || tabId === 'my_clips') {
+            setActiveTab('my_clips');
+          }
         }}
         onOpenUpgrade={() => setPricingModalOpen(true)}
         onOpenReferral={() => setReferralModalOpen(true)}
         onOpenAccount={() => setAccountModalOpen(true)}
-        onOpenSupport={() => {}}
+        onOpenSupport={() => setSupportWidgetOpen(true)}
       />
       <CookieConsent />
-      <SupportWidget user={user} />
+      <SupportWidget
+        user={user}
+        isOpen={supportWidgetOpen}
+        onOpenChange={setSupportWidgetOpen}
+      />
+
+      <WinnerXRayModal
+        open={xrayOpen}
+        video={xrayVideo}
+        campaign={activeCampaign}
+        loading={xrayLoading}
+        error={xrayError}
+        quotaExceeded={xrayQuotaExceeded}
+        result={xrayResult}
+        isPro={isPro}
+        remainingDailyScans={
+          xrayRemainingScans !== null
+            ? xrayRemainingScans
+            : user.xrayUsageDate === new Date().toISOString().slice(0, 10)
+            ? Math.max(0, 2 - (user.xrayUsageCount ?? 0))
+            : 2
+        }
+        onClose={() => setXrayOpen(false)}
+        onSendToHookStudio={handleSendXRayToHookStudio}
+        onOpenUpgrade={() => setPricingModalOpen(true)}
+      />
     </div>
   );
 }

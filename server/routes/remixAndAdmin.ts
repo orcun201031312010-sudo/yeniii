@@ -182,12 +182,14 @@ remixRouter.post('/generate-hooks', async (req: AuthedRequest, res) => {
     : '';
 
   const count: 1 | 3 = hookCount === 3 ? 3 : 1;
+  const currentUser = snap.users.find((u) => u.id === req.user!.id);
   const result = await generateHooksWithGemini({
     campaign,
     sourceContext,
     customHook,
     targetLanguage,
     hookCount: count,
+    clipperDna: currentUser?.clipperDna || null,
   });
 
   if (result.usedGemini) {

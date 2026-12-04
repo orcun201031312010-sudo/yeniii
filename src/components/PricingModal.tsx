@@ -1,7 +1,10 @@
 import React, { useState } from 'react';
 import {
+  ArrowRight,
+  BadgeCheck,
   Check,
   Minus,
+  RotateCcw,
   ShieldCheck,
   Users,
   X,
@@ -35,8 +38,8 @@ export function PricingModal({ open, onClose, onSelectPlan }: PricingModalProps)
         {/* Header */}
         <div className="flex items-start justify-between gap-4 border-b border-zinc-800/80 pb-5">
           <div className="space-y-1">
-            <div className="text-xs font-medium text-zinc-400">
-              Founding Access — 50% off standard pricing
+            <div className="text-xs font-medium text-emerald-400">
+              Founding Access — Lock in $9/mo before standard $19/mo pricing
             </div>
             <h2
               id="pricing-modal-title"
@@ -45,7 +48,7 @@ export function PricingModal({ open, onClose, onSelectPlan }: PricingModalProps)
               Upgrade Your Clipping Workspace
             </h2>
             <p className="text-xs sm:text-sm text-zinc-400">
-              Scale campaign audits, AI Hook &amp; Timestamp workflows, and 5-seat team pools with Whop Verified Checkout.
+              Scale campaign audits, AI Hook &amp; Winner X-Ray workflows, and 5-seat team pools with Whop Verified Checkout.
             </p>
           </div>
           <button
@@ -56,6 +59,27 @@ export function PricingModal({ open, onClose, onSelectPlan }: PricingModalProps)
           >
             <X className="w-4 h-4" strokeWidth={1.75} />
           </button>
+        </div>
+
+        {/* Founding Member Scarcity & Price-Lock Bar */}
+        <div className="rounded-xl bg-[#09090B] border border-emerald-500/30 p-4 sm:px-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="space-y-0.5">
+            <div className="text-xs sm:text-sm font-semibold text-zinc-100 font-mono-num">
+              Founding Member Batch: 38 / 50 Spots Claimed
+            </div>
+            <p className="text-xs text-zinc-400">
+              Lock in $9/mo for life before standard $19/mo pricing activates.
+            </p>
+          </div>
+          <div className="w-full md:w-64 space-y-1.5 shrink-0">
+            <div className="flex items-center justify-between text-[11px] font-mono-num">
+              <span className="text-zinc-400">Batch Allocation</span>
+              <span className="text-emerald-400 font-semibold">76% Claimed (12 Left)</span>
+            </div>
+            <div className="h-2 w-full rounded-full bg-zinc-800 overflow-hidden">
+              <div className="h-full w-[76%] rounded-full bg-emerald-400" />
+            </div>
+          </div>
         </div>
 
         {/* Billing Switcher */}
@@ -101,7 +125,7 @@ export function PricingModal({ open, onClose, onSelectPlan }: PricingModalProps)
               <ul className="space-y-2.5 text-xs border-t border-zinc-800/80 pt-4">
                 <li className="flex items-center gap-2 text-zinc-200">
                   <Check className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
-                  <span>3 campaign analyses per day</span>
+                  <span>2 campaign analyses per day</span>
                 </li>
                 <li className="flex items-center gap-2 text-zinc-200">
                   <Check className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
@@ -131,17 +155,26 @@ export function PricingModal({ open, onClose, onSelectPlan }: PricingModalProps)
             </button>
           </div>
 
-          {/* Clipfy Pro Plan */}
-          <div className="relative rounded-xl bg-gradient-to-b from-zinc-800/40 to-[#111113] border border-zinc-500/60 p-6 flex flex-col justify-between space-y-6 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.1)]">
-            <div className="space-y-4">
-              <div className="space-y-1">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-zinc-100">Clipfy Pro</span>
-                  <span className="px-2 py-0.5 rounded-md bg-zinc-100/10 border border-zinc-500/40 text-[10px] font-medium text-zinc-200">
-                    Founding Rate
+          {/* Elevated Clipfy Pro Plan */}
+          <div className="relative rounded-xl bg-gradient-to-b from-zinc-800/55 via-[#131317] to-[#111113] border border-emerald-500/45 p-6 flex flex-col justify-between space-y-6 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.14),0_24px_60px_rgba(16,185,129,0.10)] overflow-hidden">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-emerald-400 to-transparent animate-pro-glow"
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-6 -top-12 h-24 rounded-full bg-emerald-500/15 blur-2xl animate-pro-glow"
+            />
+
+            <div className="relative space-y-4">
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-zinc-100">Clipfy Pro</span>
+                  <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/35 text-[10px] font-mono-num font-semibold tracking-wide text-emerald-300">
+                    MOST POPULAR &middot; LIFETIME PRICE LOCK
                   </span>
                 </div>
-                <div className="flex items-baseline gap-2">
+                <div className="flex items-baseline gap-2 pt-0.5">
                   <span className="text-3xl font-semibold font-mono-num text-zinc-50">
                     ${isYearly ? '6' : '9'}
                   </span>
@@ -152,7 +185,10 @@ export function PricingModal({ open, onClose, onSelectPlan }: PricingModalProps)
                     / month {isYearly ? '(billed $72/yr)' : ''}
                   </span>
                 </div>
-                <p className="text-xs text-zinc-400">
+                <div className="text-xs font-medium text-emerald-400">
+                  Pays for itself with a single 4,500-view clip
+                </div>
+                <p className="text-xs text-zinc-400 pt-0.5">
                   For solo clippers running full daily volume across campaigns.
                 </p>
               </div>
@@ -164,15 +200,15 @@ export function PricingModal({ open, onClose, onSelectPlan }: PricingModalProps)
                 </li>
                 <li className="flex items-center gap-2 text-zinc-100">
                   <Check className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
-                  <span>AI Hook &amp; CapCut Blueprint Studio</span>
+                  <span>AI Hook, Winner X-Ray &amp; CapCut Studio</span>
                 </li>
                 <li className="flex items-center gap-2 text-zinc-100">
                   <Check className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
-                  <span>YouTube Viral Timestamp Finder</span>
+                  <span>YouTube Channel Auto-Sync &amp; Timestamps</span>
                 </li>
                 <li className="flex items-center gap-2 text-zinc-100">
                   <Check className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
-                  <span>Unlimited Rejection Shield &amp; Watchlist alerts</span>
+                  <span>Unlimited Rejection Shield &amp; Burn Alerts</span>
                 </li>
                 <li className="flex items-center gap-2 text-zinc-500">
                   <Minus className="w-4 h-4 text-zinc-600 shrink-0" strokeWidth={1.75} />
@@ -184,9 +220,12 @@ export function PricingModal({ open, onClose, onSelectPlan }: PricingModalProps)
             <button
               type="button"
               onClick={() => onSelectPlan(billingCycle, 'pro')}
-              className="w-full h-10 px-4 rounded-lg bg-zinc-100 text-zinc-950 hover:bg-white text-xs sm:text-sm font-medium cursor-pointer shadow-sm transition-colors"
+              className="relative w-full py-3 px-4 rounded-lg bg-white text-zinc-950 hover:bg-zinc-200 text-xs sm:text-sm font-semibold cursor-pointer shadow-lg transition-colors inline-flex items-center justify-center gap-2"
             >
-              Upgrade to Pro
+              <span>
+                {isYearly ? 'Lock In $6/mo Founding Rate' : 'Lock In $9/mo Founding Rate'}
+              </span>
+              <ArrowRight className="w-4 h-4" strokeWidth={2} />
             </button>
           </div>
 
@@ -245,12 +284,20 @@ export function PricingModal({ open, onClose, onSelectPlan }: PricingModalProps)
           </div>
         </div>
 
-        {/* Trust Footer */}
-        <div className="pt-1 text-center text-xs text-zinc-500 flex items-center justify-center gap-2 flex-wrap">
-          <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} />
-          <span>Cancel anytime in one click</span>
-          <span>&middot;</span>
-          <span>Instant workspace unlock</span>
+        {/* 3-Item Risk-Reversal Trust Strip */}
+        <div className="rounded-xl bg-[#09090B] border border-zinc-800/90 px-4 py-3 flex flex-wrap items-center justify-center sm:justify-between gap-4 text-xs text-zinc-300">
+          <div className="inline-flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
+            <span>Whop Verified Checkout</span>
+          </div>
+          <div className="inline-flex items-center gap-2">
+            <RotateCcw className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
+            <span>Cancel in 1 Click Anytime</span>
+          </div>
+          <div className="inline-flex items-center gap-2">
+            <BadgeCheck className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
+            <span>7-Day Satisfaction Guarantee</span>
+          </div>
         </div>
       </div>
     </div>

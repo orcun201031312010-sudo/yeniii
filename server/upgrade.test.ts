@@ -210,6 +210,58 @@ test('Clipfy SaaS upgrade: tracker PATCH, campaign pin/delete, workspace-meta, f
       assert.equal(patchedTracker.clips[0].estimatedEarnings, 50);
       assert.equal(patchedTracker.totalEstimatedEarnings, 50);
 
+      // Verify monthly goal endpoint + 3-stage payout pipeline (Pending Review -> Approved -> Paid)
+      const { clipperDnaRouter } = await import('./routes/channels');
+      app.use('/api/clipper-dna', clipperDnaRouter);
+
+      const goalRes = await fetch(`${base}/api/tracker/goal`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${userAuth.token}`,
+        },
+        body: JSON.stringify({ monthlyGoalUsd: 200 }),
+      });
+      assert.equal(goalRes.status, 200);
+      const goalJson = (await goalRes.json()) as {
+        monthlyGoalUsd: number;
+        verifiedPaidTotal: number;
+        approvedPendingTotal: number;
+        progressPercent: number;
+      };
+      assert.equal(goalJson.monthlyGoalUsd, 200);
+      assert.equal(goalJson.verifiedPaidTotal, 0);
+      assert.equal(goalJson.approvedPendingTotal, 50);
+      assert.equal(goalJson.progressPercent, 0);
+
+      const paidStageRes = await fetch(`${base}/api/tracker/clips/${clipId}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${userAuth.token}`,
+        },
+        body: JSON.stringify({ status: 'Paid' }),
+      });
+      assert.equal(paidStageRes.status, 200);
+      const paidTracker = (await paidStageRes.json()) as {
+        verifiedPaidTotal: number;
+        approvedPendingTotal: number;
+        progressPercent: number;
+        platformBreakdown: Array<{ platform: string; earnings: number; sharePercent: number }>;
+      };
+      assert.equal(paidTracker.verifiedPaidTotal, 50);
+      assert.equal(paidTracker.approvedPendingTotal, 0);
+      assert.equal(paidTracker.progressPercent, 25);
+      const ttSlice = paidTracker.platformBreakdown.find((p) => p.platform === 'tiktok');
+      assert.equal(ttSlice?.earnings, 50);
+      assert.equal(ttSlice?.sharePercent, 100);
+
+      const dnaMissingSignalsRes = await fetch(`${base}/api/clipper-dna`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${adminAuth.token}` },
+      });
+      assert.equal(dnaMissingSignalsRes.status, 400);
+
       // 4. Admin Featured Campaigns + Global Announcement + workspace-meta
       const featAddRes = await fetch(`${base}/api/admin/featured`, {
         method: 'POST',

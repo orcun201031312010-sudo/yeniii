@@ -3598,9 +3598,9 @@ export function AdminPanelModal({
                     </div>
 
                     {/* Split View Container */}
-                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 h-[620px] rounded-xl border border-zinc-800/80 bg-[#09090B] overflow-hidden">
+                    <div className="grid grid-cols-1 lg:grid-cols-12 rounded-xl border border-zinc-800 bg-[#111113] overflow-hidden h-[640px]">
                       {/* Left: Thread List (4 cols) */}
-                      <div className="lg:col-span-4 xl:col-span-4 border-b lg:border-b-0 lg:border-r border-zinc-800/80 flex flex-col bg-[#111113]/50 min-h-0">
+                      <div className="lg:col-span-4 xl:col-span-4 border-b lg:border-b-0 lg:border-r border-zinc-800 flex flex-col bg-[#111113] min-h-0">
                         {/* Search and Filter */}
                         <div className="p-3 border-b border-zinc-800/80 space-y-2 shrink-0">
                           <div className="relative">

@@ -6,7 +6,6 @@ import {
   Bell,
   BellRing,
   BookmarkCheck,
-  Calculator,
   Calendar,
   Check,
   CheckSquare,
@@ -14,6 +13,9 @@ import {
   DollarSign,
   ExternalLink,
   FileText,
+  Film,
+  Fingerprint,
+  Flame,
   FolderOpen,
   Gauge,
   Hash,
@@ -21,19 +23,30 @@ import {
   ListChecks,
   Loader2,
   Lock,
+  ScanSearch,
   Search,
   Sparkles,
   Square,
+  Target,
   Trophy,
   Video,
   Wallet,
+  Wand2,
   Zap,
 } from 'lucide-react';
-import type { Campaign, FolderInspectResult, RuleEntry } from '../../shared/types';
+import type {
+  Campaign,
+  CandidateVideo,
+  ClipperDNA,
+  FolderInspectResult,
+  RuleEntry,
+} from '../../shared/types';
 import {
   buildReadyToPostCaption,
-  calculateEstimatedEarnings,
+  computeBudgetBurnVelocity,
+  computeCampaignChannelFit,
   computeEnhancedOpportunityScore,
+  computeVideoViewsPerDay,
   findSourceFootageAssets,
   isStandaloneSourceLabelNoise,
   stripTrailingSourceLabel,
@@ -43,7 +56,11 @@ import { CelebrationBurst } from './ui/CelebrationBurst';
 
 interface CampaignRulesPanelProps {
   campaign: Campaign;
+  clipperDna?: ClipperDNA | null;
   onOpenCookieSettings: () => void;
+  onOpenChannels?: () => void;
+  onGenerateViralHooks?: () => void;
+  onXRayTopClip?: (video: CandidateVideo) => void;
   isWatched?: boolean;
   onToggleWatch?: () => void;
   watchingBusy?: boolean;
@@ -83,16 +100,23 @@ function isInspectableFolderUrl(url: string): boolean {
 
 export function CampaignRulesPanel({
   campaign,
+  clipperDna,
   onOpenCookieSettings,
+  onOpenChannels,
+  onGenerateViralHooks,
+  onXRayTopClip,
   isWatched = false,
   onToggleWatch,
   watchingBusy = false,
   isPro = false,
   onOpenUpgrade,
 }: CampaignRulesPanelProps) {
+  const channelFit = useMemo(
+    () => (clipperDna ? computeCampaignChannelFit(clipperDna, campaign) : null),
+    [clipperDna, campaign]
+  );
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [burstId, setBurstId] = useState<string | null>(null);
-  const [sliderViews, setSliderViews] = useState<number>(100_000);
   const [kitPlatform, setKitPlatform] = useState<KitPlatform>('TikTok');
   const [checklistState, setChecklistState] = useState<Record<string, boolean>>({});
   const [checklistCompleteBurst, setChecklistCompleteBurst] = useState(false);
@@ -212,16 +236,51 @@ export function CampaignRulesPanel({
     ]
   );
 
-  const estimatedSliderPayout = calculateEstimatedEarnings(
-    sliderViews,
-    campaign.cpmRate || 0,
-    campaign.maxPayoutPerClip || 0
+  const cpmRate = hasCpm ? Number(campaign.cpmRate) : 0;
+  const maxPayout = hasMaxPayout ? Number(campaign.maxPayoutPerClip) : 0;
+  const top5BarViews = Math.max(
+    0,
+    Math.round(Number(campaign.viewsToBeatTop5 ?? campaign.kpis?.viewsToBeat5th ?? 0))
   );
-  const uncappedSliderPayout = Number(
-    (((sliderViews || 0) / 1000) * (campaign.cpmRate || 0)).toFixed(2)
-  );
-  const isCappedByMaxPayout =
-    hasMaxPayout && uncappedSliderPayout > estimatedSliderPayout;
+  const proBreakEvenViews = hasCpm ? Math.ceil((9 / cpmRate) * 1000) : null;
+  const top5EntryPayout =
+    hasCpm && top5BarViews > 0 ? Number(((top5BarViews / 1000) * cpmRate).toFixed(2)) : null;
+  const maxCapTargetViews =
+    hasCpm && hasMaxPayout ? Math.round((maxPayout / cpmRate) * 1000) : null;
+
+  const combinedRuleCorpus = [
+    campaign.summary || '',
+    ...rules.aiBanReasons,
+    ...extractedRequirementRules.map((r) => r.text),
+    ...prohibitedRules.map((r) => r.text),
+    ...rules.requiredPhrases.map((r) => r.text),
+  ]
+    .join('\n')
+    .toLowerCase();
+
+  const isOriginalCutsOnly =
+    Boolean(rules.aiBanned) ||
+    (rules.aiBanReasons && rules.aiBanReasons.length > 0) ||
+    /\b(no\s+(?:generative\s+)?ai|original\s+(?:creator\s+)?footage|no\s+deepfakes?|ai[\s-]generated\s+(?:videos?|clips?|avatars?)\s+(?:are\s+)?(?:prohibited|not\s+allowed|banned))\b/i.test(
+      combinedRuleCorpus
+    );
+
+  const isBioUrlRequired =
+    (rules.requiredBioUrls && rules.requiredBioUrls.length > 0) ||
+    /\b(bio\s+url|bio\s+link|link\s+in\s+bio|profile\s+link)\b/i.test(
+      combinedRuleCorpus
+    );
+
+  const hasRawFolderLinked =
+    (campaign.materials || []).some((m) => isInspectableFolderUrl(m.url)) ||
+    sourceFootageAssets.some((a) => /drive\.google\.com|dropbox\.com/i.test(a.url));
+
+  const topHighestViewedClip = useMemo(() => {
+    const qualifying = topOrAllVideos.filter((v) => v.verificationTier !== 'rejected');
+    const pool = qualifying.length > 0 ? qualifying : topOrAllVideos;
+    if (pool.length === 0) return null;
+    return [...pool].sort((a, b) => (b.views || 0) - (a.views || 0))[0] || null;
+  }, [topOrAllVideos]);
 
   const readyToPostKit = useMemo(
     () => buildReadyToPostCaption(campaign, kitPlatform),
@@ -475,6 +534,88 @@ export function CampaignRulesPanel({
               </p>
             </div>
 
+            {/* Channel Fit Score Card */}
+            <div
+              aria-label="Personal Channel Fit Score"
+              className="rounded-lg bg-[#09090B] border border-zinc-800/80 px-4 py-3.5 min-w-[235px] max-w-[280px] space-y-2"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-400">
+                  <Fingerprint className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} />
+                  <span>Channel Fit Score</span>
+                </span>
+                {channelFit ? (
+                  <span
+                    className={`px-2 py-0.5 rounded-md border text-[11px] font-medium whitespace-nowrap ${
+                      channelFit.tier === 'High Fit'
+                        ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-400'
+                        : channelFit.tier === 'Solid Fit'
+                        ? 'bg-indigo-500/10 border-indigo-500/25 text-indigo-300'
+                        : 'bg-amber-500/10 border-amber-500/25 text-amber-400'
+                    }`}
+                  >
+                    {channelFit.tier}
+                  </span>
+                ) : (
+                  <span className="px-2 py-0.5 rounded-md border border-zinc-800 bg-zinc-900 text-[10px] font-medium text-zinc-400">
+                    Uncalibrated
+                  </span>
+                )}
+              </div>
+
+              {channelFit ? (
+                <>
+                  <div className="flex items-baseline gap-2">
+                    <span
+                      className={`text-2xl font-semibold font-mono-num ${
+                        channelFit.score >= 80
+                          ? 'text-emerald-400'
+                          : channelFit.score >= 65
+                          ? 'text-indigo-300'
+                          : 'text-amber-400'
+                      }`}
+                    >
+                      {channelFit.score}%
+                    </span>
+                    <span className="text-[11px] text-zinc-400">
+                      Channel Fit
+                    </span>
+                  </div>
+                  <div className="w-full h-1 rounded-full bg-zinc-800 overflow-hidden">
+                    <div
+                      style={{ width: `${channelFit.score}%` }}
+                      className={`h-full rounded-full transition-all duration-500 ${
+                        channelFit.score >= 80
+                          ? 'bg-emerald-400'
+                          : channelFit.score >= 65
+                          ? 'bg-indigo-400'
+                          : 'bg-amber-400'
+                      }`}
+                    />
+                  </div>
+                  <p className="text-[11px] text-zinc-400 leading-snug line-clamp-2">
+                    {channelFit.reason}
+                  </p>
+                </>
+              ) : (
+                <div className="space-y-2 pt-0.5">
+                  <p className="text-[11px] text-zinc-500 leading-snug">
+                    Build your Clipper DNA from Connected Channels to score how well this brief matches your audience.
+                  </p>
+                  {onOpenChannels && (
+                    <button
+                      type="button"
+                      onClick={onOpenChannels}
+                      className="h-7 px-2.5 rounded-md bg-[#18181B] border border-zinc-700 hover:border-zinc-500 text-[11px] font-medium text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                    >
+                      <Fingerprint className="w-3 h-3 text-emerald-400" strokeWidth={1.75} />
+                      <span>Build Clipper DNA</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
             {/* Start Date Cutoff Card */}
             <div className="rounded-lg bg-[#09090B] border border-zinc-800/80 px-4 py-3.5 min-w-[200px] space-y-1.5">
               <div className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-400">
@@ -541,6 +682,71 @@ export function CampaignRulesPanel({
                 />
               </div>
             )}
+            {(() => {
+              if (!hasBudget) return null;
+              const topList = (
+                Array.isArray(campaign.topVideos) && campaign.topVideos.length > 0
+                  ? campaign.topVideos
+                  : campaign.videos || []
+              ).slice(0, 5);
+              const totalTop5Daily = topList.reduce(
+                (sum, v) => sum + computeVideoViewsPerDay(v),
+                0
+              );
+              const burn =
+                campaign.budgetBurn ??
+                computeBudgetBurnVelocity({
+                  remainingBudget: campaign.budgetRemaining,
+                  budgetPercent: campaign.budgetRemainingPercent,
+                  cpmRate: campaign.cpmRate,
+                  totalTop5ViewsPerDay: totalTop5Daily,
+                });
+              const isUrgent =
+                burn.estimatedHoursLeft !== null && burn.estimatedHoursLeft < 24;
+              const formattedRate =
+                burn.dollarsPerHour >= 10
+                  ? Math.round(burn.dollarsPerHour).toLocaleString()
+                  : burn.dollarsPerHour.toFixed(1);
+              const hoursLabel =
+                burn.estimatedHoursLeft === null
+                  ? null
+                  : burn.estimatedHoursLeft < 1
+                  ? '<1h left at current pace'
+                  : `~${Math.round(burn.estimatedHoursLeft).toLocaleString()}h left at current pace`;
+              return (
+                <div className="flex flex-wrap items-center justify-between gap-1.5 pt-0.5 text-[11px] font-mono-num">
+                  <span
+                    className={`inline-flex items-center gap-1 ${
+                      isUrgent
+                        ? 'text-amber-400 font-medium'
+                        : burn.dollarsPerHour > 0
+                        ? 'text-zinc-300'
+                        : 'text-zinc-500'
+                    }`}
+                  >
+                    {isUrgent && (
+                      <Flame className="w-3 h-3 text-amber-400 shrink-0" strokeWidth={1.75} />
+                    )}
+                    <span>
+                      {burn.dollarsPerHour > 0
+                        ? `-$${formattedRate}/hr burn${hoursLabel ? ` · ${hoursLabel}` : ''}`
+                        : '$0/hr burn · Budget steady'}
+                    </span>
+                  </span>
+                  <span
+                    className={`text-[10px] ${
+                      isUrgent
+                        ? 'text-amber-400'
+                        : burn.source === 'live'
+                        ? 'text-emerald-400'
+                        : 'text-zinc-500'
+                    }`}
+                  >
+                    {burn.source === 'live' ? 'Live Tracked Burn' : 'Estimated Burn'}
+                  </span>
+                </div>
+              );
+            })()}
           </div>
 
           <div className="rounded-lg bg-[#09090B] border border-zinc-800/80 px-4 py-3 flex items-center justify-between gap-3">
@@ -556,49 +762,171 @@ export function CampaignRulesPanel({
           </div>
         </div>
 
-        {/* Minimalist Payout Estimator Slider */}
+        {/* 3-Column Tactical Execution Strip */}
         <div
-          aria-label="Views to earnings calculator"
-          className="rounded-lg bg-[#09090B] border border-zinc-800/80 px-4 py-4 space-y-3"
+          aria-label="Tactical Execution Strip"
+          className="grid grid-cols-1 lg:grid-cols-3 gap-3"
         >
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-xs sm:text-sm font-medium text-zinc-200">
-              <Calculator className="w-4 h-4 text-emerald-400" strokeWidth={1.75} />
-              <span>Payout Estimator</span>
-              {!hasCpm && (
-                <span className="text-[11px] font-normal text-zinc-500">
-                  (CPM not listed on brief)
-                </span>
-              )}
+          {/* Card 1: Payout Milestones */}
+          <div className="rounded-lg bg-[#09090B] border border-zinc-800/80 p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
+                <Target className="w-3.5 h-3.5 text-emerald-400 shrink-0" strokeWidth={1.75} />
+                <span>Payout Milestones</span>
+              </div>
+              <span className="text-[11px] font-mono-num text-zinc-500">
+                {hasCpm ? `$${cpmRate.toFixed(2)} CPM` : 'CPM N/A'}
+              </span>
             </div>
-            <div className="flex flex-wrap items-center gap-2.5 font-mono-num">
-              <span className="text-xs text-zinc-400">
-                {sliderViews.toLocaleString()} views
-              </span>
-              <span className="text-zinc-600">&rarr;</span>
-              <span className="text-base font-semibold text-emerald-400">
-                ${estimatedSliderPayout.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-              </span>
-              {isCappedByMaxPayout && (
-                <span className="text-[11px] px-2 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/20 font-medium text-amber-400">
-                  Capped at ${Math.round(campaign.maxPayoutPerClip!).toLocaleString()}
+
+            <div className="space-y-2 text-xs">
+              <div className="flex items-center justify-between gap-2 py-1 border-b border-zinc-800/60">
+                <span className="text-zinc-400">Pro Break-Even ($9)</span>
+                <span className="font-mono-num font-medium text-emerald-400 text-right">
+                  {proBreakEvenViews !== null
+                    ? `${proBreakEvenViews.toLocaleString()} views`
+                    : 'CPM N/A'}
                 </span>
-              )}
+              </div>
+
+              <div className="flex items-center justify-between gap-2 py-1 border-b border-zinc-800/60">
+                <span className="text-zinc-400">Top-5 Entry Bar</span>
+                <span className="font-mono-num font-medium text-zinc-100 text-right">
+                  {top5BarViews > 0 ? (
+                    <>
+                      <span>{top5BarViews.toLocaleString()} views</span>
+                      {top5EntryPayout !== null && (
+                        <span className="text-zinc-400 ml-1">
+                          (${top5EntryPayout.toLocaleString(undefined, {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          })}{' '}
+                          payout)
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <span className="text-zinc-500">No Top-5 bar yet</span>
+                  )}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 py-0.5">
+                <span className="text-zinc-400">Max Cap Target</span>
+                <span className="font-mono-num font-medium text-zinc-100 text-right">
+                  {maxCapTargetViews !== null ? (
+                    <>
+                      <span>{maxCapTargetViews.toLocaleString()} views</span>
+                      <span className="text-zinc-400 ml-1">
+                        (${Math.round(maxPayout).toLocaleString()} cap)
+                      </span>
+                    </>
+                  ) : hasMaxPayout ? (
+                    <span className="text-zinc-400">
+                      ${Math.round(maxPayout).toLocaleString()} cap
+                    </span>
+                  ) : (
+                    <span className="text-zinc-400">Uncapped payout</span>
+                  )}
+                </span>
+              </div>
             </div>
           </div>
-          <div className="flex items-center gap-3">
-            <span className="text-[11px] font-mono-num text-zinc-500 shrink-0">10K</span>
-            <input
-              type="range"
-              min={10_000}
-              max={1_000_000}
-              step={10_000}
-              value={sliderViews}
-              onChange={(e) => setSliderViews(Number(e.target.value))}
-              aria-label="Projected clip views slider"
-              className="w-full clipfy-slider"
-            />
-            <span className="text-[11px] font-mono-num text-zinc-500 shrink-0">1M</span>
+
+          {/* Card 2: Format & Dealbreakers */}
+          <div className="rounded-lg bg-[#09090B] border border-zinc-800/80 p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
+                <ListChecks className="w-3.5 h-3.5 text-indigo-400 shrink-0" strokeWidth={1.75} />
+                <span>Format &amp; Dealbreakers</span>
+              </div>
+              <span className="text-[11px] text-zinc-500">Auto-extracted</span>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="bg-[#18181B] border border-zinc-800 rounded-md px-2.5 py-1.5 text-xs flex items-center justify-between gap-2">
+                <span className="text-zinc-400">Footage Rule</span>
+                <span
+                  className={`inline-flex items-center gap-1.5 font-medium whitespace-nowrap ${
+                    isOriginalCutsOnly ? 'text-amber-400' : 'text-emerald-400'
+                  }`}
+                >
+                  <Film className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+                  <span>
+                    {isOriginalCutsOnly ? 'Original Cuts Only' : 'AI / Repost Allowed'}
+                  </span>
+                </span>
+              </div>
+
+              <div className="bg-[#18181B] border border-zinc-800 rounded-md px-2.5 py-1.5 text-xs flex items-center justify-between gap-2">
+                <span className="text-zinc-400">Bio Link</span>
+                <span
+                  className={`inline-flex items-center gap-1.5 font-medium whitespace-nowrap ${
+                    isBioUrlRequired ? 'text-indigo-300' : 'text-zinc-300'
+                  }`}
+                >
+                  <Link2 className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+                  <span>
+                    {isBioUrlRequired ? 'Bio URL Required' : 'No Bio Link Needed'}
+                  </span>
+                </span>
+              </div>
+
+              <div className="bg-[#18181B] border border-zinc-800 rounded-md px-2.5 py-1.5 text-xs flex items-center justify-between gap-2">
+                <span className="text-zinc-400">Source Assets</span>
+                <span
+                  className={`inline-flex items-center gap-1.5 font-medium whitespace-nowrap ${
+                    hasRawFolderLinked ? 'text-emerald-400' : 'text-zinc-300'
+                  }`}
+                >
+                  <FolderOpen className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+                  <span>
+                    {hasRawFolderLinked ? 'Raw Folder Linked' : 'Self-Sourced Footage'}
+                  </span>
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Card 3: Instant Studio Actions */}
+          <div className="rounded-lg bg-[#09090B] border border-zinc-800/80 p-4 flex flex-col justify-between gap-3">
+            <div className="space-y-1">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
+                <Zap className="w-3.5 h-3.5 text-amber-400 shrink-0" strokeWidth={1.75} />
+                <span>Instant Studio Actions</span>
+              </div>
+              <p className="text-[11px] text-zinc-500">
+                Launch hook generation or reverse-engineer the #1 clip.
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => onGenerateViralHooks?.()}
+                className="w-full h-9 px-3.5 rounded-lg bg-zinc-100 text-zinc-950 hover:bg-white text-xs font-medium inline-flex items-center justify-center gap-2 shadow-sm cursor-pointer whitespace-nowrap transition-colors"
+              >
+                <Wand2 className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+                <span>Generate Viral Hooks</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={!topHighestViewedClip || !onXRayTopClip}
+                onClick={() =>
+                  topHighestViewedClip && onXRayTopClip?.(topHighestViewedClip)
+                }
+                title={
+                  topHighestViewedClip
+                    ? `X-Ray #1 clip (${(topHighestViewedClip.views || 0).toLocaleString()} views)`
+                    : 'No qualifying top clip available to X-Ray yet'
+                }
+                className="w-full h-9 px-3.5 rounded-lg bg-[#18181B] border border-zinc-700 hover:border-zinc-500 disabled:opacity-50 disabled:cursor-not-allowed text-zinc-200 text-xs font-medium inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap transition-colors"
+              >
+                <ScanSearch className="w-3.5 h-3.5 text-indigo-400 shrink-0" strokeWidth={1.75} />
+                <span>X-Ray #1 Top Clip</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>

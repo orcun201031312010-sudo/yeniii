@@ -362,3 +362,162 @@ export async function analyzeYouTubeTimestampsPipeline(params: {
     cachedAt: new Date().toISOString(),
   };
 }
+
+export interface YouTubeClipContext {
+  videoId: string;
+  canonicalUrl: string;
+  title: string;
+  channelTitle?: string;
+  description: string;
+  tags: string[];
+  transcriptSnippet: string;
+}
+
+export async function fetchYouTubeClipContext(
+  rawUrl: string,
+  systemConfig: SystemConfig
+): Promise<YouTubeClipContext | null> {
+  const videoId = extractYouTubeVideoId((rawUrl || '').trim());
+  if (!videoId || !/^[A-Za-z0-9_-]{6,20}$/.test(videoId)) {
+    return null;
+  }
+
+  const canonicalUrl = `https://www.youtube.com/watch?v=${videoId}`;
+  const ytKey = (
+    decryptSecret(systemConfig.youtubeApiKeyEncrypted) ||
+    process.env.YOUTUBE_API_KEY ||
+    ''
+  ).trim();
+
+  let title = '';
+  let channelTitle = '';
+  let description = '';
+  let tags: string[] = [];
+  let transcriptText = '';
+  const captionUrls: string[] = [];
+
+  if (ytKey) {
+    try {
+      const apiResp = await fetch(
+        `https://www.googleapis.com/youtube/v3/videos?part=snippet,statistics&id=${encodeURIComponent(
+          videoId
+        )}&key=${encodeURIComponent(ytKey)}`,
+        { signal: AbortSignal.timeout(7000) }
+      );
+      if (apiResp.ok) {
+        const apiJson = (await apiResp.json()) as {
+          items?: Array<{
+            snippet?: {
+              title?: string;
+              channelTitle?: string;
+              description?: string;
+              tags?: string[];
+            };
+          }>;
+        };
+        const snippet = apiJson.items?.[0]?.snippet;
+        if (snippet) {
+          title = snippet.title || title;
+          channelTitle = snippet.channelTitle || channelTitle;
+          description = snippet.description || description;
+          if (Array.isArray(snippet.tags)) {
+            tags = snippet.tags.filter((t) => typeof t === 'string' && t.trim()).slice(0, 20);
+          }
+        }
+      }
+    } catch {
+      // Fallback to watch page + oEmbed
+    }
+  }
+
+  try {
+    const watchResp = await fetch(canonicalUrl, {
+      headers: {
+        'User-Agent': BROWSER_UA,
+        'Accept-Language': 'en-US,en;q=0.9',
+      },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (watchResp.ok) {
+      const html = await watchResp.text();
+      const extracted = extractPlayerResponseFromWatchHtml(html);
+      if (!title && extracted.title) title = extracted.title;
+      if (!channelTitle && extracted.channelTitle) channelTitle = extracted.channelTitle;
+      if (!description && extracted.description) description = extracted.description;
+      captionUrls.push(...extracted.captionUrls);
+    }
+  } catch {
+    // Continue to oEmbed & timedtext fallback
+  }
+
+  if (!title) {
+    try {
+      const oembedResp = await fetch(
+        `https://www.youtube.com/oembed?url=${encodeURIComponent(canonicalUrl)}&format=json`,
+        { signal: AbortSignal.timeout(5000) }
+      );
+      if (oembedResp.ok) {
+        const oembed = (await oembedResp.json()) as {
+          title?: string;
+          author_name?: string;
+        };
+        title = oembed.title || title;
+        channelTitle = oembed.author_name || channelTitle;
+      }
+    } catch {
+      // Ignore oEmbed failure
+    }
+  }
+
+  const candidateTrackUrls = [
+    ...captionUrls.slice(0, 2),
+    `https://video.google.com/timedtext?lang=en&v=${encodeURIComponent(videoId)}`,
+    `https://www.youtube.com/api/timedtext?lang=en&v=${encodeURIComponent(videoId)}`,
+  ];
+
+  for (const trackUrl of candidateTrackUrls) {
+    if (transcriptText) break;
+    try {
+      const json3Url = trackUrl.includes('fmt=')
+        ? trackUrl
+        : `${trackUrl}${trackUrl.includes('?') ? '&' : '?'}fmt=json3`;
+      const jsonResp = await fetch(json3Url, {
+        headers: { 'User-Agent': BROWSER_UA },
+        signal: AbortSignal.timeout(6000),
+      });
+      if (jsonResp.ok) {
+        const body = await jsonResp.text();
+        if (body.trim().startsWith('{')) {
+          transcriptText = parseJson3CaptionsToLines(body);
+        } else if (body.includes('<text')) {
+          transcriptText = parseTimedtextXmlToLines(body);
+        }
+      }
+      if (!transcriptText) {
+        const xmlResp = await fetch(trackUrl, {
+          headers: { 'User-Agent': BROWSER_UA },
+          signal: AbortSignal.timeout(6000),
+        });
+        if (xmlResp.ok) {
+          const xml = await xmlResp.text();
+          if (xml.includes('<text')) {
+            transcriptText = parseTimedtextXmlToLines(xml);
+          }
+        }
+      }
+    } catch {
+      // Try next caption track
+    }
+  }
+
+  return {
+    videoId,
+    canonicalUrl,
+    title: (title || '').trim(),
+    channelTitle: channelTitle ? channelTitle.trim() : undefined,
+    description: (description || '').trim().slice(0, 2000),
+    tags,
+    transcriptSnippet: (transcriptText || '').trim().slice(0, 6000),
+  };
+}
+

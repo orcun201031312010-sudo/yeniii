@@ -1,21 +1,39 @@
 import { Router } from 'express';
 import type { PublishedClip, PublishedClipStatus } from '../../shared/types';
-import { calculateEstimatedEarnings } from '../../shared/engine';
-import { appendActivity, getDbSnapshot, mutateDb } from '../db';
+import {
+  calculateEstimatedEarnings,
+  computeMonthlyPayoutSummary,
+  extractYouTubeVideoId,
+  sanitizeMonthlyGoalUsd,
+} from '../../shared/engine';
+import {
+  appendActivity,
+  getDbSnapshot,
+  mutateDb,
+  recordTrackedPayoutAuditFeedEntry,
+  toPublicUser,
+} from '../db';
 import { type AuthedRequest, requireAuth } from '../middleware/auth';
 import { fetchLivePostMetrics } from '../services/discovery';
+import {
+  batchFetchYouTubeVideoStats,
+  fetchYouTubeChannelAndShorts,
+  shortMatchesCampaign,
+} from '../services/youtubeChannels';
 
 const VALID_CLIP_STATUSES = new Set<PublishedClipStatus>([
+  'Pending Review',
+  'Approved',
+  'Paid',
   'Drafting',
   'Posted',
   'Submitted',
-  'Paid',
 ]);
 
 function normalizeClipStatus(raw: unknown): PublishedClipStatus {
   return typeof raw === 'string' && VALID_CLIP_STATUSES.has(raw as PublishedClipStatus)
     ? (raw as PublishedClipStatus)
-    : 'Posted';
+    : 'Pending Review';
 }
 
 export const trackerRouter = Router();
@@ -24,7 +42,8 @@ trackerRouter.use(requireAuth);
 
 function enrichTrackerPayload(
   clips: PublishedClip[],
-  campaigns: ReturnType<typeof getDbSnapshot>['campaigns']
+  campaigns: ReturnType<typeof getDbSnapshot>['campaigns'],
+  monthlyGoalUsd?: number
 ) {
   const byCampId = new Map(campaigns.map((c) => [c.id, c]));
 
@@ -48,27 +67,69 @@ function enrichTrackerPayload(
     };
   });
 
-  const totalEstimatedEarnings = Number(
-    enriched.reduce((acc, c) => acc + (c.estimatedEarnings || 0), 0).toFixed(2)
-  );
+  const summary = computeMonthlyPayoutSummary(enriched, monthlyGoalUsd);
   const totalViews = enriched.reduce((acc, c) => acc + (c.views || 0), 0);
   const hasLowBudgetWarning = enriched.some((c) => c.budgetBurnWarning);
 
   return {
     clips: enriched,
-    totalEstimatedEarnings,
+    totalEstimatedEarnings: summary.totalEstimatedEarnings,
     totalViews,
     hasLowBudgetWarning,
+    monthlyGoalUsd: summary.monthlyGoalUsd,
+    verifiedPaidTotal: summary.verifiedPaidTotal,
+    approvedTotal: summary.approvedTotal,
+    pendingReviewTotal: summary.pendingReviewTotal,
+    approvedPendingTotal: summary.approvedPendingTotal,
+    progressPercent: summary.progressPercent,
+    pipelineProgressPercent: summary.pipelineProgressPercent,
+    platformBreakdown: summary.platformBreakdown,
   };
 }
 
 trackerRouter.get('/clips', (req: AuthedRequest, res) => {
   const db = getDbSnapshot();
+  const user = db.users.find((u) => u.id === req.user!.id);
   const userClips = (db.publishedClips || [])
     .filter((c) => c.userId === req.user!.id)
     .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
 
-  res.json(enrichTrackerPayload(userClips, db.campaigns));
+  res.json(enrichTrackerPayload(userClips, db.campaigns, user?.monthlyGoalUsd));
+});
+
+async function handleUpdateMonthlyGoal(req: AuthedRequest, res: import('express').Response) {
+  const raw = (req.body as { monthlyGoalUsd?: unknown } | undefined)?.monthlyGoalUsd;
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num < 50 || num > 1_000_000) {
+    res.status(400).json({
+      error: 'Enter a monthly goal between $50 and $1,000,000.',
+    });
+    return;
+  }
+
+  const sanitizedGoal = sanitizeMonthlyGoalUsd(num);
+  const payload = await mutateDb((db) => {
+    const user = db.users.find((u) => u.id === req.user!.id);
+    if (!user) throw new Error('User not found.');
+    user.monthlyGoalUsd = sanitizedGoal;
+    const userClips = (db.publishedClips || [])
+      .filter((c) => c.userId === req.user!.id)
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+    return {
+      ...enrichTrackerPayload(userClips, db.campaigns, user.monthlyGoalUsd),
+      user: toPublicUser(user, db),
+    };
+  });
+
+  res.json(payload);
+}
+
+trackerRouter.put('/goal', (req: AuthedRequest, res) => {
+  void handleUpdateMonthlyGoal(req, res);
+});
+
+trackerRouter.patch('/goal', (req: AuthedRequest, res) => {
+  void handleUpdateMonthlyGoal(req, res);
 });
 
 trackerRouter.post('/clips', async (req: AuthedRequest, res) => {
@@ -159,8 +220,16 @@ trackerRouter.post('/clips', async (req: AuthedRequest, res) => {
       creditsDelta: 0,
     });
 
+    const user = db.users.find((u) => u.id === req.user!.id);
+    if (newClip.estimatedEarnings > 0) {
+      recordTrackedPayoutAuditFeedEntry(db, {
+        campaign,
+        clip: newClip,
+        actorNameOrEmail: user?.name || user?.email,
+      });
+    }
     const userClips = db.publishedClips.filter((c) => c.userId === req.user!.id);
-    return enrichTrackerPayload(userClips, db.campaigns);
+    return enrichTrackerPayload(userClips, db.campaigns, user?.monthlyGoalUsd);
   });
 
   res.status(201).json(payload);
@@ -212,10 +281,205 @@ trackerRouter.post('/sync', async (req: AuthedRequest, res) => {
       target.lastSyncedAt = nowIso;
     }
 
+    const user = db.users.find((u) => u.id === req.user!.id);
     const updatedUserClips = (db.publishedClips || []).filter(
       (c) => c.userId === req.user!.id
     );
-    return enrichTrackerPayload(updatedUserClips, db.campaigns);
+    return enrichTrackerPayload(updatedUserClips, db.campaigns, user?.monthlyGoalUsd);
+  });
+
+  res.json(payload);
+});
+
+trackerRouter.post('/sync-youtube', async (req: AuthedRequest, res) => {
+  const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
+    autoImportMatched?: boolean;
+    campaignId?: string;
+    refreshChannels?: boolean;
+  };
+
+  const snap = getDbSnapshot();
+  const user = snap.users.find((u) => u.id === req.user!.id);
+  if (!user) {
+    res.status(404).json({ error: 'User not found.' });
+    return;
+  }
+
+  const userClips = (snap.publishedClips || []).filter(
+    (c) => c.userId === req.user!.id
+  );
+
+  // Optionally refresh connected YouTube channels first so newly uploaded Shorts are discovered
+  let connectedChannels = user.connectedYouTubeChannels || [];
+  if (body.autoImportMatched && body.refreshChannels && connectedChannels.length > 0) {
+    const refreshedList = await Promise.all(
+      connectedChannels.map(async (ch) => {
+        try {
+          return await fetchYouTubeChannelAndShorts({
+            input: ch.channelId,
+            systemConfig: snap.systemConfig,
+            existingConnectedAt: ch.connectedAt,
+          });
+        } catch {
+          return ch;
+        }
+      })
+    );
+    connectedChannels = refreshedList;
+  }
+
+  // Batch fetch live statistics for all tracked YouTube clips
+  const clipVideoIds = new Map<string, string>();
+  for (const clip of userClips) {
+    if (
+      clip.platform === 'youtube' ||
+      /youtube\.com|youtu\.be/i.test(clip.postUrl)
+    ) {
+      const vid = extractYouTubeVideoId(clip.postUrl);
+      if (vid) {
+        clipVideoIds.set(clip.id, vid);
+      }
+    }
+  }
+
+  const statsMap = await batchFetchYouTubeVideoStats(
+    Array.from(clipVideoIds.values()),
+    snap.systemConfig
+  );
+
+  const payload = await mutateDb((db) => {
+    const nowIso = new Date().toISOString();
+    if (!Array.isArray(db.publishedClips)) db.publishedClips = [];
+
+    const dbUser = db.users.find((u) => u.id === req.user!.id);
+    if (dbUser && body.autoImportMatched && body.refreshChannels) {
+      dbUser.connectedYouTubeChannels = connectedChannels;
+    }
+
+    let syncedCount = 0;
+
+    for (const [clipId, videoId] of clipVideoIds.entries()) {
+      const target = db.publishedClips.find(
+        (c) => c.id === clipId && c.userId === req.user!.id
+      );
+      if (!target) continue;
+
+      const camp = db.campaigns.find(
+        (c) => c.id === target.campaignId || c.crCampaignId === target.campaignId
+      );
+      if (camp) {
+        if (typeof camp.cpmRate === 'number') target.cpmRate = camp.cpmRate;
+        if (typeof camp.maxPayoutPerClip === 'number') {
+          target.maxPayoutPerClip = camp.maxPayoutPerClip;
+        }
+      }
+
+      const live = statsMap.get(videoId);
+      if (live) {
+        target.views = Math.max(target.views || 0, live.views);
+        target.likes = Math.max(target.likes || 0, live.likes);
+        syncedCount += 1;
+      }
+
+      target.estimatedEarnings = calculateEstimatedEarnings(
+        target.views,
+        target.cpmRate,
+        target.maxPayoutPerClip
+      );
+      target.lastSyncedAt = nowIso;
+    }
+
+    let autoImportedCount = 0;
+    if (body.autoImportMatched && connectedChannels.length > 0) {
+      const userCampaigns = db.campaigns.filter(
+        (c) => c.userId === req.user!.id || req.user!.is_admin
+      );
+      const targetCampaign = body.campaignId
+        ? userCampaigns.find((c) => c.id === body.campaignId)
+        : null;
+      const candidateCampaigns = targetCampaign
+        ? [targetCampaign]
+        : userCampaigns;
+
+      const existingVideoIds = new Set<string>();
+      for (const c of db.publishedClips) {
+        if (c.userId !== req.user!.id) continue;
+        const vid = extractYouTubeVideoId(c.postUrl);
+        if (vid) existingVideoIds.add(vid);
+      }
+
+      for (const ch of connectedChannels) {
+        for (const short of ch.recentShorts || []) {
+          if (existingVideoIds.has(short.videoId)) continue;
+          const matchedCamp = candidateCampaigns.find((camp) =>
+            shortMatchesCampaign(short, camp)
+          );
+          if (!matchedCamp) continue;
+
+          const cpmRate = matchedCamp.cpmRate ?? 1.5;
+          const maxPayoutPerClip = matchedCamp.maxPayoutPerClip ?? 500;
+          const estimatedEarnings = calculateEstimatedEarnings(
+            short.views,
+            cpmRate,
+            maxPayoutPerClip
+          );
+
+          const importedClip: PublishedClip = {
+            id: `pclip_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            userId: req.user!.id,
+            campaignId: matchedCamp.id,
+            campaignTitle: matchedCamp.title,
+            channelKitId: ch.id,
+            platform: 'youtube',
+            postUrl: short.url,
+            views: short.views,
+            likes: short.likes,
+            cpmRate,
+            maxPayoutPerClip,
+            estimatedEarnings,
+            status: 'Pending Review',
+            notes: `Auto-imported from ${ch.handle}`,
+            lastSyncedAt: nowIso,
+            createdAt: nowIso,
+          };
+
+          db.publishedClips.unshift(importedClip);
+          if (importedClip.estimatedEarnings > 0) {
+            recordTrackedPayoutAuditFeedEntry(db, {
+              campaign: matchedCamp,
+              clip: importedClip,
+              actorNameOrEmail: dbUser?.name || dbUser?.email,
+            });
+          }
+          existingVideoIds.add(short.videoId);
+          autoImportedCount += 1;
+        }
+      }
+    }
+
+    if (syncedCount > 0 || autoImportedCount > 0) {
+      appendActivity(db, {
+        userId: req.user!.id,
+        type: 'video_scan',
+        title: 'YouTube Clips Auto-Synced',
+        detail: `Synced ${syncedCount} YouTube clip(s)${
+          autoImportedCount > 0
+            ? ` and auto-imported ${autoImportedCount} matched Short(s)`
+            : ''
+        }.`,
+        creditsDelta: 0,
+      });
+    }
+
+    const updatedUserClips = db.publishedClips
+      .filter((c) => c.userId === req.user!.id)
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+
+    return {
+      ...enrichTrackerPayload(updatedUserClips, db.campaigns, dbUser?.monthlyGoalUsd),
+      syncedCount,
+      autoImportedCount,
+    };
   });
 
   res.json(payload);
@@ -252,10 +516,24 @@ trackerRouter.patch('/clips/:id', async (req: AuthedRequest, res) => {
       );
       target.lastSyncedAt = new Date().toISOString();
 
+      const user = db.users.find((u) => u.id === req.user!.id);
+      if (
+        target.estimatedEarnings > 0 &&
+        (body.status === 'Approved' || body.status === 'Paid' || typeof body.views === 'number')
+      ) {
+        const camp = db.campaigns.find(
+          (c) => c.id === target.campaignId || c.crCampaignId === target.campaignId
+        );
+        recordTrackedPayoutAuditFeedEntry(db, {
+          campaign: camp,
+          clip: target,
+          actorNameOrEmail: user?.name || user?.email,
+        });
+      }
       const userClips = (db.publishedClips || []).filter(
         (c) => c.userId === req.user!.id
       );
-      return enrichTrackerPayload(userClips, db.campaigns);
+      return enrichTrackerPayload(userClips, db.campaigns, user?.monthlyGoalUsd);
     });
 
     res.json(payload);
@@ -271,8 +549,9 @@ trackerRouter.delete('/clips/:id', async (req: AuthedRequest, res) => {
     db.publishedClips = (db.publishedClips || []).filter(
       (c) => !(c.id === req.params.id && c.userId === req.user!.id)
     );
+    const user = db.users.find((u) => u.id === req.user!.id);
     const userClips = db.publishedClips.filter((c) => c.userId === req.user!.id);
-    return enrichTrackerPayload(userClips, db.campaigns);
+    return enrichTrackerPayload(userClips, db.campaigns, user?.monthlyGoalUsd);
   });
   res.json(payload);
 });

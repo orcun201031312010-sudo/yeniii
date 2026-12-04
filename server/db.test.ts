@@ -8,7 +8,9 @@ import {
   computeCampaignRulesCount,
   createDbController,
   defaultDb,
+  maskActorHandle,
   normalizeLoadedDb,
+  recordTrackedPayoutAuditFeedEntry,
   sortPublicAuditFeed,
   type SupabaseStateClient,
   toSanitizedPublicAuditItem,
@@ -352,10 +354,12 @@ test('publicAuditFeed upsert preserves admin isFeatured/hidden, caps at 30 entri
       cpmRate: 3.5,
       rules: baseRules,
     },
-    { source: 'user_audit' }
+    { source: 'user_audit', actorNameOrEmail: 'Orcun' }
   );
   assert.equal(reAudited.isFeatured, true);
   assert.equal(reAudited.cpmRate, 3.5);
+  assert.equal(reAudited.maskedUser, 'o****');
+  assert.equal(reAudited.actionType, 'audited');
   assert.equal(db.publicAuditFeed?.length, 1);
 
   // Fill past 30 entries and verify cap at 30 while preserving featured item
@@ -386,4 +390,53 @@ test('publicAuditFeed upsert preserves admin isFeatured/hidden, caps at 30 entri
   assert.equal('userId' in sanitized, false);
   assert.equal('userEmail' in sanitized, false);
   assert.equal(sanitized.campaignTitle, 'Campaign A Updated');
+  assert.equal(sanitized.maskedUser, 'o****');
+  assert.equal(sanitized.actionType, 'audited');
+});
+
+test('maskActorHandle and recordTrackedPayoutAuditFeedEntry store privacy-masked payout events', () => {
+  assert.equal(maskActorHandle('Orcun'), 'o****');
+  assert.equal(maskActorHandle('orcun@clipfy.app'), 'o****');
+  assert.equal(maskActorHandle('  Mert_Clips '), 'm****');
+  assert.equal(maskActorHandle(''), 'c****');
+
+  const db = defaultDb();
+  const payoutItem = recordTrackedPayoutAuditFeedEntry(db, {
+    campaign: {
+      id: 'c_segura',
+      crCampaignId: 'tom-segura-preposterous',
+      campaignSlug: 'tom-segura-preposterous',
+      title: 'Tom Segura Preposterous',
+      url: 'https://contentrewards.com/c/campaigns/tom-segura-preposterous',
+      cpmRate: 2.0,
+      rules: {
+        aiBanned: false,
+        aiBanReasons: [],
+        mandatoryHashtags: ['#TomSegura'],
+        requiredPhrases: [],
+        requiredBioUrls: [],
+        contentRules: [],
+        prohibitedContent: [],
+        otherRequirements: [],
+      },
+    },
+    clip: {
+      id: 'clip_payout_1',
+      campaignId: 'c_segura',
+      campaignTitle: 'Tom Segura Preposterous',
+      cpmRate: 2.0,
+      estimatedEarnings: 142.5,
+    },
+    actorNameOrEmail: 'mert@clipfy.app',
+  });
+
+  assert.ok(payoutItem);
+  assert.equal(payoutItem.maskedUser, 'm****');
+  assert.equal(payoutItem.actionType, 'tracked_payout');
+  assert.equal(payoutItem.payoutAmount, 142.5);
+
+  const sanitizedPayout = toSanitizedPublicAuditItem(payoutItem);
+  assert.equal(sanitizedPayout.maskedUser, 'm****');
+  assert.equal(sanitizedPayout.actionType, 'tracked_payout');
+  assert.equal(sanitizedPayout.payoutAmount, 142.5);
 });

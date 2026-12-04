@@ -126,6 +126,109 @@
   }
 }
 
+@keyframes studio-progress-bar {
+  0% {
+    transform: scaleX(0);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes studio-svg-draw {
+  0% {
+    stroke-dashoffset: 420;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes studio-area-fade {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes studio-row-stagger {
+  0% {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes studio-bar-grow {
+  0% {
+    transform: scaleX(0);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes studio-packet-flow {
+  0% {
+    opacity: 0;
+    transform: translateX(-8px);
+  }
+  25% {
+    opacity: 1;
+  }
+  75% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(30px);
+  }
+}
+
+@keyframes studio-playhead-sweep {
+  0% {
+    transform: translateX(8%);
+  }
+  50% {
+    transform: translateX(82%);
+  }
+  100% {
+    transform: translateX(8%);
+  }
+}
+
+@keyframes studio-spark-draw {
+  0% {
+    stroke-dashoffset: 240;
+  }
+  65%, 100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes studio-burn-pulse {
+  0%, 100% {
+    opacity: 0.72;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes studio-pro-glow {
+  0%, 100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 0.95;
+  }
+}
+
 .animate-studio-enter {
   animation: studio-enter 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
@@ -144,6 +247,53 @@
 
 .animate-confetti-piece {
   animation: studio-spark 500ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-progress-bar,
+.animate-progress-5500 {
+  transform-origin: left center;
+  animation: studio-progress-bar 5.5s linear forwards;
+}
+
+.animate-svg-draw-once {
+  stroke-dasharray: 420;
+  stroke-dashoffset: 0;
+  animation: studio-svg-draw 1.15s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-area-fade {
+  animation: studio-area-fade 900ms ease-out both;
+}
+
+.animate-row-stagger {
+  animation: studio-row-stagger 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-bar-grow {
+  transform-origin: left center;
+  animation: studio-bar-grow 700ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-packet-flow {
+  animation: studio-packet-flow 2.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.animate-playhead-sweep {
+  animation: studio-playhead-sweep 4.4s ease-in-out infinite;
+}
+
+.animate-spark-draw {
+  stroke-dasharray: 240;
+  stroke-dashoffset: 240;
+  animation: studio-spark-draw 3.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.animate-burn-pulse {
+  animation: studio-burn-pulse 2.4s ease-in-out infinite;
+}
+
+.animate-pro-glow {
+  animation: studio-pro-glow 3.6s ease-in-out infinite;
 }
 
 /* Minimalist Precision Range Slider */
@@ -190,7 +340,18 @@ input[type="range"].clipfy-slider::-moz-range-thumb {
   .animate-studio-modal,
   .animate-shake,
   .animate-marquee,
-  .animate-confetti-piece {
+  .animate-confetti-piece,
+  .animate-progress-bar,
+  .animate-progress-5500,
+  .animate-svg-draw-once,
+  .animate-area-fade,
+  .animate-row-stagger,
+  .animate-bar-grow,
+  .animate-packet-flow,
+  .animate-playhead-sweep,
+  .animate-spark-draw,
+  .animate-burn-pulse,
+  .animate-pro-glow {
     animation: none !important;
   }
 }

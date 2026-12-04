@@ -19,10 +19,14 @@ import {
 import {
   appendActivity,
   type ClipfyDatabase,
+  getCampaignBudgetMetrics,
   getDbSnapshot,
   incrementCacheHitSaved,
   mutateDb,
   notifyWatchersOfLowBudget,
+  recordBudgetSnapshot,
+  resolveCampaignSnapshotKey,
+  resolveEffectivePlanTier,
   sortPublicAuditFeed,
   toPublicUser,
   toSanitizedPublicAuditItem,
@@ -59,7 +63,11 @@ publicRouter.get('/audit-feed', (_req, res) => {
   const db = getDbSnapshot();
   const visible = (db.publicAuditFeed || []).filter((item) => !item.hidden);
   const feed = sortPublicAuditFeed(visible).map(toSanitizedPublicAuditItem);
-  res.json({ feed });
+  const paidCount = (db.users || []).filter(
+    (u) => resolveEffectivePlanTier(db, u).planTier !== 'free'
+  ).length;
+  const foundingSpotsClaimed = Math.min(49, 38 + paidCount);
+  res.json({ feed, foundingSpotsClaimed });
 });
 
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
@@ -175,7 +183,10 @@ function resolveStrictMatchTerms(campaign: Partial<Campaign>): string[] {
   return Array.from(new Set(fallback));
 }
 
-function sanitizeCampaignForDisplay(campaign: Campaign): Campaign {
+function sanitizeCampaignForDisplay(
+  campaign: Campaign,
+  db?: ClipfyDatabase
+): Campaign {
   const cleanRules = campaign.rules ? mergeRules(campaign.rules, {}) : campaign.rules;
   const cleanPlatformStats = (campaign.platformStats || []).map((s) => {
     if (!s.errorMessage) return s;
@@ -191,11 +202,15 @@ function sanitizeCampaignForDisplay(campaign: Campaign): Campaign {
     }
     return { ...s, errorMessage: cleanMsg };
   });
-  return {
+  const base: Campaign = {
     ...campaign,
     rules: cleanRules,
     platformStats: cleanPlatformStats,
   };
+  if (db) {
+    base.budgetBurn = getCampaignBudgetMetrics(db, base);
+  }
+  return base;
 }
 
 campaignsRouter.get('/', (req: AuthedRequest, res) => {
@@ -207,7 +222,7 @@ campaignsRouter.get('/', (req: AuthedRequest, res) => {
       if (pinDiff !== 0) return pinDiff;
       return Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
     })
-    .map(sanitizeCampaignForDisplay);
+    .map((c) => sanitizeCampaignForDisplay(c, db));
   res.json({ campaigns: list });
 });
 
@@ -256,7 +271,7 @@ campaignsRouter.get('/:id', (req: AuthedRequest, res) => {
     res.status(404).json({ error: 'Campaign not found.' });
     return;
   }
-  res.json({ campaign: sanitizeCampaignForDisplay(campaign) });
+  res.json({ campaign: sanitizeCampaignForDisplay(campaign, db) });
 });
 
 function applyBotUpdatesAndOverrides(params: {
@@ -479,7 +494,14 @@ export async function executeCampaignPipeline(params: {
     });
 
     notifyWatchersOfLowBudget(db, campaignRecord);
-    upsertPublicAuditFeedEntry(db, campaignRecord, params.auditFeedOptions ?? { source: 'user_audit' });
+    recordBudgetSnapshot(db, campaignRecord, nowIso);
+    const actorUser = db.users.find((u) => u.id === params.userId);
+    upsertPublicAuditFeedEntry(db, campaignRecord, {
+      source: 'user_audit',
+      ...(params.auditFeedOptions ?? {}),
+      actorNameOrEmail: actorUser?.name || actorUser?.email,
+    });
+    campaignRecord.budgetBurn = getCampaignBudgetMetrics(db, campaignRecord);
   });
 
   return campaignRecord;
@@ -616,7 +638,17 @@ export async function serveCachedCampaignToUser(params: {
       creditsDelta: 0,
     });
 
-    upsertPublicAuditFeedEntry(db, cloned, auditFeedOptions ?? { source: 'user_audit' });
+    const snapshotKey = resolveCampaignSnapshotKey(cloned);
+    if (!db.budgetSnapshots?.[snapshotKey]?.length) {
+      recordBudgetSnapshot(db, cloned, cloned.cachedAt || nowIso);
+    }
+    cloned.budgetBurn = getCampaignBudgetMetrics(db, cloned);
+
+    upsertPublicAuditFeedEntry(db, cloned, {
+      source: 'user_audit',
+      ...(auditFeedOptions ?? {}),
+      actorNameOrEmail: owner?.name || owner?.email,
+    });
     return cloned;
   });
 }
@@ -645,6 +677,24 @@ campaignsRouter.post('/analyze', analyzeRateLimiter, async (req: AuthedRequest, 
   try {
     const snap = getDbSnapshot();
     const nowMs = Date.now();
+
+    const dbUser = snap.users.find((u) => u.id === req.user!.id);
+    const effTier = dbUser ? resolveEffectivePlanTier(snap, dbUser).planTier : 'free';
+    if (effTier === 'free') {
+      const todayIso = new Date().toISOString().slice(0, 10);
+      const userCampaignsToday = snap.campaigns.filter(
+        (c) =>
+          c.userId === req.user!.id &&
+          (String(c.cachedAt || c.updatedAt || '').startsWith(todayIso))
+      ).length;
+      if (userCampaignsToday >= 2) {
+        res.status(403).json({
+          error: 'Free plan daily analysis limit reached (2 / 2 campaigns today). Upgrade to Clipfy Pro for unlimited campaign audits and AI Hook Studio.',
+          limitReached: true,
+        });
+        return;
+      }
+    }
 
     const campaignSlug = normalizeCampaignSlug(crCampaignId);
 
@@ -812,7 +862,7 @@ campaignsRouter.post('/:id/reverify', async (req: AuthedRequest, res) => {
         creditsDelta: 0,
       });
 
-      return c;
+      return sanitizeCampaignForDisplay(c, db);
     });
 
     res.json({ campaign: updated });
@@ -894,7 +944,7 @@ campaignsRouter.post('/:id/add-video', async (req: AuthedRequest, res) => {
         creditsDelta: 0,
       });
 
-      return c;
+      return sanitizeCampaignForDisplay(c, db);
     });
 
     res.json({ campaign: updated });
@@ -952,6 +1002,9 @@ campaignsRouter.post(
     return;
   }
 
+  const currentUser = db.users.find((u) => u.id === req.user!.id);
+  const clipperDna = currentUser?.clipperDna || null;
+
   const { customAngle, focusVideoUrl, forceRefresh } = (req.body || {}) as {
     customAngle?: string;
     focusVideoUrl?: string;
@@ -959,8 +1012,9 @@ campaignsRouter.post(
   };
 
   const campaignSlug = campaign.campaignSlug || normalizeCampaignSlug(campaign.crCampaignId || campaign.id);
+  const dnaStamp = clipperDna?.updatedAt || 'no-dna';
   const cacheKey = stableUrlHash(
-    `${campaignSlug}::${(focusVideoUrl || '').trim()}::${(customAngle || '').trim().toLowerCase()}`
+    `${campaignSlug}::${dnaStamp}::${(focusVideoUrl || '').trim()}::${(customAngle || '').trim().toLowerCase()}`
   );
   const nowMs = Date.now();
 
@@ -982,6 +1036,7 @@ campaignsRouter.post(
           cachedAt: cachedEntry.cachedAt,
         },
         cached: true,
+        tailoredToDna: Boolean(clipperDna),
       });
       return;
     }
@@ -992,6 +1047,7 @@ campaignsRouter.post(
       campaign,
       customAngle,
       focusVideoUrl,
+      clipperDna,
     });
     const nowIso = new Date().toISOString();
     const storedStudio = { ...studio, cached: false, cachedAt: nowIso };
@@ -1020,13 +1076,117 @@ campaignsRouter.post(
       });
     });
 
-    res.json({ studio: storedStudio, cached: false });
+    res.json({
+      studio: storedStudio,
+      cached: false,
+      tailoredToDna: Boolean(clipperDna),
+    });
   } catch (err) {
     res.status(502).json({
       error:
         err instanceof Error
           ? err.message
           : 'Failed to generate AI hooks and CapCut blueprints.',
+    });
+  }
+});
+
+export const hooksRouter = Router();
+hooksRouter.use(requireAuth);
+
+hooksRouter.post('/', hookStudioRateLimiter, async (req: AuthedRequest, res) => {
+  const { campaignId, customAngle, focusVideoUrl, forceRefresh } = (req.body || {}) as {
+    campaignId?: string;
+    customAngle?: string;
+    focusVideoUrl?: string;
+    forceRefresh?: boolean;
+  };
+
+  const db = getDbSnapshot();
+  const userCampaigns = db.campaigns.filter(
+    (c) => c.userId === req.user!.id || req.user!.is_admin
+  );
+  const campaign = campaignId
+    ? userCampaigns.find((c) => c.id === campaignId)
+    : userCampaigns[0];
+  if (!campaign) {
+    res.status(404).json({ error: 'Analyze a campaign first before generating hooks.' });
+    return;
+  }
+
+  const currentUser = db.users.find((u) => u.id === req.user!.id);
+  const clipperDna = currentUser?.clipperDna || null;
+
+  const campaignSlug =
+    campaign.campaignSlug || normalizeCampaignSlug(campaign.crCampaignId || campaign.id);
+  const dnaStamp = clipperDna?.updatedAt || 'no-dna';
+  const cacheKey = stableUrlHash(
+    `${campaignSlug}::${dnaStamp}::${(focusVideoUrl || '').trim()}::${(customAngle || '').trim().toLowerCase()}`
+  );
+  const nowMs = Date.now();
+
+  if (!forceRefresh) {
+    const cachedEntry = db.hookStudioCache?.[cacheKey];
+    if (
+      cachedEntry &&
+      Number.isFinite(Date.parse(cachedEntry.cachedAt)) &&
+      nowMs - Date.parse(cachedEntry.cachedAt) < CACHE_TTL_MS
+    ) {
+      await mutateDb((mDb) => {
+        incrementCacheHitSaved(mDb, 1);
+        touchUserActivity(mDb, req.user!.id);
+      });
+      res.json({
+        studio: {
+          ...cachedEntry.studio,
+          cached: true,
+          cachedAt: cachedEntry.cachedAt,
+        },
+        cached: true,
+        tailoredToDna: Boolean(clipperDna),
+      });
+      return;
+    }
+  }
+
+  try {
+    const studio = await generateHookAndCapCutStudio({
+      campaign,
+      customAngle,
+      focusVideoUrl,
+      clipperDna,
+    });
+    const nowIso = new Date().toISOString();
+    const storedStudio = { ...studio, cached: false, cachedAt: nowIso };
+
+    await mutateDb((mDb) => {
+      if (!mDb.hookStudioCache) mDb.hookStudioCache = {};
+      mDb.hookStudioCache[cacheKey] = {
+        key: cacheKey,
+        campaignSlug,
+        focusVideoUrl: focusVideoUrl?.trim() || undefined,
+        customAngle: customAngle?.trim() || undefined,
+        studio: storedStudio,
+        cachedAt: nowIso,
+      };
+      if (!mDb.systemConfig.telemetry) {
+        mDb.systemConfig.telemetry = { geminiCalls: 0, crayoJobs: 0, cacheHits: 0 };
+      }
+      mDb.systemConfig.telemetry.geminiCalls += 1;
+      touchUserActivity(mDb, req.user!.id);
+    });
+
+    res.json({
+      studio: storedStudio,
+      cached: false,
+      tailoredToDna: Boolean(clipperDna),
+    });
+  } catch (err) {
+    res.status(502).json({
+      error:
+        err instanceof Error
+          ? err.message
+          : 'Failed to generate AI hooks.',
     });
   }
 });

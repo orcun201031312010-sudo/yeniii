@@ -5,6 +5,8 @@ import type {
   ActivityItem,
   AdminAuditFeedItem,
   BotSessionEntry,
+  BudgetBurnMetrics,
+  BudgetSnapshot,
   CachedHookStudioEntry,
   Campaign,
   CandidateVideo,
@@ -24,12 +26,16 @@ import type {
   YouTubeTimestampsResult,
   SupportTicket,
   SupportThread,
+  SharedCampaignSnapshot,
 } from '../shared/types';
 import {
   calculateCampaignOpportunityScore,
+  computeBudgetBurnVelocity,
   computeCampaignRulesCount,
+  computeVideoViewsPerDay,
   normalizeCampaignSlug,
   sanitizeHashtagList,
+  sanitizeMonthlyGoalUsd,
   stableUrlHash,
   verifyAndRankVideos,
 } from '../shared/engine';
@@ -46,6 +52,7 @@ export interface ClipfyDatabase {
   creditLedger: CreditLedgerEntry[];
   publishedClips: PublishedClip[];
   topVideosBySlug?: Record<string, CandidateVideo[]>;
+  budgetSnapshots?: Record<string, BudgetSnapshot[]>;
   hookStudioCache?: Record<string, CachedHookStudioEntry>;
   youtubeTimestampsCache?: Record<string, YouTubeTimestampsResult>;
   folderInspectCache?: Record<string, FolderInspectResult>;
@@ -54,6 +61,7 @@ export interface ClipfyDatabase {
   supportThreads?: SupportThread[];
   notifications?: UserNotification[];
   publicAuditFeed?: AdminAuditFeedItem[];
+  sharedSnapshots?: Record<string, SharedCampaignSnapshot>;
   cacheHitsSaved?: number;
 }
 
@@ -115,6 +123,7 @@ export const defaultDb = (): ClipfyDatabase => ({
   creditLedger: [],
   publishedClips: [],
   topVideosBySlug: {},
+  budgetSnapshots: {},
   hookStudioCache: {},
   youtubeTimestampsCache: {},
   folderInspectCache: {},
@@ -123,6 +132,7 @@ export const defaultDb = (): ClipfyDatabase => ({
   supportThreads: [],
   notifications: [],
   publicAuditFeed: [],
+  sharedSnapshots: {},
   cacheHitsSaved: 0,
 });
 
@@ -355,11 +365,42 @@ export function normalizeLoadedDb(rawInput: unknown): ClipfyDatabase {
             ? Math.max(0, Math.round(u.campaignsAnalyzedCount))
             : campaigns.filter((c) => c.userId === u.id).length,
         channelKits: Array.isArray(u.channelKits) ? u.channelKits : [],
+        connectedYouTubeChannels: Array.isArray(u.connectedYouTubeChannels)
+          ? u.connectedYouTubeChannels.filter(
+              (ch) => Boolean(ch && typeof ch === 'object' && typeof ch.channelId === 'string')
+            )
+          : [],
+        socialThemePages: Array.isArray(u.socialThemePages)
+          ? u.socialThemePages
+              .filter((p) => Boolean(p && typeof p === 'object' && typeof p.handle === 'string'))
+              .map((p) => ({
+                ...p,
+                postedCampaignIds: Array.isArray(p.postedCampaignIds) ? p.postedCampaignIds : [],
+              }))
+          : [],
         remixBlueprints: Array.isArray(u.remixBlueprints) ? u.remixBlueprints : [],
         totalSpentCredits:
           typeof u.totalSpentCredits === 'number' && Number.isFinite(u.totalSpentCredits)
             ? u.totalSpentCredits
             : 0,
+        xrayUsageDate: typeof u.xrayUsageDate === 'string' ? u.xrayUsageDate : undefined,
+        xrayUsageCount:
+          typeof u.xrayUsageCount === 'number' && Number.isFinite(u.xrayUsageCount)
+            ? Math.max(0, Math.round(u.xrayUsageCount))
+            : 0,
+        stallScanUsageDate:
+          typeof u.stallScanUsageDate === 'string' ? u.stallScanUsageDate : undefined,
+        stallScanUsageCount:
+          typeof u.stallScanUsageCount === 'number' && Number.isFinite(u.stallScanUsageCount)
+            ? Math.max(0, Math.round(u.stallScanUsageCount))
+            : 0,
+        monthlyGoalUsd: sanitizeMonthlyGoalUsd(u.monthlyGoalUsd),
+        clipperDna:
+          u.clipperDna &&
+          typeof u.clipperDna === 'object' &&
+          Array.isArray(u.clipperDna.primaryPillars)
+            ? u.clipperDna
+            : undefined,
       };
     });
 
@@ -495,9 +536,47 @@ export function normalizeLoadedDb(rawInput: unknown): ClipfyDatabase {
             item.source === 'admin_showcase'
               ? ('admin_showcase' as const)
               : ('user_audit' as const),
+          maskedUser: maskActorHandle(item.maskedUser),
+          actionType:
+            item.actionType === 'tracked_payout'
+              ? ('tracked_payout' as const)
+              : ('audited' as const),
+          ...(typeof item.payoutAmount === 'number' && Number.isFinite(item.payoutAmount)
+            ? { payoutAmount: Number(item.payoutAmount.toFixed(2)) }
+            : {}),
         }))
         .slice(0, 30)
     : [];
+  const rawBudgetSnapshots =
+    parsed.budgetSnapshots && typeof parsed.budgetSnapshots === 'object'
+      ? parsed.budgetSnapshots
+      : {};
+  const budgetSnapshots: Record<string, BudgetSnapshot[]> = {};
+  for (const [key, list] of Object.entries(rawBudgetSnapshots)) {
+    const cleanKey = normalizeCampaignSlug(key);
+    if (!cleanKey || !Array.isArray(list)) continue;
+    const cleanedList = list
+      .filter(
+        (s): s is BudgetSnapshot =>
+          Boolean(
+            s &&
+              typeof s === 'object' &&
+              typeof s.campaignUrl === 'string' &&
+              typeof s.remainingBudget === 'number' &&
+              Number.isFinite(s.remainingBudget) &&
+              typeof s.budgetPercent === 'number' &&
+              Number.isFinite(s.budgetPercent) &&
+              typeof s.recordedAt === 'string' &&
+              Number.isFinite(Date.parse(s.recordedAt))
+          )
+      )
+      .sort((a, b) => Date.parse(a.recordedAt) - Date.parse(b.recordedAt))
+      .slice(-10);
+    if (cleanedList.length > 0) {
+      budgetSnapshots[cleanKey] = cleanedList;
+    }
+  }
+
   const cacheHitsSaved = Math.max(
     Number(parsed.cacheHitsSaved ?? 0) || 0,
     Number(systemConfig.telemetry?.cacheHits ?? 0) || 0
@@ -512,6 +591,7 @@ export function normalizeLoadedDb(rawInput: unknown): ClipfyDatabase {
     creditLedger: rawLedger,
     publishedClips: rawTrackedClips,
     topVideosBySlug,
+    budgetSnapshots,
     hookStudioCache,
     youtubeTimestampsCache,
     folderInspectCache,
@@ -520,6 +600,10 @@ export function normalizeLoadedDb(rawInput: unknown): ClipfyDatabase {
     supportThreads,
     notifications,
     publicAuditFeed,
+    sharedSnapshots:
+      parsed.sharedSnapshots && typeof parsed.sharedSnapshots === 'object'
+        ? parsed.sharedSnapshots
+        : {},
     cacheHitsSaved,
   };
 }
@@ -1087,8 +1171,30 @@ export function toPublicUser(user: User, db?: ClipfyDatabase): PublicUser {
         ? rest.totalSpentCredits
         : 0,
     channelKits: Array.isArray(rest.channelKits) ? rest.channelKits : [],
+    connectedYouTubeChannels: Array.isArray(rest.connectedYouTubeChannels)
+      ? rest.connectedYouTubeChannels
+      : [],
+    socialThemePages: Array.isArray(rest.socialThemePages) ? rest.socialThemePages : [],
     remixBlueprints: Array.isArray(rest.remixBlueprints) ? rest.remixBlueprints : [],
     personalCrStatus: rest.personalCrStatus || 'not_connected',
+    xrayUsageDate: typeof rest.xrayUsageDate === 'string' ? rest.xrayUsageDate : undefined,
+    xrayUsageCount:
+      typeof rest.xrayUsageCount === 'number' && Number.isFinite(rest.xrayUsageCount)
+        ? Math.max(0, Math.round(rest.xrayUsageCount))
+        : 0,
+    stallScanUsageDate:
+      typeof rest.stallScanUsageDate === 'string' ? rest.stallScanUsageDate : undefined,
+    stallScanUsageCount:
+      typeof rest.stallScanUsageCount === 'number' && Number.isFinite(rest.stallScanUsageCount)
+        ? Math.max(0, Math.round(rest.stallScanUsageCount))
+        : 0,
+    monthlyGoalUsd: sanitizeMonthlyGoalUsd(rest.monthlyGoalUsd),
+    clipperDna:
+      rest.clipperDna &&
+      typeof rest.clipperDna === 'object' &&
+      Array.isArray(rest.clipperDna.primaryPillars)
+        ? rest.clipperDna
+        : undefined,
     remixDefaults: {
       ...DEFAULT_REMIX_DEFAULTS,
       ...(rest.remixDefaults && typeof rest.remixDefaults === 'object'
@@ -1096,6 +1202,95 @@ export function toPublicUser(user: User, db?: ClipfyDatabase): PublicUser {
         : {}),
     },
   };
+}
+
+export function resolveCampaignSnapshotKey(
+  campaign: Pick<Campaign, 'campaignSlug' | 'crCampaignId' | 'url' | 'id'>
+): string {
+  return normalizeCampaignSlug(
+    campaign.campaignSlug || campaign.crCampaignId || campaign.url || campaign.id
+  );
+}
+
+export function recordBudgetSnapshot(
+  db: ClipfyDatabase,
+  campaign: Pick<
+    Campaign,
+    'url' | 'campaignSlug' | 'crCampaignId' | 'id' | 'budgetRemaining' | 'budgetRemainingPercent'
+  >,
+  recordedAt = new Date().toISOString()
+): BudgetSnapshot | null {
+  if (
+    typeof campaign.budgetRemaining !== 'number' ||
+    !Number.isFinite(campaign.budgetRemaining) ||
+    campaign.budgetRemaining < 0
+  ) {
+    return null;
+  }
+
+  const key = resolveCampaignSnapshotKey(campaign);
+  if (!key) return null;
+
+  if (!db.budgetSnapshots || typeof db.budgetSnapshots !== 'object') {
+    db.budgetSnapshots = {};
+  }
+
+  const existing = Array.isArray(db.budgetSnapshots[key])
+    ? [...db.budgetSnapshots[key]]
+    : [];
+
+  const snapshot: BudgetSnapshot = {
+    campaignUrl: campaign.url,
+    campaignSlug: key,
+    remainingBudget: Math.round(campaign.budgetRemaining),
+    budgetPercent:
+      typeof campaign.budgetRemainingPercent === 'number' &&
+      Number.isFinite(campaign.budgetRemainingPercent)
+        ? Math.max(0, Math.min(100, Math.round(campaign.budgetRemainingPercent)))
+        : 0,
+    recordedAt,
+  };
+
+  const last = existing[existing.length - 1];
+  if (last && last.recordedAt === snapshot.recordedAt) {
+    existing[existing.length - 1] = snapshot;
+  } else {
+    existing.push(snapshot);
+  }
+
+  db.budgetSnapshots[key] = existing
+    .sort((a, b) => Date.parse(a.recordedAt) - Date.parse(b.recordedAt))
+    .slice(-10);
+
+  return snapshot;
+}
+
+export function getCampaignBudgetMetrics(
+  db: ClipfyDatabase,
+  campaign: Campaign,
+  nowMs = Date.now()
+): BudgetBurnMetrics {
+  const key = resolveCampaignSnapshotKey(campaign);
+  const snapshots = key && db.budgetSnapshots ? db.budgetSnapshots[key] || [] : [];
+  const topVideos = (
+    Array.isArray(campaign.topVideos) && campaign.topVideos.length > 0
+      ? campaign.topVideos
+      : campaign.videos || []
+  ).slice(0, 5);
+
+  const totalTop5ViewsPerDay = topVideos.reduce(
+    (sum, video) => sum + computeVideoViewsPerDay(video, nowMs),
+    0
+  );
+
+  return computeBudgetBurnVelocity({
+    snapshots,
+    remainingBudget: campaign.budgetRemaining,
+    budgetPercent: campaign.budgetRemainingPercent,
+    cpmRate: campaign.cpmRate,
+    totalTop5ViewsPerDay,
+    nowMs,
+  });
 }
 
 export function toPublicBotSession(entry: BotSessionEntry): PublicBotSessionEntry {
@@ -1240,6 +1435,13 @@ export function incrementCacheHitSaved(db: ClipfyDatabase, count = 1): number {
   return db.cacheHitsSaved;
 }
 
+export function maskActorHandle(nameOrEmail?: string | null): string {
+  const raw = String(nameOrEmail || '').trim();
+  const alphaMatch = raw.match(/[a-zA-Z]/) || raw.match(/[a-zA-Z0-9]/);
+  const first = alphaMatch ? alphaMatch[0].toLowerCase() : 'c';
+  return `${first}****`;
+}
+
 export function sortPublicAuditFeed(items: AdminAuditFeedItem[]): AdminAuditFeedItem[] {
   return [...items].sort((a, b) => {
     const featDiff = (b.isFeatured ? 1 : 0) - (a.isFeatured ? 1 : 0);
@@ -1258,6 +1460,11 @@ export function toSanitizedPublicAuditItem(item: AdminAuditFeedItem): PublicAudi
     rulesCount: item.rulesCount,
     analyzedAt: item.analyzedAt,
     isFeatured: item.isFeatured,
+    maskedUser: maskActorHandle(item.maskedUser),
+    actionType: item.actionType === 'tracked_payout' ? 'tracked_payout' : 'audited',
+    ...(typeof item.payoutAmount === 'number' && Number.isFinite(item.payoutAmount)
+      ? { payoutAmount: Number(item.payoutAmount.toFixed(2)) }
+      : {}),
   };
 }
 
@@ -1268,6 +1475,9 @@ export function upsertPublicAuditFeedEntry(
     source?: 'admin_showcase' | 'user_audit';
     isFeatured?: boolean;
     hidden?: boolean;
+    actorNameOrEmail?: string | null;
+    actionType?: 'audited' | 'tracked_payout';
+    payoutAmount?: number;
   } = {}
 ): AdminAuditFeedItem {
   if (!Array.isArray(db.publicAuditFeed)) {
@@ -1277,8 +1487,8 @@ export function upsertPublicAuditFeedEntry(
   const slug = normalizeCampaignSlug(campaign.campaignSlug || campaign.crCampaignId || campaign.url || campaign.id);
   const existingIdx = db.publicAuditFeed.findIndex(
     (entry) =>
-      entry.campaignSlug === slug ||
-      normalizeCampaignSlug(entry.campaignUrl) === slug
+      entry.actionType !== 'tracked_payout' &&
+      (entry.campaignSlug === slug || normalizeCampaignSlug(entry.campaignUrl) === slug)
   );
   const existing = existingIdx >= 0 ? db.publicAuditFeed[existingIdx] : undefined;
 
@@ -1287,6 +1497,12 @@ export function upsertPublicAuditFeedEntry(
     typeof campaign.cpmRate === 'number' && Number.isFinite(campaign.cpmRate)
       ? Number(campaign.cpmRate.toFixed(2))
       : existing?.cpmRate ?? 1.5;
+
+  const maskedUser = options.actorNameOrEmail
+    ? maskActorHandle(options.actorNameOrEmail)
+    : existing?.maskedUser
+    ? maskActorHandle(existing.maskedUser)
+    : maskActorHandle();
 
   const nextEntry: AdminAuditFeedItem = {
     id: existing?.id || `aud_${stableUrlHash(slug || campaign.url)}`,
@@ -1310,6 +1526,11 @@ export function upsertPublicAuditFeedEntry(
       options.source === 'admin_showcase'
         ? 'admin_showcase'
         : existing?.source || 'user_audit',
+    maskedUser,
+    actionType: options.actionType === 'tracked_payout' ? 'tracked_payout' : 'audited',
+    ...(typeof options.payoutAmount === 'number' && Number.isFinite(options.payoutAmount)
+      ? { payoutAmount: Number(options.payoutAmount.toFixed(2)) }
+      : {}),
   };
 
   if (existingIdx >= 0) {
@@ -1318,6 +1539,65 @@ export function upsertPublicAuditFeedEntry(
   db.publicAuditFeed.unshift(nextEntry);
 
   // Cap at latest 30 entries while preserving pinned featured showcase entries
+  db.publicAuditFeed = sortPublicAuditFeed(db.publicAuditFeed).slice(0, 30);
+
+  return nextEntry;
+}
+
+export function recordTrackedPayoutAuditFeedEntry(
+  db: ClipfyDatabase,
+  params: {
+    campaign?: Pick<Campaign, 'id' | 'crCampaignId' | 'campaignSlug' | 'title' | 'url' | 'cpmRate' | 'rules'> | null;
+    clip: Pick<PublishedClip, 'id' | 'campaignId' | 'campaignTitle' | 'cpmRate' | 'estimatedEarnings'>;
+    actorNameOrEmail?: string | null;
+  }
+): AdminAuditFeedItem | null {
+  const { campaign, clip, actorNameOrEmail } = params;
+  const payout = Number(clip.estimatedEarnings || 0);
+  if (!Number.isFinite(payout) || payout <= 0) {
+    return null;
+  }
+  if (!Array.isArray(db.publicAuditFeed)) {
+    db.publicAuditFeed = [];
+  }
+
+  const entryId = `pay_${stableUrlHash(clip.id)}`;
+  const existingIdx = db.publicAuditFeed.findIndex((entry) => entry.id === entryId);
+  const campaignUrl =
+    campaign?.url ||
+    `https://contentrewards.com/c/campaigns/${encodeURIComponent(
+      campaign?.crCampaignId || clip.campaignId || 'campaign'
+    )}`;
+  const slug = normalizeCampaignSlug(
+    campaign?.campaignSlug || campaign?.crCampaignId || clip.campaignId || campaignUrl
+  );
+  const cpmRate =
+    typeof campaign?.cpmRate === 'number' && Number.isFinite(campaign.cpmRate)
+      ? Number(campaign.cpmRate.toFixed(2))
+      : Number((clip.cpmRate || 1.5).toFixed(2));
+
+  const nextEntry: AdminAuditFeedItem = {
+    id: entryId,
+    campaignSlug: slug,
+    campaignTitle: (campaign?.title || clip.campaignTitle || 'Content Rewards Campaign')
+      .trim()
+      .slice(0, 140),
+    campaignUrl,
+    cpmRate,
+    rulesCount: campaign ? computeCampaignRulesCount(campaign) : 0,
+    analyzedAt: new Date().toISOString(),
+    isFeatured: false,
+    hidden: false,
+    source: 'user_audit',
+    maskedUser: maskActorHandle(actorNameOrEmail),
+    actionType: 'tracked_payout',
+    payoutAmount: Number(payout.toFixed(2)),
+  };
+
+  if (existingIdx >= 0) {
+    db.publicAuditFeed.splice(existingIdx, 1);
+  }
+  db.publicAuditFeed.unshift(nextEntry);
   db.publicAuditFeed = sortPublicAuditFeed(db.publicAuditFeed).slice(0, 30);
 
   return nextEntry;
@@ -1679,4 +1959,18 @@ export function seedStarterWorkspaceForUser(db: ClipfyDatabase, userId: string):
     detail: 'Loaded Tom Segura — Preposterous and GTA 6 x Foltyn campaign briefs for immediate auditing.',
     creditsDelta: 0,
   });
+}
+
+export async function saveSharedCampaignSnapshot(snapshot: SharedCampaignSnapshot): Promise<void> {
+  await mutateDb((db) => {
+    if (!db.sharedSnapshots) {
+      db.sharedSnapshots = {};
+    }
+    db.sharedSnapshots[snapshot.token] = snapshot;
+  });
+}
+
+export function getSharedCampaignSnapshot(token: string): SharedCampaignSnapshot | null {
+  const db = getDbSnapshot();
+  return db.sharedSnapshots?.[token] ?? null;
 }

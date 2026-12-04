@@ -28,6 +28,49 @@ export interface ChannelKit {
   isDefault?: boolean;
 }
 
+export interface YouTubeShortVideo {
+  videoId: string;
+  title: string;
+  description: string;
+  url: string;
+  thumbnailUrl: string;
+  views: number;
+  likes: number;
+  publishedAt: string;
+  durationSeconds?: number;
+}
+
+export interface ConnectedYouTubeChannel {
+  id: string;
+  channelId: string;
+  title: string;
+  handle: string;
+  avatarUrl: string;
+  subscriberCount: number;
+  description: string;
+  uploadsPlaylistId: string;
+  recentShorts: YouTubeShortVideo[];
+  lastSyncedAt: string;
+  connectedAt: string;
+}
+
+export interface SocialThemePage {
+  id: string;
+  platform: 'tiktok' | 'instagram' | 'youtube';
+  handle: string;
+  name?: string;
+  bioUrl?: string;
+  postedCampaignIds: string[];
+  createdAt: string;
+}
+
+export interface CaptionVariationItem {
+  id: string;
+  angle: string;
+  caption: string;
+  preservedTokens: string[];
+}
+
 export interface RemixBlueprint {
   id: string;
   name: string;
@@ -46,7 +89,13 @@ export interface CreditLedgerEntry {
   createdAt: string;
 }
 
-export type PublishedClipStatus = 'Drafting' | 'Posted' | 'Submitted' | 'Paid';
+export type PublishedClipStatus =
+  | 'Pending Review'
+  | 'Approved'
+  | 'Paid'
+  | 'Drafting'
+  | 'Posted'
+  | 'Submitted';
 
 export interface PublishedClip {
   id: string;
@@ -142,6 +191,8 @@ export interface User {
   crayoBaseUrl?: string;
   remixDefaults: RemixDefaults;
   channelKits?: ChannelKit[];
+  connectedYouTubeChannels?: ConnectedYouTubeChannel[];
+  socialThemePages?: SocialThemePage[];
   remixBlueprints?: RemixBlueprint[];
   referralCode?: string;
   referredBy?: string;
@@ -150,8 +201,31 @@ export interface User {
   showOnLeaderboard?: boolean;
   receipts?: BillingReceipt[];
   proTrialExpiresAt?: string;
+  xrayUsageDate?: string;
+  xrayUsageCount?: number;
+  stallScanUsageDate?: string;
+  stallScanUsageCount?: number;
+  monthlyGoalUsd?: number;
+  clipperDna?: ClipperDNA;
   lastActiveAt?: string;
   createdAt: string;
+}
+
+export interface ClipperDNA {
+  primaryPillars: string[];
+  editingTone: string;
+  hookStyle: string;
+  audienceSummary: string;
+  recommendedCampaignTypes: string[];
+  sourceSignalsCount: number;
+  updatedAt: string;
+  modelUsed?: string;
+}
+
+export interface CampaignChannelFit {
+  score: number;
+  tier: 'High Fit' | 'Solid Fit' | 'Stretch';
+  reason: string;
 }
 
 export type PublicUser = Omit<
@@ -328,7 +402,92 @@ export interface Campaign {
   subjectEntities?: string[];
   searchQueries?: string[];
   strictMatchTerms?: string[];
+  budgetBurn?: BudgetBurnMetrics;
   updatedAt: string;
+}
+
+export interface BudgetSnapshot {
+  campaignUrl: string;
+  campaignSlug?: string;
+  remainingBudget: number;
+  budgetPercent: number;
+  recordedAt: string;
+}
+
+export interface BudgetBurnMetrics {
+  dollarsPerHour: number;
+  percentPerHour: number;
+  estimatedHoursLeft: number | null;
+  source: 'live' | 'estimated';
+  snapshotCount: number;
+  lastRecordedAt?: string;
+}
+
+export interface WinnerXRayResult {
+  clipUrl: string;
+  clipTitle: string;
+  platform: string;
+  hookAnatomy: string;
+  retentionMechanics: string[];
+  clonedBlueprint: {
+    openingHook: string;
+    coreAngle: string;
+    loopCta: string;
+  };
+  replicabilityScore: number;
+  modelUsed: string;
+}
+
+export interface SharedCampaignSnapshot {
+  token: string;
+  campaignId: string;
+  campaignSlug: string;
+  title: string;
+  url: string;
+  cpmRate: number;
+  rulesCount: number;
+  rules: CampaignRules;
+  topVideos: CandidateVideo[];
+  budgetRemaining?: number;
+  budgetRemainingPercent?: number;
+  opportunityScore: number;
+  cutoffDate?: string;
+  createdAt: string;
+  creatorMasked: string;
+}
+
+export interface BatchScanItem {
+  campaign: Campaign;
+  opportunityScore: number;
+  burnVelocity: BudgetBurnMetrics;
+  channelFitScore: number | null;
+  channelFitTier?: 'High Fit' | 'Solid Fit' | 'Stretch' | null;
+  channelFitReason?: string | null;
+  isTopRoiPick: boolean;
+  estimatedHoursToEmpty: number | null;
+  error?: string;
+}
+
+export interface BatchScanResponse {
+  items: BatchScanItem[];
+  totalProcessed: number;
+}
+
+export interface ClipStallDiagnosisResult {
+  primaryBottleneck: string;
+  diagnosticBreakdown: string[];
+  reuploadPrescription: {
+    openingHook: string;
+    revisedCaption: string;
+    pacingAdjustment: string;
+  };
+  modelUsed: string;
+}
+
+export interface ClipStallDiagnosisResponse {
+  result: ClipStallDiagnosisResult;
+  remainingDailyScans: number | null;
+  user?: PublicUser;
 }
 
 export interface StudioHookItem {
@@ -521,6 +680,9 @@ export interface PublicAuditFeedItem {
   rulesCount: number;
   analyzedAt: string;
   isFeatured: boolean;
+  maskedUser?: string;
+  actionType?: 'audited' | 'tracked_payout';
+  payoutAmount?: number;
 }
 
 export interface AdminAuditFeedItem extends PublicAuditFeedItem {

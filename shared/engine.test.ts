@@ -7,8 +7,10 @@ import {
   buildReadyToPostCaption,
   classifyMaterialUrl,
   cleanDiscoveryKeyword,
+  computeCampaignChannelFit,
   computeCampaignRulesCount,
   computeEnhancedOpportunityScore,
+  computeMonthlyPayoutSummary,
   computeVideoViewsPerDay,
   DEFAULT_CRAYO_BASE_URL,
   extractInstagramEmbedMp4Url,
@@ -21,6 +23,7 @@ import {
   isSocialWebpageUrl,
   isValidVideoPostUrl,
   normalizeApifyActorId,
+  normalizeClipPayoutStage,
   normalizeContentRewardsUrl,
   normalizeCrayoBaseUrl,
   parseCampaignStartDate,
@@ -36,7 +39,7 @@ import {
   unwrapGoogleRedirectUrl,
   verifyAndRankVideos,
 } from './engine';
-import type { Campaign, CampaignRules } from './types';
+import type { Campaign, CampaignRules, ClipperDNA } from './types';
 
 test('normalizeContentRewardsUrl enforces apex host and extracts campaign ID', () => {
   const res = normalizeContentRewardsUrl('https://www.contentrewards.com/c/campaigns/abc_123?ref=1');
@@ -754,6 +757,105 @@ test('computeCampaignRulesCount and buildCapCutSrt generate accurate rule counts
   assert.ok(srt.includes('2\n00:00:03,000 --> 00:00:15,000\nFast 1.2s J-cuts with zoom punch'));
   assert.ok(srt.includes('3\n00:00:15,000 --> 00:00:35,000\nReveal result and loop back seamlessly'));
 });
+
+test('normalizeClipPayoutStage and computeMonthlyPayoutSummary compute stage totals, goal %, and platform split', () => {
+  assert.equal(normalizeClipPayoutStage('Paid'), 'Paid');
+  assert.equal(normalizeClipPayoutStage('Approved'), 'Approved');
+  assert.equal(normalizeClipPayoutStage('Pending Review'), 'Pending Review');
+  assert.equal(normalizeClipPayoutStage('Posted'), 'Pending Review');
+  assert.equal(normalizeClipPayoutStage('Drafting'), 'Pending Review');
+  assert.equal(normalizeClipPayoutStage('Submitted'), 'Pending Review');
+  assert.equal(normalizeClipPayoutStage(undefined), 'Pending Review');
+
+  const defaultSummary = computeMonthlyPayoutSummary(
+    [
+      { platform: 'tiktok', views: 100_000, estimatedEarnings: 300, status: 'Paid' },
+      { platform: 'youtube', views: 50_000, estimatedEarnings: 150, status: 'Approved' },
+      { platform: 'instagram', views: 25_000, estimatedEarnings: 50, status: 'Pending Review' },
+      { platform: 'tiktok', views: 10_000, estimatedEarnings: 100, status: 'Posted' },
+    ],
+    undefined
+  );
+
+  assert.equal(defaultSummary.monthlyGoalUsd, 1500);
+  assert.equal(defaultSummary.verifiedPaidTotal, 300);
+  assert.equal(defaultSummary.approvedTotal, 150);
+  assert.equal(defaultSummary.pendingReviewTotal, 150);
+  assert.equal(defaultSummary.approvedPendingTotal, 300);
+  assert.equal(defaultSummary.totalEstimatedEarnings, 600);
+  assert.equal(defaultSummary.progressPercent, 20);
+  assert.equal(defaultSummary.pipelineProgressPercent, 40);
+
+  const tt = defaultSummary.platformBreakdown.find((p) => p.platform === 'tiktok');
+  const yt = defaultSummary.platformBreakdown.find((p) => p.platform === 'youtube');
+  const ig = defaultSummary.platformBreakdown.find((p) => p.platform === 'instagram');
+  assert.equal(tt?.earnings, 400);
+  assert.equal(tt?.sharePercent, 67);
+  assert.equal(yt?.earnings, 150);
+  assert.equal(yt?.sharePercent, 25);
+  assert.equal(ig?.earnings, 50);
+  assert.equal(ig?.sharePercent, 8);
+
+  const customGoalSummary = computeMonthlyPayoutSummary(
+    [{ platform: 'youtube', views: 200_000, estimatedEarnings: 800, status: 'Paid' }],
+    500
+  );
+  assert.equal(customGoalSummary.monthlyGoalUsd, 500);
+  assert.equal(customGoalSummary.progressPercent, 100);
+});
+
+test('computeCampaignChannelFit scores matching Clipper DNA higher than unrelated campaigns with zero emojis', () => {
+  const comedyDna: ClipperDNA = {
+    primaryPillars: ['Podcast Comedy', 'Standup Clips'],
+    editingTone: 'Fast-paced 1.2s J-cuts with clean white subtitles',
+    hookStyle: 'Contrarian cold-open quote hook',
+    audienceSummary: 'Comedy podcast and reaction fans aged 18-34',
+    recommendedCampaignTypes: ['Podcasts', 'Comedy Specials', 'Reactions'],
+    sourceSignalsCount: 4,
+    updatedAt: '2026-12-04T00:00:00.000Z',
+  };
+
+  const highFit = computeCampaignChannelFit(comedyDna, {
+    title: 'Tom Segura Standup Podcast Special',
+    summary: 'Clip funniest standup comedy and podcast interview moments',
+    subjectEntities: ['Tom Segura', 'Comedy Podcast'],
+    cpmRate: 2.5,
+    rules: {
+      aiBanned: true,
+      aiBanReasons: ['Original footage only'],
+      mandatoryHashtags: ['#podcast', '#comedy'],
+      requiredPhrases: [],
+      requiredBioUrls: [],
+      contentRules: [],
+      prohibitedContent: [],
+      otherRequirements: [],
+    },
+  });
+
+  const lowFit = computeCampaignChannelFit(comedyDna, {
+    title: 'Enterprise B2B Accounting Cloud ERP',
+    summary: 'Demonstrate enterprise payroll software dashboards',
+    subjectEntities: ['ERP Cloud'],
+    cpmRate: 1.0,
+    rules: {
+      aiBanned: false,
+      aiBanReasons: [],
+      mandatoryHashtags: ['#accounting'],
+      requiredPhrases: [],
+      requiredBioUrls: [],
+      contentRules: [],
+      prohibitedContent: [],
+      otherRequirements: [],
+    },
+  });
+
+  assert.equal(highFit.tier, 'High Fit');
+  assert.ok(highFit.score >= 80);
+  assert.ok(highFit.score > lowFit.score);
+  assert.ok(!/\p{Extended_Pictographic}/u.test(highFit.reason));
+  assert.ok(!/\p{Extended_Pictographic}/u.test(lowFit.reason));
+});
+
 
 
 

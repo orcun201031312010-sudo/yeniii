@@ -8,6 +8,7 @@ import {
   activitiesRouter,
   campaignsRouter,
   copilotRouter,
+  hooksRouter,
   publicRouter,
 } from './server/routes/campaignsAndCopilot';
 import {
@@ -20,6 +21,12 @@ import { trackerRouter } from './server/routes/tracker';
 import { billingRouter, whopWebhookRouter } from './server/routes/billing';
 import { timestampsRouter } from './server/routes/timestamps';
 import { folderInspectorRouter } from './server/routes/folderInspector';
+import {
+  captionVariationsRouter,
+  channelsRouter,
+  clipperDnaRouter,
+} from './server/routes/channels';
+import { reverseEngineerRouter } from './server/routes/reverseEngineer';
 
 async function startServer() {
   await initDb();
@@ -59,6 +66,12 @@ async function startServer() {
   app.use('/api/remix', remixRouter);
   app.use('/api/admin', adminRouter);
   app.use('/api/tracker', trackerRouter);
+  app.use('/api/clips', trackerRouter);
+  app.use('/api/channels', channelsRouter);
+  app.use('/api/clipper-dna', clipperDnaRouter);
+  app.use('/api/hooks', hooksRouter);
+  app.use('/api/caption-variations', captionVariationsRouter);
+  app.use('/api/reverse-engineer', reverseEngineerRouter);
   app.use('/api/uploads', uploadsRouter);
 
   // Ensure unknown /api/* paths never fall through to Vite/SPA HTML

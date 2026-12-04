@@ -12,6 +12,8 @@ import {
   User,
   X,
   ArrowRight,
+  Radar,
+  Radio,
 } from 'lucide-react';
 
 interface CommandPaletteProps {
@@ -84,6 +86,26 @@ export function CommandPalette({
       icon: ShieldCheck,
       action: () => {
         onNavigateTab('shield');
+        onClose();
+      },
+    },
+    {
+      id: 'tab_radar',
+      label: 'Campaign Radar (Arbitrage Matrix)',
+      category: 'Workspace Tabs',
+      icon: Radar,
+      action: () => {
+        onNavigateTab('radar');
+        onClose();
+      },
+    },
+    {
+      id: 'tab_channels',
+      label: 'Connected Channels & Caption Spinner',
+      category: 'Workspace Tabs',
+      icon: Radio,
+      action: () => {
+        onNavigateTab('channels');
         onClose();
       },
     },

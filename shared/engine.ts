@@ -1,15 +1,21 @@
 
 import type {
+  BudgetBurnMetrics,
+  BudgetSnapshot,
   Campaign,
+  CampaignChannelFit,
   CampaignKPIs,
   CampaignRules,
   CandidateVideo,
   CapCutBlueprintItem,
+  ClipperDNA,
   PlatformStats,
   PreflightCheckInput,
   PreflightChecklistItem,
   PreflightResult,
   ProvidedMaterial,
+  PublishedClip,
+  PublishedClipStatus,
   RuleEntry,
 } from './types';
 
@@ -2986,6 +2992,394 @@ export function buildCapCutSrt(blueprint: CapCutBlueprintItem): string {
       .join('\n\n') + '\n'
   );
 }
+
+const MIN_LIVE_BURN_SPAN_MS = 15 * 60 * 1000;
+
+export function computeBudgetBurnVelocity(params: {
+  snapshots?: BudgetSnapshot[];
+  remainingBudget?: number;
+  budgetPercent?: number;
+  cpmRate?: number;
+  totalTop5ViewsPerDay?: number;
+  avgTop5ViewsPerDay?: number;
+  nowMs?: number;
+}): BudgetBurnMetrics {
+  const remainingBudget = Math.max(0, Number(params.remainingBudget ?? 0) || 0);
+  const budgetPercent = Math.max(0, Math.min(100, Number(params.budgetPercent ?? 0) || 0));
+  const cpmRate = Math.max(0, Number(params.cpmRate ?? 1.5) || 0);
+
+  const validSnapshots = (Array.isArray(params.snapshots) ? params.snapshots : [])
+    .filter(
+      (s) =>
+        s &&
+        typeof s.remainingBudget === 'number' &&
+        Number.isFinite(s.remainingBudget) &&
+        typeof s.recordedAt === 'string' &&
+        Number.isFinite(Date.parse(s.recordedAt))
+    )
+    .sort((a, b) => Date.parse(a.recordedAt) - Date.parse(b.recordedAt));
+
+  const lastRecordedAt =
+    validSnapshots.length > 0
+      ? validSnapshots[validSnapshots.length - 1].recordedAt
+      : undefined;
+
+  if (validSnapshots.length >= 2) {
+    const earliest = validSnapshots[0];
+    const newest = validSnapshots[validSnapshots.length - 1];
+    const spanMs = Date.parse(newest.recordedAt) - Date.parse(earliest.recordedAt);
+
+    if (spanMs >= MIN_LIVE_BURN_SPAN_MS) {
+      const hoursElapsed = spanMs / (1000 * 60 * 60);
+      const deltaDollars = earliest.remainingBudget - newest.remainingBudget;
+      const deltaPercent = earliest.budgetPercent - newest.budgetPercent;
+
+      const dollarsPerHour =
+        deltaDollars > 0 ? Number((deltaDollars / hoursElapsed).toFixed(2)) : 0;
+      const percentPerHour =
+        deltaPercent > 0
+          ? Number((deltaPercent / hoursElapsed).toFixed(2))
+          : dollarsPerHour > 0 && budgetPercent > 0 && remainingBudget > 0
+          ? Number(
+              (
+                (dollarsPerHour / (remainingBudget / (budgetPercent / 100))) *
+                100
+              ).toFixed(2)
+            )
+          : 0;
+
+      const effectiveBudget =
+        remainingBudget > 0 ? remainingBudget : Math.max(0, newest.remainingBudget);
+      const estimatedHoursLeft =
+        dollarsPerHour > 0
+          ? effectiveBudget > 0
+            ? Math.max(0.1, Number((effectiveBudget / dollarsPerHour).toFixed(1)))
+            : 0
+          : null;
+
+      return {
+        dollarsPerHour,
+        percentPerHour,
+        estimatedHoursLeft,
+        source: 'live',
+        snapshotCount: validSnapshots.length,
+        lastRecordedAt,
+      };
+    }
+  }
+
+  // Fallback conservative estimate from Top-5 views/day x CPM
+  const totalTop5DailyViews =
+    typeof params.totalTop5ViewsPerDay === 'number' &&
+    Number.isFinite(params.totalTop5ViewsPerDay)
+      ? Math.max(0, params.totalTop5ViewsPerDay)
+      : Math.max(0, Number(params.avgTop5ViewsPerDay ?? 0) || 0) * 5;
+
+  const rawDollarsPerHour =
+    totalTop5DailyViews > 0 && cpmRate > 0
+      ? ((totalTop5DailyViews / 1000) * cpmRate) / 24
+      : 0;
+  const dollarsPerHour = Number(rawDollarsPerHour.toFixed(2));
+  const impliedTotalPool =
+    budgetPercent > 0 && remainingBudget > 0
+      ? remainingBudget / (budgetPercent / 100)
+      : remainingBudget;
+  const percentPerHour =
+    impliedTotalPool > 0 && dollarsPerHour > 0
+      ? Number(((dollarsPerHour / impliedTotalPool) * 100).toFixed(2))
+      : 0;
+  const estimatedHoursLeft =
+    dollarsPerHour > 0 && remainingBudget > 0
+      ? Math.max(0.1, Number((remainingBudget / dollarsPerHour).toFixed(1)))
+      : null;
+
+  return {
+    dollarsPerHour,
+    percentPerHour,
+    estimatedHoursLeft,
+    source: 'estimated',
+    snapshotCount: validSnapshots.length,
+    ...(lastRecordedAt ? { lastRecordedAt } : {}),
+  };
+}
+
+export type NormalizedClipPayoutStage = 'Pending Review' | 'Approved' | 'Paid';
+
+export function normalizeClipPayoutStage(
+  status?: PublishedClipStatus | string
+): NormalizedClipPayoutStage {
+  if (status === 'Paid') return 'Paid';
+  if (status === 'Approved') return 'Approved';
+  return 'Pending Review';
+}
+
+export interface PlatformEarningsBreakdownItem {
+  platform: 'tiktok' | 'youtube' | 'instagram';
+  label: string;
+  earnings: number;
+  views: number;
+  clipCount: number;
+  sharePercent: number;
+}
+
+export interface MonthlyPayoutSummary {
+  monthlyGoalUsd: number;
+  verifiedPaidTotal: number;
+  approvedTotal: number;
+  pendingReviewTotal: number;
+  approvedPendingTotal: number;
+  totalEstimatedEarnings: number;
+  progressPercent: number;
+  pipelineProgressPercent: number;
+  platformBreakdown: PlatformEarningsBreakdownItem[];
+}
+
+export function sanitizeMonthlyGoalUsd(raw: unknown): number {
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num < 50) return 1500;
+  return Math.min(1_000_000, Math.round(num));
+}
+
+export function computeMonthlyPayoutSummary(
+  clips: Array<
+    Pick<PublishedClip, 'platform' | 'views' | 'estimatedEarnings' | 'status'>
+  >,
+  monthlyGoalUsd?: number
+): MonthlyPayoutSummary {
+  const goal = sanitizeMonthlyGoalUsd(monthlyGoalUsd);
+  let verifiedPaidTotal = 0;
+  let approvedTotal = 0;
+  let pendingReviewTotal = 0;
+
+  const byPlatform: Record<
+    'tiktok' | 'youtube' | 'instagram',
+    { earnings: number; views: number; clipCount: number }
+  > = {
+    tiktok: { earnings: 0, views: 0, clipCount: 0 },
+    youtube: { earnings: 0, views: 0, clipCount: 0 },
+    instagram: { earnings: 0, views: 0, clipCount: 0 },
+  };
+
+  for (const clip of clips || []) {
+    const amount = Math.max(0, Number(clip.estimatedEarnings) || 0);
+    const views = Math.max(0, Number(clip.views) || 0);
+    const stage = normalizeClipPayoutStage(clip.status);
+
+    if (stage === 'Paid') {
+      verifiedPaidTotal += amount;
+    } else if (stage === 'Approved') {
+      approvedTotal += amount;
+    } else {
+      pendingReviewTotal += amount;
+    }
+
+    const platformKey: 'tiktok' | 'youtube' | 'instagram' =
+      clip.platform === 'youtube'
+        ? 'youtube'
+        : clip.platform === 'instagram'
+        ? 'instagram'
+        : 'tiktok';
+    byPlatform[platformKey].earnings += amount;
+    byPlatform[platformKey].views += views;
+    byPlatform[platformKey].clipCount += 1;
+  }
+
+  const verifiedPaidRounded = Number(verifiedPaidTotal.toFixed(2));
+  const approvedRounded = Number(approvedTotal.toFixed(2));
+  const pendingReviewRounded = Number(pendingReviewTotal.toFixed(2));
+  const approvedPendingTotal = Number((approvedTotal + pendingReviewTotal).toFixed(2));
+  const totalEstimatedEarnings = Number(
+    (verifiedPaidTotal + approvedTotal + pendingReviewTotal).toFixed(2)
+  );
+
+  const progressPercent = Math.max(
+    0,
+    Math.min(100, Math.round((verifiedPaidRounded / goal) * 100))
+  );
+  const pipelineProgressPercent = Math.max(
+    0,
+    Math.min(100, Math.round((totalEstimatedEarnings / goal) * 100))
+  );
+
+  const platformMeta: Array<{
+    platform: 'tiktok' | 'youtube' | 'instagram';
+    label: string;
+  }> = [
+    { platform: 'tiktok', label: 'TikTok' },
+    { platform: 'youtube', label: 'YouTube Shorts' },
+    { platform: 'instagram', label: 'Instagram Reels' },
+  ];
+
+  const platformBreakdown: PlatformEarningsBreakdownItem[] = platformMeta.map(
+    ({ platform, label }) => {
+      const bucket = byPlatform[platform];
+      const earnings = Number(bucket.earnings.toFixed(2));
+      const sharePercent =
+        totalEstimatedEarnings > 0
+          ? Math.round((earnings / totalEstimatedEarnings) * 100)
+          : 0;
+      return {
+        platform,
+        label,
+        earnings,
+        views: bucket.views,
+        clipCount: bucket.clipCount,
+        sharePercent,
+      };
+    }
+  );
+
+  return {
+    monthlyGoalUsd: goal,
+    verifiedPaidTotal: verifiedPaidRounded,
+    approvedTotal: approvedRounded,
+    pendingReviewTotal: pendingReviewRounded,
+    approvedPendingTotal,
+    totalEstimatedEarnings,
+    progressPercent,
+    pipelineProgressPercent,
+    platformBreakdown,
+  };
+}
+
+const FIT_STOP_WORDS = new Set([
+  'the',
+  'and',
+  'for',
+  'with',
+  'from',
+  'that',
+  'this',
+  'your',
+  'clips',
+  'clip',
+  'short',
+  'shorts',
+  'video',
+  'videos',
+  'campaign',
+  'rewards',
+  'content',
+  'official',
+  'high',
+  'only',
+  'must',
+  'creator',
+  'creators',
+  'viral',
+]);
+
+const NICHE_CLUSTERS: Record<string, string[]> = {
+  comedy: ['comedy', 'standup', 'podcast', 'funny', 'joke', 'roast', 'interview', 'reaction'],
+  gaming: ['gaming', 'gta', 'fortnite', 'minecraft', 'twitch', 'stream', 'streamer', 'vod', 'esports'],
+  finance: ['finance', 'business', 'money', 'crypto', 'trading', 'startup', 'saas', 'ecommerce', 'sidehustle'],
+  tech: ['tech', 'software', 'app', 'product', 'gadget', 'review', 'tutorial'],
+  sports: ['sports', 'nba', 'nfl', 'ufc', 'mma', 'fitness', 'gym', 'workout', 'athlete'],
+  entertainment: ['movie', 'netflix', 'show', 'music', 'celebrity', 'pop', 'drama', 'story'],
+  lifestyle: ['beauty', 'skincare', 'fashion', 'glow', 'lifestyle', 'vlog', 'wellness', 'hair'],
+};
+
+function tokenizeFitText(text: string): string[] {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 3 && !FIT_STOP_WORDS.has(w));
+}
+
+export function computeCampaignChannelFit(
+  clipperDna: ClipperDNA,
+  campaign: Pick<
+    Campaign,
+    'title' | 'summary' | 'subjectEntities' | 'rules' | 'cpmRate'
+  >
+): CampaignChannelFit {
+  const dnaPillars = (clipperDna.primaryPillars || []).filter(Boolean);
+  const dnaTypes = (clipperDna.recommendedCampaignTypes || []).filter(Boolean);
+  const dnaCorpus = [
+    ...dnaPillars,
+    ...dnaTypes,
+    clipperDna.editingTone || '',
+    clipperDna.hookStyle || '',
+    clipperDna.audienceSummary || '',
+  ]
+    .join(' ')
+    .toLowerCase();
+
+  const campaignCorpus = [
+    campaign.title || '',
+    campaign.summary || '',
+    ...(campaign.subjectEntities || []),
+    ...(campaign.rules?.mandatoryHashtags || []),
+    ...(campaign.rules?.contentRules || []).map((r) => r.text),
+    ...(campaign.rules?.otherRequirements || []).map((r) => r.text),
+  ]
+    .join(' ')
+    .toLowerCase();
+
+  const dnaTokens = Array.from(new Set(tokenizeFitText(dnaCorpus)));
+  const campaignTokenSet = new Set(tokenizeFitText(campaignCorpus));
+
+  const directMatches: string[] = [];
+  for (const tok of dnaTokens) {
+    if (campaignTokenSet.has(tok) || campaignCorpus.includes(tok)) {
+      directMatches.push(tok);
+    }
+  }
+
+  const matchedClusters: string[] = [];
+  for (const [cluster, terms] of Object.entries(NICHE_CLUSTERS)) {
+    const inDna = terms.some((t) => dnaCorpus.includes(t));
+    const inCampaign = terms.some((t) => campaignCorpus.includes(t));
+    if (inDna && inCampaign) {
+      matchedClusters.push(cluster);
+    }
+  }
+
+  let score = 62;
+  score += Math.min(22, directMatches.length * 6);
+  score += Math.min(14, matchedClusters.length * 7);
+
+  // Boost when campaign format aligns with original clipping / caption style
+  const prefersOriginal =
+    dnaCorpus.includes('podcast') ||
+    dnaCorpus.includes('standup') ||
+    dnaCorpus.includes('reaction') ||
+    dnaCorpus.includes('authentic') ||
+    dnaCorpus.includes('commentary');
+  if (campaign.rules?.aiBanned && prefersOriginal) {
+    score += 4;
+  } else if (campaign.rules?.aiBanned && dnaCorpus.includes('ai avatar')) {
+    score -= 10;
+  }
+
+  if (typeof campaign.cpmRate === 'number' && campaign.cpmRate >= 2) {
+    score += 2;
+  }
+
+  score = Math.max(48, Math.min(98, Math.round(score)));
+  const tier: CampaignChannelFit['tier'] =
+    score >= 80 ? 'High Fit' : score >= 65 ? 'Solid Fit' : 'Stretch';
+
+  const topPillar = dnaPillars[0] || 'short-form clipping';
+  const matchLabel =
+    matchedClusters[0] || directMatches[0] || topPillar.toLowerCase();
+
+  const reason =
+    tier === 'High Fit'
+      ? `Strong ${matchLabel} overlap with your ${topPillar} DNA and ${clipperDna.hookStyle || 'fast-paced'} hook style.`
+      : tier === 'Solid Fit'
+      ? `Aligns with your ${topPillar} channel cadence; adapt your opening line to the brief requirements.`
+      : `Outside your core ${topPillar} pillars — test with a dedicated hook variation before scaling volume.`;
+
+  return {
+    score,
+    tier,
+    reason,
+  };
+}
+
+
 
 
 

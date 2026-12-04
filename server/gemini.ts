@@ -3,11 +3,18 @@ import type {
   BioUrlEntry,
   Campaign,
   CampaignRules,
+  CaptionVariationItem,
+  ChannelKit,
+  ClipperDNA,
+  ConnectedYouTubeChannel,
   FolderInspectItem,
   HookAndBlueprintStudioResult,
   ProvidedMaterial,
+  PublishedClip,
   RejectionShieldResult,
   RuleEntry,
+  SocialThemePage,
+  WinnerXRayResult,
 } from '../shared/types';
 import {
   classifyMaterialUrl,
@@ -867,6 +874,7 @@ export async function generateHooksWithGemini(params: {
   customHook?: string;
   targetLanguage?: string;
   hookCount: 1 | 3;
+  clipperDna?: ClipperDNA | null;
 }): Promise<{
   hooks: GeneratedHookVariation[];
   targetLanguage: string;
@@ -884,14 +892,23 @@ export async function generateHooksWithGemini(params: {
   const targetLanguage =
     params.targetLanguage?.trim() || detectBriefLanguage(briefCorpus);
 
+  const dnaBlock = params.clipperDna
+    ? `\nCreator Clipper DNA Voice:
+- Primary Pillars: ${(params.clipperDna.primaryPillars || []).join(', ') || 'Short-form viral clipping'}
+- Editing Tone: ${params.clipperDna.editingTone}
+- Hook Style: ${params.clipperDna.hookStyle}
+- Audience: ${params.clipperDna.audienceSummary}
+Tailor the phrasing and energy to match this creator's natural channel voice while obeying every brief rule.`
+    : '';
+
   try {
     const ai = getGeminiClient();
     const prompt = `Campaign: "${params.campaign.title}"
 Summary: ${params.campaign.summary}
 Target Language: ${targetLanguage}
 Source video / product context: ${params.sourceContext || 'General campaign clip'}
-Existing hook draft (if any): ${params.customHook || 'None'}
-Generate exactly ${params.hookCount} distinct viral short-form opening hook(s) written natively in ${targetLanguage}.
+Existing hook draft (if any): ${params.customHook || 'None'}${dnaBlock}
+Generate exactly ${params.hookCount} distinct viral short-form opening hook(s) written natively in ${targetLanguage} with ZERO emojis.
 ${
   params.hookCount === 3
     ? 'Use the 3 tones: curiosity, direct_benefit, and storytime.'
@@ -956,7 +973,7 @@ Do NOT include hashtags or legal disclaimers inside hookText itself (we append m
       )
         ? (h.tone as (typeof allowedTones)[number])
         : allowedTones[idx % allowedTones.length];
-      const hookText = h.hookText!.trim();
+      const hookText = stripEmojis(h.hookText!);
       const fallbackLabel =
         normalizedTone === 'curiosity'
           ? 'Curiosity'
@@ -965,12 +982,14 @@ Do NOT include hashtags or legal disclaimers inside hookText itself (we append m
           : 'Storytime';
       return {
         tone: normalizedTone,
-        label: h.label?.trim() || fallbackLabel,
+        label: stripEmojis(h.label?.trim() || '') || fallbackLabel,
         hookText,
-        compliantCaption: buildCompliantHookCaption(
-          params.campaign,
-          hookText,
-          params.sourceContext
+        compliantCaption: stripEmojis(
+          buildCompliantHookCaption(
+            params.campaign,
+            hookText,
+            params.sourceContext
+          )
         ),
       };
     });
@@ -1001,9 +1020,10 @@ export async function generateHookAndCapCutStudio(params: {
   campaign: Campaign;
   customAngle?: string;
   focusVideoUrl?: string;
+  clipperDna?: ClipperDNA | null;
 }): Promise<HookAndBlueprintStudioResult> {
   const ai = getGeminiClient();
-  const { campaign, customAngle, focusVideoUrl } = params;
+  const { campaign, customAngle, focusVideoUrl, clipperDna } = params;
 
   const focusVideo = focusVideoUrl
     ? (campaign.topVideos || campaign.videos || []).find(
@@ -1019,6 +1039,15 @@ export async function generateHookAndCapCutStudio(params: {
     )
     .join('\n');
 
+  const clipperDnaSection = clipperDna
+    ? `\nCREATOR_CLIPPER_DNA_PROFILE:
+- Primary Content Pillars: ${(clipperDna.primaryPillars || []).join(', ') || 'None'}
+- Editing Tone: ${clipperDna.editingTone}
+- Hook Style: ${clipperDna.hookStyle}
+- Audience Profile: ${clipperDna.audienceSummary}
+- Best-Fit Campaign Formats: ${(clipperDna.recommendedCampaignTypes || []).join(', ') || 'None'}\n`
+    : '';
+
   const prompt = `CAMPAIGN_TITLE: ${campaign.title}
 SUMMARY: ${campaign.summary}
 MANDATORY_HASHTAGS: ${(campaign.adminOverrideHashtags?.length ? campaign.adminOverrideHashtags : campaign.rules.mandatoryHashtags).join(' ') || 'None'}
@@ -1033,10 +1062,16 @@ ${
   focusVideo
     ? `\nFOCUSED_WINNER_TO_REVERSE_ENGINEER:\n[${focusVideo.platform}] ${focusVideo.authorHandle} (${focusVideo.views.toLocaleString()} views): "${focusVideo.caption}"\n`
     : ''
-}
+}${clipperDnaSection}
 CUSTOM_CREATOR_ANGLE: ${customAngle?.trim() || 'High-retention viral short optimized for Content Rewards payout'}`;
 
   const systemInstruction = `You are the Clipfy AI Hook & CapCut Studio strategist.
+CRITICAL: ZERO EMOJIS anywhere in any field. Never output emojis or Unicode pictographs.
+${
+  clipperDna
+    ? 'When CREATOR_CLIPPER_DNA_PROFILE is provided, tailor the hooks, pacing, and CapCut blueprint voice specifically to that creator’s pillars, editing tone, and hook style while obeying every campaign rule.'
+    : ''
+}
 Return structured JSON with:
 1. "hooks": EXACTLY 5 distinct, high-retention 3-second opening hooks (text-on-screen / spoken first line) modeled on what makes the campaign's Top 5 clips go viral while obeying every campaign rule and language.
 2. "blueprints": EXACTLY 3 complete 30-to-45 second CapCut editing blueprints, each containing:
@@ -1113,21 +1148,23 @@ Return structured JSON with:
 
     const hooks = (parsed.hooks || []).slice(0, 5).map((h, idx) => ({
       id: `hook_${idx + 1}`,
-      angle: (h.angle || `Angle ${idx + 1}`).trim(),
-      hookText: (h.hookText || '').trim(),
-      whyItWorks: (h.whyItWorks || '').trim(),
+      angle: stripEmojis(h.angle || `Angle ${idx + 1}`) || `Angle ${idx + 1}`,
+      hookText: stripEmojis(h.hookText || ''),
+      whyItWorks: stripEmojis(h.whyItWorks || ''),
     }));
 
     const blueprints = (parsed.blueprints || []).slice(0, 3).map((b, idx) => ({
       id: `bp_${idx + 1}`,
-      title: (b.title || `Blueprint #${idx + 1}`).trim(),
-      targetFormat: (b.targetFormat || '9:16 Vertical (30–45s)').trim(),
+      title: stripEmojis(b.title || `Blueprint #${idx + 1}`) || `Blueprint #${idx + 1}`,
+      targetFormat:
+        stripEmojis(b.targetFormat || '9:16 Vertical (30-45s)') ||
+        '9:16 Vertical (30-45s)',
       timeline: {
-        hook: (b.hookStep || '').trim(),
-        pacingAndBroll: (b.pacingAndBrollStep || '').trim(),
-        payoffAndLoop: (b.payoffAndLoopStep || '').trim(),
+        hook: stripEmojis(b.hookStep || ''),
+        pacingAndBroll: stripEmojis(b.pacingAndBrollStep || ''),
+        payoffAndLoop: stripEmojis(b.payoffAndLoopStep || ''),
       },
-      captionSuggestion: (b.captionSuggestion || '').trim(),
+      captionSuggestion: stripEmojis(b.captionSuggestion || ''),
     }));
 
     return {
@@ -1533,6 +1570,565 @@ CRITICAL RULES:
     throw new Error(formatGeminiError(err));
   }
 }
+
+export function extractMandatoryCaptionTokens(
+  campaign: Campaign | null | undefined,
+  baseCaption: string
+): {
+  hashtags: string[];
+  mentions: string[];
+  requiredPhrases: string[];
+} {
+  const hashtagsSet = new Set<string>();
+  const mentionsSet = new Set<string>();
+  const phrasesSet = new Set<string>();
+
+  if (campaign?.rules) {
+    const campaignTags =
+      campaign.adminOverrideHashtags && campaign.adminOverrideHashtags.length > 0
+        ? campaign.adminOverrideHashtags
+        : campaign.rules.mandatoryHashtags || [];
+    for (const tag of sanitizeHashtagList(campaignTags)) {
+      hashtagsSet.add(tag);
+    }
+
+    for (const h of campaign.rules.requiredHandles || []) {
+      const clean = h.trim();
+      if (clean.startsWith('@') && clean.length > 1) {
+        mentionsSet.add(clean);
+      }
+    }
+
+    const applicablePhrases = selectApplicablePhrases(
+      campaign.rules.requiredPhrases || [],
+      baseCaption
+    );
+    for (const p of applicablePhrases) {
+      const clean = cleanPhraseForCaption(stripTrailingSourceLabel(p.text));
+      if (clean && !isStandaloneSourceLabelNoise(clean)) {
+        phrasesSet.add(clean);
+      }
+    }
+  }
+
+  // Also preserve explicit hashtags and @mentions present in the user's base caption
+  for (const m of baseCaption.match(/#[A-Za-z0-9_]+/g) || []) {
+    hashtagsSet.add(m);
+  }
+  for (const m of baseCaption.match(/@[A-Za-z0-9._-]+/g) || []) {
+    mentionsSet.add(m);
+  }
+
+  return {
+    hashtags: Array.from(hashtagsSet),
+    mentions: Array.from(mentionsSet),
+    requiredPhrases: Array.from(phrasesSet),
+  };
+}
+
+export function enforceRequiredTokensOnCaption(
+  rawCaption: string,
+  tokens: { hashtags: string[]; mentions: string[]; requiredPhrases: string[] }
+): { caption: string; preservedTokens: string[] } {
+  let out = rawCaption
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')
+    .replace(/\s+\n/g, '\n')
+    .trim();
+
+  const preserved: string[] = [];
+
+  for (const phrase of tokens.requiredPhrases) {
+    if (!out.toLowerCase().includes(phrase.toLowerCase())) {
+      out = `${out}\n${phrase}`;
+    }
+    preserved.push(phrase);
+  }
+
+  const tailTokens: string[] = [];
+  for (const mention of tokens.mentions) {
+    if (!out.toLowerCase().includes(mention.toLowerCase())) {
+      tailTokens.push(mention);
+    }
+    preserved.push(mention);
+  }
+
+  for (const tag of tokens.hashtags) {
+    if (!out.toLowerCase().includes(tag.toLowerCase())) {
+      tailTokens.push(tag);
+    }
+    preserved.push(tag);
+  }
+
+  if (tailTokens.length > 0) {
+    out = `${out}\n\n${tailTokens.join(' ')}`.trim();
+  }
+
+  return {
+    caption: out,
+    preservedTokens: Array.from(new Set(preserved)),
+  };
+}
+
+export async function generateCaptionVariationsWithGemini(params: {
+  campaign?: Campaign | null;
+  baseCaption: string;
+  platform?: string;
+}): Promise<{
+  variations: CaptionVariationItem[];
+  modelUsed: string;
+}> {
+  const ai = getGeminiClient();
+  const baseCaption = (params.baseCaption || '').trim();
+  const tokens = extractMandatoryCaptionTokens(params.campaign, baseCaption);
+
+  const systemInstruction = `You are an anti-shadowban social copywriter for short-form video clippers posting across multiple theme pages (TikTok, Instagram Reels, YouTube Shorts).
+Rewrite the provided campaign caption into exactly 4 distinct, natural, human-sounding caption variations so multi-account posts avoid duplicate-text suppression.
+
+CRITICAL RULES:
+1. ZERO EMOJIS anywhere in the output.
+2. You MUST preserve EVERY mandatory @mention, #hashtag, and required phrase verbatim inside every single variation.
+3. Vary the opening hook, sentence cadence, and call-to-action across the 4 angles: "Curiosity Hook", "Direct Value", "Observational Take", and "Conversation Starter".
+4. Keep each caption punchy and short-form native (1-3 concise lines before tags).`;
+
+  const prompt = `${
+    params.campaign
+      ? `CAMPAIGN_TITLE: ${params.campaign.title}
+CAMPAIGN_SUMMARY: ${params.campaign.summary}`
+      : 'CAMPAIGN: General Short-Form Clipping Campaign'
+  }
+TARGET_PLATFORM: ${params.platform || 'TikTok / Reels / Shorts'}
+BASE_CAPTION:
+${baseCaption || 'Check out the full breakdown in this clip.'}
+
+MANDATORY_MENTIONS_TO_KEEP: ${tokens.mentions.join(' ') || 'None'}
+MANDATORY_HASHTAGS_TO_KEEP: ${tokens.hashtags.join(' ') || 'None'}
+MANDATORY_PHRASES_TO_KEEP: ${tokens.requiredPhrases.join(' | ') || 'None'}`;
+
+  try {
+    const response = await callWithRetry(() =>
+      ai.models.generateContent({
+        model: 'gemini-3.5-flash-lite',
+        contents: prompt,
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              variations: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    angle: { type: Type.STRING },
+                    caption: { type: Type.STRING },
+                  },
+                  required: ['angle', 'caption'],
+                },
+              },
+            },
+            required: ['variations'],
+          },
+        },
+      })
+    );
+
+    const parsed = JSON.parse((response.text ?? '{}').trim()) as {
+      variations?: Array<{ angle?: string; caption?: string }>;
+    };
+
+    const rawList = Array.isArray(parsed.variations) ? parsed.variations : [];
+    const fallbackAngles = [
+      'Curiosity Hook',
+      'Direct Value',
+      'Observational Take',
+      'Conversation Starter',
+    ];
+
+    const normalized: CaptionVariationItem[] = rawList
+      .slice(0, 4)
+      .map((item, idx) => {
+        const angle =
+          String(item.angle || fallbackAngles[idx] || `Variation ${idx + 1}`)
+            .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')
+            .trim() || fallbackAngles[idx];
+        const rawCap = String(item.caption || baseCaption || '').trim();
+        const enforced = enforceRequiredTokensOnCaption(rawCap, tokens);
+        return {
+          id: `cvar_${Date.now()}_${idx + 1}`,
+          angle,
+          caption: enforced.caption,
+          preservedTokens: enforced.preservedTokens,
+        };
+      });
+
+    while (normalized.length < 4) {
+      const idx = normalized.length;
+      const angle = fallbackAngles[idx] || `Variation ${idx + 1}`;
+      const enforced = enforceRequiredTokensOnCaption(
+        baseCaption || 'Watch until the end for the key takeaway.',
+        tokens
+      );
+      normalized.push({
+        id: `cvar_${Date.now()}_${idx + 1}`,
+        angle,
+        caption: enforced.caption,
+        preservedTokens: enforced.preservedTokens,
+      });
+    }
+
+    return {
+      variations: normalized,
+      modelUsed: 'gemini-3.5-flash-lite',
+    };
+  } catch (err) {
+    throw new Error(formatGeminiError(err));
+  }
+}
+
+export function stripEmojis(text: string): string {
+  return String(text || '')
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+export async function reverseEngineerWinnerWithGemini(params: {
+  clipUrl: string;
+  clipTitle: string;
+  platform: string;
+  views: number;
+  viewsPerDay: number;
+  campaignTitle?: string;
+  campaignRules?: Partial<CampaignRules>;
+  ytMetadata?: {
+    title?: string;
+    channelTitle?: string;
+    description?: string;
+    tags?: string[];
+    transcriptSnippet?: string;
+  } | null;
+}): Promise<WinnerXRayResult> {
+  const ai = getGeminiClient();
+
+  const rules = params.campaignRules || {};
+  const mandatoryHashtags = (rules.mandatoryHashtags || []).join(' ') || 'None';
+  const requiredPhrases =
+    (rules.requiredPhrases || []).map((p) => p.text).join(' | ') || 'None';
+  const requiredHandles = (rules.requiredHandles || []).join(' ') || 'None';
+  const contentRules =
+    (rules.contentRules || []).map((r) => r.text).slice(0, 6).join(' ; ') || 'None';
+  const prohibited =
+    (rules.prohibitedContent || []).map((r) => r.text).slice(0, 5).join(' ; ') || 'None';
+
+  const systemInstruction = `You are an elite viral short-form video strategist and retention editor (TikTok, Instagram Reels, YouTube Shorts).
+Reverse-engineer the provided winning competitor clip and produce an actionable, zero-fluff studio breakdown and cloned script blueprint tailored to the active campaign's rules.
+
+CRITICAL RULES:
+1. ZERO EMOJIS anywhere in any field. Never output emojis or Unicode pictographs.
+2. hookAnatomy must diagnose specifically why the first 3 seconds stopped the scroll (curiosity gap, bold claim, framing, pattern interrupt).
+3. retentionMechanics must be 2 to 3 crisp, specific pacing or structural triggers that keep viewers watching to the end.
+4. clonedBlueprint must provide 3 concise, usable script/editing beats:
+   - openingHook (0:00-0:03 Opening Hook)
+   - coreAngle (0:03-0:18 Core Angle)
+   - loopCta (0:18-End Loop/CTA incorporating required campaign phrases/handles/hashtags cleanly)
+5. replicabilityScore must be an integer between 1 and 100 indicating how easily a solo editor can replicate this format.`;
+
+  const ytBlock = params.ytMetadata
+    ? `
+YOUTUBE_EXTRACTED_TITLE: ${params.ytMetadata.title || 'Unknown'}
+YOUTUBE_CHANNEL: ${params.ytMetadata.channelTitle || 'Unknown'}
+YOUTUBE_TAGS: ${(params.ytMetadata.tags || []).join(', ') || 'None'}
+YOUTUBE_DESCRIPTION_EXCERPT: ${params.ytMetadata.description || 'None'}
+YOUTUBE_TRANSCRIPT_SNIPPET:
+${params.ytMetadata.transcriptSnippet || 'Not available — infer structure from title, description, tags, and velocity.'}`
+    : '';
+
+  const prompt = `TARGET_CLIP_URL: ${params.clipUrl}
+PLATFORM: ${params.platform}
+CLIP_TITLE_OR_CAPTION: ${params.clipTitle || '(No title provided)'}
+TOTAL_VIEWS: ${Math.max(0, Math.round(params.views || 0)).toLocaleString()}
+VELOCITY_VIEWS_PER_DAY: ${Math.max(0, Math.round(params.viewsPerDay || 0)).toLocaleString()}
+${ytBlock}
+
+ACTIVE_CAMPAIGN_TITLE: ${params.campaignTitle || 'General Short-Form Campaign'}
+AI_GENERATED_CONTENT_BANNED: ${rules.aiBanned ? 'YES (Original creator footage required)' : 'NO'}
+MANDATORY_HASHTAGS: ${mandatoryHashtags}
+REQUIRED_PHRASES: ${requiredPhrases}
+REQUIRED_HANDLES: ${requiredHandles}
+CONTENT_RULES: ${contentRules}
+PROHIBITED_CONTENT: ${prohibited}`;
+
+  try {
+    const response = await callWithRetry(() =>
+      ai.models.generateContent({
+        model: 'gemini-3.5-flash-lite',
+        contents: prompt,
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              hookAnatomy: { type: Type.STRING },
+              retentionMechanics: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+              clonedBlueprint: {
+                type: Type.OBJECT,
+                properties: {
+                  openingHook: { type: Type.STRING },
+                  coreAngle: { type: Type.STRING },
+                  loopCta: { type: Type.STRING },
+                },
+                required: ['openingHook', 'coreAngle', 'loopCta'],
+              },
+              replicabilityScore: { type: Type.INTEGER },
+            },
+            required: [
+              'hookAnatomy',
+              'retentionMechanics',
+              'clonedBlueprint',
+              'replicabilityScore',
+            ],
+          },
+        },
+      })
+    );
+
+    const parsed = JSON.parse((response.text ?? '{}').trim()) as {
+      hookAnatomy?: string;
+      retentionMechanics?: string[];
+      clonedBlueprint?: {
+        openingHook?: string;
+        coreAngle?: string;
+        loopCta?: string;
+      };
+      replicabilityScore?: number;
+    };
+
+    const hookAnatomy =
+      stripEmojis(parsed.hookAnatomy || '') ||
+      'Opens with an immediate curiosity gap and tight visual framing that interrupts mid-scroll.';
+    const retentionMechanics = (
+      Array.isArray(parsed.retentionMechanics) ? parsed.retentionMechanics : []
+    )
+      .map((item) => stripEmojis(item))
+      .filter(Boolean)
+      .slice(0, 3);
+    while (retentionMechanics.length < 2) {
+      retentionMechanics.push(
+        retentionMechanics.length === 0
+          ? 'Tight 2-3 second visual pattern resets synced to narrative turns.'
+          : 'Open loop carried through the midpoint before resolving in the final seconds.'
+      );
+    }
+
+    const openingHook =
+      stripEmojis(parsed.clonedBlueprint?.openingHook || '') ||
+      'Open on the highest-tension frame with a bold 5-word on-screen claim tied directly to the campaign topic.';
+    const coreAngle =
+      stripEmojis(parsed.clonedBlueprint?.coreAngle || '') ||
+      'Deliver the main breakdown in 3 rapid 4-second beats with punch-in zooms and kinetic captions.';
+    const loopCta =
+      stripEmojis(parsed.clonedBlueprint?.loopCta || '') ||
+      `End on a seamless setup line looping back to frame one${
+        mandatoryHashtags !== 'None' ? ` and include ${mandatoryHashtags}` : ''
+      }.`;
+
+    const rawScore = Number(parsed.replicabilityScore);
+    const replicabilityScore = Number.isFinite(rawScore)
+      ? Math.max(1, Math.min(100, Math.round(rawScore)))
+      : 78;
+
+    return {
+      clipUrl: params.clipUrl,
+      clipTitle: stripEmojis(params.ytMetadata?.title || params.clipTitle || 'Selected Clip'),
+      platform: params.platform,
+      hookAnatomy,
+      retentionMechanics,
+      clonedBlueprint: {
+        openingHook,
+        coreAngle,
+        loopCta,
+      },
+      replicabilityScore,
+      modelUsed: 'gemini-3.5-flash-lite',
+      transcriptUsed: Boolean(params.ytMetadata?.transcriptSnippet),
+    };
+  } catch (err) {
+    throw new Error(formatGeminiError(err));
+  }
+}
+
+export async function buildClipperDnaWithGemini(params: {
+  connectedYouTubeChannels: ConnectedYouTubeChannel[];
+  socialThemePages: SocialThemePage[];
+  channelKits: ChannelKit[];
+  publishedClips: PublishedClip[];
+}): Promise<ClipperDNA> {
+  const ai = getGeminiClient();
+
+  const ytLines = params.connectedYouTubeChannels.slice(0, 5).map((ch) => {
+    const topShorts = [...(ch.recentShorts || [])]
+      .sort((a, b) => (b.views || 0) - (a.views || 0))
+      .slice(0, 8)
+      .map(
+        (s) =>
+          `  - "${stripEmojis(s.title)}" (${(s.views || 0).toLocaleString()} views)`
+      )
+      .join('\n');
+    return `YouTube Channel: ${stripEmojis(ch.title)} (${ch.handle}, ${ch.subscriberCount.toLocaleString()} subs)
+Bio: ${stripEmojis((ch.description || '').slice(0, 240)) || 'None'}
+Recent Shorts:\n${topShorts || '  - No Shorts synced'}`;
+  });
+
+  const themeLines = params.socialThemePages
+    .slice(0, 10)
+    .map(
+      (p) =>
+        `${p.platform.toUpperCase()} ${p.handle}${p.name ? ` (${stripEmojis(p.name)})` : ''}`
+    );
+
+  const kitLines = params.channelKits
+    .slice(0, 6)
+    .map(
+      (k) =>
+        `${k.platform.toUpperCase()} ${k.handle} — niche: ${stripEmojis(k.niche)}`
+    );
+
+  const topClipLines = [...params.publishedClips]
+    .sort((a, b) => (b.views || 0) - (a.views || 0))
+    .slice(0, 8)
+    .map(
+      (c) =>
+        `[${c.platform}] ${stripEmojis(c.campaignTitle)} — ${(c.views || 0).toLocaleString()} views ($${c.estimatedEarnings.toFixed(2)})`
+    );
+
+  const sourceSignalsCount =
+    params.connectedYouTubeChannels.length +
+    params.connectedYouTubeChannels.reduce(
+      (acc, ch) => acc + (ch.recentShorts?.length || 0),
+      0
+    ) +
+    params.socialThemePages.length +
+    params.channelKits.length +
+    params.publishedClips.length;
+
+  const systemInstruction = `You are a creative strategist profiling a short-form Content Rewards video clipper's channel DNA.
+Analyze their connected YouTube channels, Shorts titles, theme pages, channel kits, and top-performing clips to distill their repeatable creative fingerprint.
+
+CRITICAL RULES:
+1. ZERO EMOJIS anywhere in any field. Never output emojis or Unicode pictographs.
+2. primaryPillars: 3 to 4 crisp 1-3 word content pillars (e.g. "Comedy Podcasts", "Reaction Cuts", "Fast Paced Finance", "Gaming Breakdowns").
+3. editingTone: 1 concise phrase describing pacing, captions, and energy.
+4. hookStyle: 1 concise phrase describing how this creator opens the first 3 seconds.
+5. audienceSummary: 1 crisp sentence describing the core viewer demographic and interest.
+6. recommendedCampaignTypes: 3 to 4 Content Rewards campaign archetypes that best match this DNA.`;
+
+  const prompt = `CREATOR SIGNALS (${sourceSignalsCount} total signals):
+
+CONNECTED YOUTUBE CHANNELS:
+${ytLines.join('\n\n') || 'None'}
+
+THEME PAGES:
+${themeLines.join('\n') || 'None'}
+
+CHANNEL KITS:
+${kitLines.join('\n') || 'None'}
+
+TOP LOGGED CLIPS:
+${topClipLines.join('\n') || 'None'}`;
+
+  try {
+    const response = await callWithRetry(() =>
+      ai.models.generateContent({
+        model: 'gemini-3.5-flash-lite',
+        contents: prompt,
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              primaryPillars: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+              editingTone: { type: Type.STRING },
+              hookStyle: { type: Type.STRING },
+              audienceSummary: { type: Type.STRING },
+              recommendedCampaignTypes: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+            },
+            required: [
+              'primaryPillars',
+              'editingTone',
+              'hookStyle',
+              'audienceSummary',
+              'recommendedCampaignTypes',
+            ],
+          },
+        },
+      })
+    );
+
+    const parsed = JSON.parse((response.text ?? '{}').trim()) as {
+      primaryPillars?: string[];
+      editingTone?: string;
+      hookStyle?: string;
+      audienceSummary?: string;
+      recommendedCampaignTypes?: string[];
+    };
+
+    const primaryPillars = (
+      Array.isArray(parsed.primaryPillars) ? parsed.primaryPillars : []
+    )
+      .map((item) => stripEmojis(item))
+      .filter(Boolean)
+      .slice(0, 4);
+    if (primaryPillars.length === 0) {
+      primaryPillars.push('Viral Commentary', 'High-Retention Clips');
+    }
+
+    const recommendedCampaignTypes = (
+      Array.isArray(parsed.recommendedCampaignTypes)
+        ? parsed.recommendedCampaignTypes
+        : []
+    )
+      .map((item) => stripEmojis(item))
+      .filter(Boolean)
+      .slice(0, 4);
+    if (recommendedCampaignTypes.length === 0) {
+      recommendedCampaignTypes.push('Podcast & Creator Bounties', 'Reaction Highlights');
+    }
+
+    return {
+      primaryPillars,
+      editingTone:
+        stripEmojis(parsed.editingTone || '') ||
+        'Fast jump-cuts, bold kinetic captions, high-contrast reactions',
+      hookStyle:
+        stripEmojis(parsed.hookStyle || '') ||
+        'Curiosity-gap cold opens with punchy 4-word text overlays',
+      audienceSummary:
+        stripEmojis(parsed.audienceSummary || '') ||
+        '18-34 mobile-first viewers drawn to punchy commentary, reactions, and high-stakes storytelling.',
+      recommendedCampaignTypes,
+      sourceSignalsCount,
+      updatedAt: new Date().toISOString(),
+      modelUsed: 'gemini-3.5-flash-lite',
+    };
+  } catch (err) {
+    throw new Error(formatGeminiError(err));
+  }
+}
+
+
+
 
 
 

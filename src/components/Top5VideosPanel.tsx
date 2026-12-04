@@ -7,6 +7,7 @@ import {
   Eye,
   Film,
   Play,
+  ScanSearch,
   Search,
   TrendingUp,
   Trophy,
@@ -24,6 +25,7 @@ import { CelebrationBurst } from './ui/CelebrationBurst';
 interface Top5VideosPanelProps {
   campaign: Campaign;
   onAnalyzeHook?: (video: CandidateVideo) => void;
+  onXRayClip?: (video: CandidateVideo) => void;
 }
 
 type PlatformFilter = 'All' | 'TikTok' | 'YouTube Shorts' | 'Instagram Reels';
@@ -102,6 +104,7 @@ function VideoThumbnail({ video }: { video: CandidateVideo }) {
 export function Top5VideosPanel({
   campaign,
   onAnalyzeHook,
+  onXRayClip,
 }: Top5VideosPanelProps) {
   const [selectedPlatform, setSelectedPlatform] =
     useState<PlatformFilter>('All');
@@ -403,6 +406,17 @@ export function Top5VideosPanel({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
+                    {onXRayClip && (
+                      <button
+                        type="button"
+                        onClick={() => onXRayClip(video)}
+                        className="h-8 text-xs bg-[#18181B] border border-zinc-700 hover:border-zinc-500 rounded-md px-2.5 py-1 font-medium text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                      >
+                        <ScanSearch className="w-3.5 h-3.5 text-indigo-400" strokeWidth={1.75} />
+                        <span>X-Ray Formula</span>
+                      </button>
+                    )}
+
                     {onAnalyzeHook && (
                       <button
                         type="button"

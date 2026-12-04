@@ -18,6 +18,7 @@ import {
 import type {
   Campaign,
   CapCutBlueprintItem,
+  ClipperDNA,
   HookAndBlueprintStudioResult,
   YouTubeTimestampsResult,
 } from '../../shared/types';
@@ -28,7 +29,10 @@ import { useToast } from './ui/ToastStack';
 
 interface HookCapCutStudioTabProps {
   campaign: Campaign | null;
+  clipperDna?: ClipperDNA | null;
   initialFocusVideoUrl?: string | null;
+  initialCustomAngle?: string | null;
+  autoGenerateTrigger?: number;
   isPro?: boolean;
   onOpenUpgrade?: () => void;
 }
@@ -57,19 +61,27 @@ function timestampToSeconds(ts: string): number {
 
 export function HookCapCutStudioTab({
   campaign,
+  clipperDna,
   initialFocusVideoUrl,
+  initialCustomAngle,
+  autoGenerateTrigger = 0,
   isPro = false,
   onOpenUpgrade,
 }: HookCapCutStudioTabProps) {
   const { pushToast } = useToast();
-  const [focusVideoUrl, setFocusVideoUrl] = useState<string>('');
-  const [customAngle, setCustomAngle] = useState<string>('');
+  const [focusVideoUrl, setFocusVideoUrl] = useState<string>(() => {
+    if (initialFocusVideoUrl) return initialFocusVideoUrl;
+    const first = (campaign?.topVideos || campaign?.videos || [])[0];
+    return first?.videoUrl || '';
+  });
+  const [customAngle, setCustomAngle] = useState<string>(() => initialCustomAngle || '');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [studioByCampaign, setStudioByCampaign] = useState<
     Record<string, HookAndBlueprintStudioResult>
   >({});
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const lastHandledAutoGenRef = React.useRef<number>(0);
 
   // Viral Timestamp Finder state
   const [ytInputUrl, setYtInputUrl] = useState<string>('');
@@ -93,12 +105,15 @@ export function HookCapCutStudioTab({
     } else {
       setFocusVideoUrl('');
     }
+    if (initialCustomAngle) {
+      setCustomAngle(initialCustomAngle);
+    }
     setError(null);
     setYtError(null);
     if (youtubeSourceAssets.length > 0 && !ytInputUrl) {
       setYtInputUrl(youtubeSourceAssets[0].url);
     }
-  }, [campaign?.id, initialFocusVideoUrl, youtubeSourceAssets.length]);
+  }, [campaign?.id, initialFocusVideoUrl, initialCustomAngle, youtubeSourceAssets.length]);
 
   if (!campaign) {
     return (
@@ -153,14 +168,25 @@ export function HookCapCutStudioTab({
     });
   }
 
-  async function runHookGeneration(forceRefresh = false) {
+  async function runHookGeneration(
+    forceRefresh = false,
+    explicitFocusUrl?: string,
+    explicitAngle?: string
+  ) {
     if (!campaign) return;
+    const resolvedFocusUrl =
+      explicitFocusUrl ??
+      (focusVideoUrl ||
+        initialFocusVideoUrl ||
+        (campaign.topVideos || campaign.videos || [])[0]?.videoUrl ||
+        '');
+    const resolvedAngle = explicitAngle ?? customAngle;
     setLoading(true);
     setError(null);
     try {
       const res = await api.generateHookStudio(campaign.id, {
-        customAngle: customAngle.trim() || undefined,
-        focusVideoUrl: focusVideoUrl || undefined,
+        customAngle: resolvedAngle.trim() || undefined,
+        focusVideoUrl: resolvedFocusUrl || undefined,
         forceRefresh,
       });
       setStudioByCampaign((prev) => ({
@@ -182,6 +208,21 @@ export function HookCapCutStudioTab({
       setLoading(false);
     }
   }
+
+  useEffect(() => {
+    if (
+      autoGenerateTrigger > 0 &&
+      autoGenerateTrigger !== lastHandledAutoGenRef.current &&
+      campaign?.id
+    ) {
+      lastHandledAutoGenRef.current = autoGenerateTrigger;
+      const firstUrl =
+        initialFocusVideoUrl ||
+        (campaign.topVideos || campaign.videos || [])[0]?.videoUrl ||
+        '';
+      void runHookGeneration(false, firstUrl, initialCustomAngle || '');
+    }
+  }, [autoGenerateTrigger, campaign?.id]);
 
   async function handleGenerate(e: React.FormEvent) {
     e.preventDefault();
@@ -248,6 +289,15 @@ export function HookCapCutStudioTab({
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+            {clipperDna && (
+              <span
+                title={`Active pillars: ${(clipperDna.primaryPillars || []).join(', ')}`}
+                className="px-2.5 py-1 rounded-md bg-indigo-500/10 border border-indigo-500/25 text-[11px] font-medium text-indigo-300 inline-flex items-center gap-1.5 shrink-0"
+              >
+                <Sparkles className="w-3 h-3" strokeWidth={1.75} />
+                <span>Tailored to Clipper DNA</span>
+              </span>
+            )}
             {studio?.cached && (
               <span className="px-2.5 py-1 rounded-md bg-emerald-500/10 border border-emerald-500/20 text-[11px] font-medium text-emerald-400 inline-flex items-center gap-1 shrink-0">
                 <Zap className="w-3 h-3" strokeWidth={1.75} />
