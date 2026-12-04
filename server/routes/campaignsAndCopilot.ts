@@ -14,8 +14,21 @@ import {
   normalizeCampaignSlug,
   normalizeContentRewardsUrl,
   runPreflightCheck,
+  stableUrlHash,
 } from '../../shared/engine';
-import { appendActivity, type ClipfyDatabase, getDbSnapshot, mutateDb } from '../db';
+import {
+  appendActivity,
+  type ClipfyDatabase,
+  getDbSnapshot,
+  incrementCacheHitSaved,
+  mutateDb,
+  notifyWatchersOfLowBudget,
+  sortPublicAuditFeed,
+  toPublicUser,
+  toSanitizedPublicAuditItem,
+  touchUserActivity,
+  upsertPublicAuditFeedEntry,
+} from '../db';
 import {
   analyzeFileWithGemini,
   auditSubmissionRejectionShield,
@@ -40,6 +53,14 @@ import {
 export const campaignsRouter = Router();
 export const copilotRouter = Router();
 export const activitiesRouter = Router();
+export const publicRouter = Router();
+
+publicRouter.get('/audit-feed', (_req, res) => {
+  const db = getDbSnapshot();
+  const visible = (db.publicAuditFeed || []).filter((item) => !item.hidden);
+  const feed = sortPublicAuditFeed(visible).map(toSanitizedPublicAuditItem);
+  res.json({ feed });
+});
 
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const lastResearchAtByUser = new Map<string, number>();
@@ -297,12 +318,17 @@ function applyBotUpdatesAndOverrides(params: {
   db.systemConfig.telemetry.geminiCalls += scraped.geminiCallCount || 0;
 }
 
-async function executeCampaignPipeline(params: {
+export async function executeCampaignPipeline(params: {
   userId: string;
   campaignId: string;
   rawUrl: string;
   existingCampaign?: Campaign;
   bypassCache?: boolean;
+  auditFeedOptions?: {
+    source?: 'admin_showcase' | 'user_audit';
+    isFeatured?: boolean;
+    hidden?: boolean;
+  };
 }): Promise<Campaign> {
   const snapshot = getDbSnapshot();
   const user = snapshot.users.find((u) => u.id === params.userId);
@@ -417,6 +443,7 @@ async function executeCampaignPipeline(params: {
     const owner = db.users.find((u) => u.id === params.userId);
     if (owner) {
       owner.campaignsAnalyzedCount = (owner.campaignsAnalyzedCount ?? 0) + 1;
+      touchUserActivity(db, owner.id);
     }
 
     if (scraped.usedBotAutoJoin) {
@@ -450,9 +477,148 @@ async function executeCampaignPipeline(params: {
       detail: `Analyzed ${scraped.title} across TikTok, YouTube Shorts, and Instagram Reels.`,
       creditsDelta: 0,
     });
+
+    notifyWatchersOfLowBudget(db, campaignRecord);
+    upsertPublicAuditFeedEntry(db, campaignRecord, params.auditFeedOptions ?? { source: 'user_audit' });
   });
 
   return campaignRecord;
+}
+
+export function findFreshCachedCampaignForSlug(
+  db: ClipfyDatabase,
+  campaignSlug: string,
+  nowMs = Date.now()
+): Campaign | undefined {
+  return [...db.campaigns]
+    .filter((c) => {
+      const cSlug = c.campaignSlug || normalizeCampaignSlug(c.crCampaignId);
+      if (cSlug !== campaignSlug) return false;
+      if (c.status === 'error') return false;
+      if (!c.strictMatchTerms?.length && !c.searchQueries?.length) {
+        return false;
+      }
+      if ((c.rules?.mandatoryHashtags || []).some((t) => isBlacklistedHashtag(t))) {
+        return false;
+      }
+      if (isGenericSiteShellCopy(c.summary, c.crCampaignId, c.title)) {
+        return false;
+      }
+      if (
+        (c.platformStats || []).some(
+          (s) =>
+            s.status === 'blocked' ||
+            (s.errorMessage && isApifyQuotaOrBillingError(s.errorMessage))
+        )
+      ) {
+        return false;
+      }
+      return true;
+    })
+    .sort(
+      (a, b) =>
+        Date.parse(b.cachedAt || b.updatedAt) -
+        Date.parse(a.cachedAt || a.updatedAt)
+    )
+    .find((c) => {
+      const ts = Date.parse(c.cachedAt || c.updatedAt);
+      return Number.isFinite(ts) && nowMs - ts < CACHE_TTL_MS;
+    });
+}
+
+export async function serveCachedCampaignToUser(params: {
+  userId: string;
+  campaignSlug: string;
+  freshCached: Campaign;
+  auditFeedOptions?: {
+    source?: 'admin_showcase' | 'user_audit';
+    isFeatured?: boolean;
+    hidden?: boolean;
+  };
+}): Promise<Campaign> {
+  const { userId, campaignSlug, freshCached, auditFeedOptions } = params;
+  const clonedId = `camp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const nowIso = new Date().toISOString();
+
+  return mutateDb((db) => {
+    const existingForUser = db.campaigns.find(
+      (c) =>
+        c.userId === userId &&
+        (c.campaignSlug || normalizeCampaignSlug(c.crCampaignId)) === campaignSlug
+    );
+    const targetId = existingForUser ? existingForUser.id : clonedId;
+
+    const slugBucket =
+      db.topVideosBySlug?.[campaignSlug] ??
+      freshCached.topVideos ??
+      freshCached.videos;
+
+    const cleanRules = mergeRules(freshCached.rules, {});
+    const isolatedRaw = slugBucket.map(
+      ({
+        engagementRate: _e,
+        verificationTier: _t,
+        matchExplanation: _m,
+        ...rest
+      }) => ({ ...rest, campaignId: targetId })
+    );
+    const top5Result = applyUniversalVideoGate({
+      candidates: isolatedRaw,
+      startDate: freshCached.startDate,
+      strictMatchTerms: resolveStrictMatchTerms(freshCached),
+      rules: cleanRules,
+    });
+    const isolatedVideos = top5Result.videos;
+
+    const cloned: Campaign = sanitizeCampaignForDisplay({
+      ...freshCached,
+      id: targetId,
+      userId,
+      campaignSlug,
+      rules: cleanRules,
+      videos: isolatedVideos,
+      topVideos: isolatedVideos,
+      kpis: top5Result.kpis,
+      servedFromCache: true,
+      diagnostics: [
+        `Served from <6h global campaign cache (0 Gemini/Apify credits spent)`,
+        ...(freshCached.diagnostics || []).filter(
+          (d) => !d.startsWith('Served from <6h global campaign cache')
+        ),
+      ],
+      updatedAt: nowIso,
+    });
+
+    if (!db.topVideosBySlug) db.topVideosBySlug = {};
+    db.topVideosBySlug[campaignSlug] = isolatedVideos.map((v) => ({ ...v }));
+
+    const existingIdx = db.campaigns.findIndex((c) => c.id === targetId);
+    if (existingIdx >= 0) {
+      cloned.isPinned = db.campaigns[existingIdx].isPinned;
+      db.campaigns[existingIdx] = cloned;
+    } else {
+      db.campaigns.unshift(cloned);
+    }
+
+    const owner = db.users.find((u) => u.id === userId);
+    if (owner) {
+      owner.campaignsAnalyzedCount = (owner.campaignsAnalyzedCount ?? 0) + 1;
+      touchUserActivity(db, owner.id);
+    }
+
+    incrementCacheHitSaved(db, 1);
+
+    appendActivity(db, {
+      userId,
+      type: 'video_scan',
+      title: `Loaded Cached Campaign Brief (${cloned.title})`,
+      detail: 'Served from <6h global cache (0 external API credits spent).',
+      creditsDelta: 0,
+    });
+
+    upsertPublicAuditFeedEntry(db, cloned, auditFeedOptions ?? { source: 'user_audit' });
+    return cloned;
+  });
 }
 
 campaignsRouter.post('/analyze', analyzeRateLimiter, async (req: AuthedRequest, res) => {
@@ -484,122 +650,14 @@ campaignsRouter.post('/analyze', analyzeRateLimiter, async (req: AuthedRequest, 
 
     // Global < 6h Cache check unless forceRefresh is requested
     if (!forceRefresh) {
-      const freshCached = [...snap.campaigns]
-        .filter((c) => {
-          const cSlug = c.campaignSlug || normalizeCampaignSlug(c.crCampaignId);
-          if (cSlug !== campaignSlug) return false;
-          if (c.status === 'error') return false;
-          if (!c.strictMatchTerms?.length && !c.searchQueries?.length) {
-            return false;
-          }
-          if ((c.rules?.mandatoryHashtags || []).some((t) => isBlacklistedHashtag(t))) {
-            return false;
-          }
-          if (isGenericSiteShellCopy(c.summary, c.crCampaignId, c.title)) {
-            return false;
-          }
-          if (
-            (c.platformStats || []).some(
-              (s) =>
-                s.status === 'blocked' ||
-                (s.errorMessage && isApifyQuotaOrBillingError(s.errorMessage))
-            )
-          ) {
-            return false;
-          }
-          return true;
-        })
-        .sort(
-          (a, b) =>
-            Date.parse(b.cachedAt || b.updatedAt) -
-            Date.parse(a.cachedAt || a.updatedAt)
-        )
-        .find((c) => {
-          const ts = Date.parse(c.cachedAt || c.updatedAt);
-          return Number.isFinite(ts) && nowMs - ts < CACHE_TTL_MS;
-        });
+      const freshCached = findFreshCachedCampaignForSlug(snap, campaignSlug, nowMs);
 
       if (freshCached) {
-        const clonedId = `camp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-        const nowIso = new Date().toISOString();
-        const servedCampaign = await mutateDb((db) => {
-          const existingForUser = db.campaigns.find(
-            (c) =>
-              c.userId === req.user!.id &&
-              (c.campaignSlug || normalizeCampaignSlug(c.crCampaignId)) === campaignSlug
-          );
-          const targetId = existingForUser ? existingForUser.id : clonedId;
-
-          const slugBucket =
-            db.topVideosBySlug?.[campaignSlug] ??
-            freshCached.topVideos ??
-            freshCached.videos;
-
-          const cleanRules = mergeRules(freshCached.rules, {});
-          const isolatedRaw = slugBucket.map(
-            ({
-              engagementRate: _e,
-              verificationTier: _t,
-              matchExplanation: _m,
-              ...rest
-            }) => ({ ...rest, campaignId: targetId })
-          );
-          const top5Result = applyUniversalVideoGate({
-            candidates: isolatedRaw,
-            startDate: freshCached.startDate,
-            strictMatchTerms: resolveStrictMatchTerms(freshCached),
-            rules: cleanRules,
-          });
-          const isolatedVideos = top5Result.videos;
-
-          const cloned: Campaign = sanitizeCampaignForDisplay({
-            ...freshCached,
-            id: targetId,
-            userId: req.user!.id,
-            campaignSlug,
-            rules: cleanRules,
-            videos: isolatedVideos,
-            topVideos: isolatedVideos,
-            kpis: top5Result.kpis,
-            servedFromCache: true,
-            diagnostics: [
-              `Served from <6h global campaign cache (0 Gemini/Apify credits spent)`,
-              ...(freshCached.diagnostics || []).filter(
-                (d) => !d.startsWith('Served from <6h global campaign cache')
-              ),
-            ],
-            updatedAt: nowIso,
-          });
-
-          if (!db.topVideosBySlug) db.topVideosBySlug = {};
-          db.topVideosBySlug[campaignSlug] = isolatedVideos.map((v) => ({ ...v }));
-
-          const existingIdx = db.campaigns.findIndex((c) => c.id === targetId);
-          if (existingIdx >= 0) {
-            cloned.isPinned = db.campaigns[existingIdx].isPinned;
-            db.campaigns[existingIdx] = cloned;
-          } else {
-            db.campaigns.unshift(cloned);
-          }
-
-          const owner = db.users.find((u) => u.id === req.user!.id);
-          if (owner) {
-            owner.campaignsAnalyzedCount = (owner.campaignsAnalyzedCount ?? 0) + 1;
-          }
-
-          if (!db.systemConfig.telemetry) {
-            db.systemConfig.telemetry = { geminiCalls: 0, crayoJobs: 0, cacheHits: 0 };
-          }
-          db.systemConfig.telemetry.cacheHits += 1;
-
-          appendActivity(db, {
-            userId: req.user!.id,
-            type: 'video_scan',
-            title: `Loaded Cached Campaign Brief (${cloned.title})`,
-            detail: 'Served from <6h global cache (0 external API credits spent).',
-            creditsDelta: 0,
-          });
-          return cloned;
+        const servedCampaign = await serveCachedCampaignToUser({
+          userId: req.user!.id,
+          campaignSlug,
+          freshCached,
+          auditFeedOptions: { source: 'user_audit' },
         });
 
         res.status(201).json({ campaign: servedCampaign, cached: true });
@@ -894,10 +952,40 @@ campaignsRouter.post(
     return;
   }
 
-  const { customAngle, focusVideoUrl } = (req.body || {}) as {
+  const { customAngle, focusVideoUrl, forceRefresh } = (req.body || {}) as {
     customAngle?: string;
     focusVideoUrl?: string;
+    forceRefresh?: boolean;
   };
+
+  const campaignSlug = campaign.campaignSlug || normalizeCampaignSlug(campaign.crCampaignId || campaign.id);
+  const cacheKey = stableUrlHash(
+    `${campaignSlug}::${(focusVideoUrl || '').trim()}::${(customAngle || '').trim().toLowerCase()}`
+  );
+  const nowMs = Date.now();
+
+  if (!forceRefresh) {
+    const cachedEntry = db.hookStudioCache?.[cacheKey];
+    if (
+      cachedEntry &&
+      Number.isFinite(Date.parse(cachedEntry.cachedAt)) &&
+      nowMs - Date.parse(cachedEntry.cachedAt) < CACHE_TTL_MS
+    ) {
+      await mutateDb((mDb) => {
+        incrementCacheHitSaved(mDb, 1);
+        touchUserActivity(mDb, req.user!.id);
+      });
+      res.json({
+        studio: {
+          ...cachedEntry.studio,
+          cached: true,
+          cachedAt: cachedEntry.cachedAt,
+        },
+        cached: true,
+      });
+      return;
+    }
+  }
 
   try {
     const studio = await generateHookAndCapCutStudio({
@@ -905,12 +993,24 @@ campaignsRouter.post(
       customAngle,
       focusVideoUrl,
     });
+    const nowIso = new Date().toISOString();
+    const storedStudio = { ...studio, cached: false, cachedAt: nowIso };
 
     await mutateDb((mDb) => {
+      if (!mDb.hookStudioCache) mDb.hookStudioCache = {};
+      mDb.hookStudioCache[cacheKey] = {
+        key: cacheKey,
+        campaignSlug,
+        focusVideoUrl: focusVideoUrl?.trim() || undefined,
+        customAngle: customAngle?.trim() || undefined,
+        studio: storedStudio,
+        cachedAt: nowIso,
+      };
       if (!mDb.systemConfig.telemetry) {
         mDb.systemConfig.telemetry = { geminiCalls: 0, crayoJobs: 0, cacheHits: 0 };
       }
       mDb.systemConfig.telemetry.geminiCalls += 1;
+      touchUserActivity(mDb, req.user!.id);
       appendActivity(mDb, {
         userId: req.user!.id,
         type: 'gemini_analysis',
@@ -920,13 +1020,57 @@ campaignsRouter.post(
       });
     });
 
-    res.json({ studio });
+    res.json({ studio: storedStudio, cached: false });
   } catch (err) {
     res.status(502).json({
       error:
         err instanceof Error
           ? err.message
           : 'Failed to generate AI hooks and CapCut blueprints.',
+    });
+  }
+});
+
+campaignsRouter.post('/:id/watch', async (req: AuthedRequest, res) => {
+  try {
+    const result = await mutateDb((db) => {
+      const campaign = db.campaigns.find(
+        (c) =>
+          c.id === req.params.id &&
+          (c.userId === req.user!.id || req.user!.is_admin)
+      );
+      if (!campaign) throw new Error('Campaign not found.');
+
+      const user = db.users.find((u) => u.id === req.user!.id);
+      if (!user) throw new Error('User not found.');
+
+      const slug =
+        campaign.campaignSlug ||
+        normalizeCampaignSlug(campaign.crCampaignId || campaign.id);
+      const current = Array.isArray(user.watchedCampaignSlugs)
+        ? user.watchedCampaignSlugs
+        : [];
+      const alreadyWatched = current.includes(slug);
+
+      user.watchedCampaignSlugs = alreadyWatched
+        ? current.filter((s) => s !== slug)
+        : [...current, slug];
+
+      if (!alreadyWatched) {
+        notifyWatchersOfLowBudget(db, campaign);
+      }
+
+      return {
+        watched: !alreadyWatched,
+        watchedCampaignSlugs: user.watchedCampaignSlugs,
+        user: toPublicUser(user, db),
+      };
+    });
+
+    res.json(result);
+  } catch (err) {
+    res.status(404).json({
+      error: err instanceof Error ? err.message : 'Campaign not found.',
     });
   }
 });
@@ -971,6 +1115,7 @@ campaignsRouter.post(
         mDb.systemConfig.telemetry = { geminiCalls: 0, crayoJobs: 0, cacheHits: 0 };
       }
       mDb.systemConfig.telemetry.geminiCalls += 1;
+      touchUserActivity(mDb, req.user!.id);
       appendActivity(mDb, {
         userId: req.user!.id,
         type: 'gemini_analysis',

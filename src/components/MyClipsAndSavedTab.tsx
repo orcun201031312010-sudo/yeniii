@@ -1,18 +1,30 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Award,
   Bookmark,
+  CheckSquare,
+  Columns3,
+  DollarSign,
   Download,
   ExternalLink,
+  Eye,
+  Film,
   FolderKanban,
   Loader2,
   Pin,
   Plus,
   RefreshCw,
   Search,
+  Square,
   Trash2,
+  X,
 } from 'lucide-react';
 import type { Campaign, PublishedClipStatus } from '../../shared/types';
+import {
+  computeCampaignRulesCount,
+  computeEnhancedOpportunityScore,
+} from '../../shared/engine';
 import { api, type TrackerPayload } from '../lib/api';
 import { CelebrationBurst } from './ui/CelebrationBurst';
 import { useToast } from './ui/ToastStack';
@@ -62,9 +74,11 @@ export function MyClipsAndSavedTab({
   const [viewDrafts, setViewDrafts] = useState<Record<string, string>>({});
   const [busyClipId, setBusyClipId] = useState<string | null>(null);
 
-  // Saved campaigns search/action
+  // Saved campaigns search/action & Arbitrage Matrix compare
   const [savedSearch, setSavedSearch] = useState('');
   const [busySavedId, setBusySavedId] = useState<string | null>(null);
+  const [selectedCompareIds, setSelectedCompareIds] = useState<string[]>([]);
+  const [showCompareMatrix, setShowCompareMatrix] = useState(false);
 
   const loadTracker = useCallback(async () => {
     setLoadingTracker(true);
@@ -106,6 +120,73 @@ export function MyClipsAndSavedTab({
     );
   }, [campaigns, savedSearch]);
 
+  const compareRows = useMemo(() => {
+    const chosen = selectedCompareIds
+      .map((id) => campaigns.find((c) => c.id === id))
+      .filter((c): c is Campaign => Boolean(c))
+      .slice(0, 3);
+
+    return chosen.map((c) => {
+      const topOrAll =
+        Array.isArray(c.topVideos) && c.topVideos.length > 0
+          ? c.topVideos
+          : c.videos || [];
+      const opp = computeEnhancedOpportunityScore({
+        budgetRemaining: c.budgetRemaining,
+        budgetRemainingPercent: c.budgetRemainingPercent,
+        cpmRate: c.cpmRate,
+        startDate: c.startDate,
+        videos: topOrAll,
+        viewsToBeatTop5: c.viewsToBeatTop5 ?? c.kpis?.viewsToBeat5th,
+        aiBanned: Boolean(c.rules?.aiBanned),
+      });
+      const rulesCount = computeCampaignRulesCount(c);
+      return {
+        campaign: c,
+        cpmRate: typeof c.cpmRate === 'number' ? c.cpmRate : 0,
+        budgetPercent:
+          typeof c.budgetRemainingPercent === 'number'
+            ? c.budgetRemainingPercent
+            : null,
+        budgetRemaining:
+          typeof c.budgetRemaining === 'number' ? c.budgetRemaining : null,
+        opportunityScore: opp.score,
+        avgViewsPerDay: opp.avgViewsPerDay,
+        rulesCount,
+      };
+    });
+  }, [campaigns, selectedCompareIds]);
+
+  const highestRoiId = useMemo(() => {
+    if (compareRows.length < 2) return null;
+    const sorted = [...compareRows].sort((a, b) => {
+      if (b.opportunityScore !== a.opportunityScore) {
+        return b.opportunityScore - a.opportunityScore;
+      }
+      return b.cpmRate - a.cpmRate;
+    });
+    return sorted[0]?.campaign.id || null;
+  }, [compareRows]);
+
+  function toggleCompareSelection(campaignId: string) {
+    setSelectedCompareIds((prev) => {
+      if (prev.includes(campaignId)) {
+        const next = prev.filter((id) => id !== campaignId);
+        if (next.length < 2) setShowCompareMatrix(false);
+        return next;
+      }
+      if (prev.length >= 3) {
+        pushToast({
+          kind: 'info',
+          title: 'Maximum 3 Campaigns',
+          detail: 'Unselect one campaign before adding another to the comparison matrix.',
+        });
+        return prev;
+      }
+      return [...prev, campaignId];
+    });
+  }
+
   async function handleAddClip(e: React.FormEvent) {
     e.preventDefault();
     if (!selectedCampaignId || !postUrl.trim()) return;
@@ -124,7 +205,7 @@ export function MyClipsAndSavedTab({
       window.setTimeout(() => setAddBurst(false), 1100);
       pushToast({
         kind: 'success',
-        title: 'Clip Logged! 🎉',
+        title: 'Clip Logged',
         detail: 'Added to your personal payout tracker.',
       });
     } catch (err) {
@@ -288,69 +369,70 @@ export function MyClipsAndSavedTab({
 
   return (
     <div className="space-y-6">
-      {/* Portfolio KPIs */}
-      <section className="rounded-3xl bg-[#131B31] border-2 border-white/15 p-5 sm:p-6 space-y-5 shadow-[0_14px_40px_rgba(0,0,0,0.35)]">
+      {/* Portfolio KPIs & Tracker */}
+      <section className="rounded-xl studio-card p-5 sm:p-6 space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="space-y-1">
-            <div className="flex items-center gap-2.5">
-              <span className="w-8 h-8 rounded-xl bg-[#22D3EE]/15 border border-[#22D3EE]/35 flex items-center justify-center shrink-0">
-                <FolderKanban className="w-4 h-4 text-[#22D3EE]" />
-              </span>
-              <h2 className="font-display text-base sm:text-xl font-extrabold text-[#FAFAFA]">
-                My Clips &amp; Payout Tracker 💸
+            <div className="flex items-center gap-2">
+              <FolderKanban className="w-4 h-4 text-indigo-400 shrink-0" strokeWidth={1.75} />
+              <h2 className="text-base sm:text-lg font-semibold text-zinc-100 tracking-tight">
+                My Clips &amp; Payout Tracker
               </h2>
             </div>
-            <p className="text-xs sm:text-sm text-[#A1A1AA]">
+            <p className="text-xs sm:text-sm text-zinc-400">
               Track live views, submission status, and capped payouts across every clip you publish.
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={handleSyncMetrics}
               disabled={syncing || clips.length === 0}
-              className="min-h-[44px] px-4 py-2 rounded-2xl btn-3d-surface disabled:opacity-50 text-xs font-bold text-[#FAFAFA] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+              className="h-9 px-3.5 rounded-lg bg-[#18181B] border border-zinc-800 hover:border-zinc-700 disabled:opacity-50 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
             >
-              <RefreshCw className={`w-3.5 h-3.5 text-[#22D3EE] ${syncing ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`w-3.5 h-3.5 text-zinc-400 ${syncing ? 'animate-spin' : ''}`} strokeWidth={1.75} />
               <span>Sync Metrics</span>
             </button>
             <button
               type="button"
               onClick={handleExportCsv}
               disabled={clips.length === 0}
-              className="min-h-[44px] px-4 py-2 rounded-2xl btn-3d-surface disabled:opacity-50 text-xs font-bold text-[#FAFAFA] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+              className="h-9 px-3.5 rounded-lg bg-[#18181B] border border-zinc-800 hover:border-zinc-700 disabled:opacity-50 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
             >
-              <Download className="w-3.5 h-3.5 text-[#34D399]" />
+              <Download className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} />
               <span>Export CSV</span>
             </button>
           </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-          <div className="rounded-2xl bg-[#080D1A] border-2 border-white/10 p-4 space-y-1">
-            <div className="text-[11px] font-bold uppercase tracking-wider text-[#A1A1AA]">
-              🎬 Logged Clips
+          <div className="rounded-lg bg-[#09090B] border border-zinc-800/80 p-4 space-y-1">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-zinc-400">
+              <Film className="w-3.5 h-3.5 text-zinc-500" strokeWidth={1.75} />
+              <span>Logged Clips</span>
             </div>
-            <div className="text-2xl font-extrabold font-mono-num text-[#FAFAFA]">
+            <div className="text-2xl font-semibold font-mono-num text-zinc-100">
               {clips.length}
             </div>
           </div>
 
-          <div className="rounded-2xl bg-[#080D1A] border-2 border-white/10 p-4 space-y-1">
-            <div className="text-[11px] font-bold uppercase tracking-wider text-[#A1A1AA]">
-              👀 Tracked Views
+          <div className="rounded-lg bg-[#09090B] border border-zinc-800/80 p-4 space-y-1">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-zinc-400">
+              <Eye className="w-3.5 h-3.5 text-indigo-400" strokeWidth={1.75} />
+              <span>Tracked Views</span>
             </div>
-            <div className="text-2xl font-extrabold font-mono-num text-[#22D3EE]">
+            <div className="text-2xl font-semibold font-mono-num text-zinc-100">
               {(tracker?.totalViews || 0).toLocaleString()}
             </div>
           </div>
 
-          <div className="rounded-2xl bg-[#080D1A] border-2 border-[#34D399]/30 p-4 space-y-1">
-            <div className="text-[11px] font-bold uppercase tracking-wider text-[#34D399]">
-              💰 Estimated Earnings
+          <div className="rounded-lg bg-[#09090B] border border-emerald-500/20 p-4 space-y-1">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-emerald-400">
+              <DollarSign className="w-3.5 h-3.5" strokeWidth={1.75} />
+              <span>Estimated Earnings</span>
             </div>
-            <div className="text-2xl font-extrabold font-mono-num text-[#34D399]">
+            <div className="text-2xl font-semibold font-mono-num text-emerald-400">
               $
               {(tracker?.totalEstimatedEarnings || 0).toLocaleString(undefined, {
                 minimumFractionDigits: 2,
@@ -361,8 +443,8 @@ export function MyClipsAndSavedTab({
         </div>
 
         {tracker?.hasLowBudgetWarning && (
-          <div className="rounded-2xl bg-[#FBBF24]/12 border-2 border-[#FBBF24]/35 px-4 py-3 flex items-center gap-2.5 text-xs font-medium text-[#FDE68A]">
-            <AlertTriangle className="w-4 h-4 text-[#FBBF24] shrink-0" />
+          <div className="rounded-lg bg-amber-500/10 border border-amber-500/25 px-4 py-3 flex items-center gap-2.5 text-xs font-medium text-amber-300">
+            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" strokeWidth={1.75} />
             <span>
               One or more tracked campaigns have less than 15% remaining budget. Submit views soon before budget depletes.
             </span>
@@ -372,12 +454,12 @@ export function MyClipsAndSavedTab({
         {/* Log New Clip Form */}
         <form
           onSubmit={handleAddClip}
-          className="rounded-2xl bg-[#080D1A] border-2 border-white/10 p-4 grid grid-cols-1 md:grid-cols-12 gap-3 items-end"
+          className="rounded-lg bg-[#09090B] border border-zinc-800/80 p-4 grid grid-cols-1 md:grid-cols-12 gap-3 items-end"
         >
           <div className="md:col-span-3 space-y-1">
             <label
               htmlFor="clip-campaign"
-              className="block text-[11px] font-bold uppercase tracking-wider text-[#A1A1AA]"
+              className="block text-xs font-medium text-zinc-400"
             >
               Campaign
             </label>
@@ -386,7 +468,7 @@ export function MyClipsAndSavedTab({
               required
               value={selectedCampaignId}
               onChange={(e) => setSelectedCampaignId(e.target.value)}
-              className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#131B31] border-2 border-white/10 focus:border-[#22D3EE] focus:outline-none text-xs text-[#FAFAFA]"
+              className="w-full h-9 px-3 rounded-lg bg-[#111113] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs text-zinc-100"
             >
               {campaigns.length === 0 ? (
                 <option value="">Analyze a campaign first</option>
@@ -403,7 +485,7 @@ export function MyClipsAndSavedTab({
           <div className="md:col-span-4 space-y-1">
             <label
               htmlFor="clip-post-url"
-              className="block text-[11px] font-bold uppercase tracking-wider text-[#A1A1AA]"
+              className="block text-xs font-medium text-zinc-400"
             >
               Published Clip URL
             </label>
@@ -414,14 +496,14 @@ export function MyClipsAndSavedTab({
               value={postUrl}
               onChange={(e) => setPostUrl(e.target.value)}
               placeholder="https://tiktok.com/@.../video/..."
-              className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#131B31] border-2 border-white/10 focus:border-[#22D3EE] focus:outline-none text-xs text-[#FAFAFA] placeholder:text-[#71717A]"
+              className="w-full h-9 px-3 rounded-lg bg-[#111113] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs text-zinc-100 placeholder:text-zinc-600"
             />
           </div>
 
           <div className="md:col-span-2 space-y-1">
             <label
               htmlFor="clip-initial-views"
-              className="block text-[11px] font-bold uppercase tracking-wider text-[#A1A1AA]"
+              className="block text-xs font-medium text-zinc-400"
             >
               Views
             </label>
@@ -431,14 +513,14 @@ export function MyClipsAndSavedTab({
               min={0}
               value={initialViews}
               onChange={(e) => setInitialViews(e.target.value)}
-              className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#131B31] border-2 border-white/10 focus:border-[#22D3EE] focus:outline-none text-xs font-mono-num text-[#FAFAFA]"
+              className="w-full h-9 px-3 rounded-lg bg-[#111113] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs font-mono-num text-zinc-100"
             />
           </div>
 
           <div className="md:col-span-2 space-y-1">
             <label
               htmlFor="clip-status"
-              className="block text-[11px] font-bold uppercase tracking-wider text-[#A1A1AA]"
+              className="block text-xs font-medium text-zinc-400"
             >
               Status
             </label>
@@ -446,7 +528,7 @@ export function MyClipsAndSavedTab({
               id="clip-status"
               value={initialStatus}
               onChange={(e) => setInitialStatus(e.target.value as PublishedClipStatus)}
-              className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#131B31] border-2 border-white/10 focus:border-[#22D3EE] focus:outline-none text-xs text-[#FAFAFA]"
+              className="w-full h-9 px-3 rounded-lg bg-[#111113] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs text-zinc-100"
             >
               {CLIP_STATUSES.map((s) => (
                 <option key={s} value={s}>
@@ -460,13 +542,13 @@ export function MyClipsAndSavedTab({
             <button
               type="submit"
               disabled={submittingClip || campaigns.length === 0 || !postUrl.trim()}
-              className="relative w-full min-h-[44px] px-3 py-2 rounded-xl btn-3d-cyan disabled:opacity-50 text-xs font-extrabold inline-flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
+              className="relative w-full h-9 px-3 rounded-lg bg-zinc-100 text-zinc-950 hover:bg-white disabled:opacity-50 text-xs font-medium inline-flex items-center justify-center gap-1 shadow-sm cursor-pointer whitespace-nowrap transition-colors"
             >
               <CelebrationBurst active={addBurst} />
               {submittingClip ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.75} />
               ) : (
-                <Plus className="w-3.5 h-3.5" />
+                <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
               )}
               <span>Add</span>
             </button>
@@ -475,16 +557,16 @@ export function MyClipsAndSavedTab({
 
         {/* Tracked Clips List */}
         {loadingTracker ? (
-          <div className="py-10 flex items-center justify-center gap-2 text-xs text-[#A1A1AA]">
-            <Loader2 className="w-4 h-4 animate-spin text-[#22D3EE]" />
+          <div className="py-10 flex items-center justify-center gap-2 text-xs text-zinc-400">
+            <Loader2 className="w-4 h-4 animate-spin text-zinc-400" strokeWidth={1.75} />
             <span>Loading tracked clips...</span>
           </div>
         ) : clips.length === 0 ? (
-          <div className="rounded-2xl bg-[#080D1A] border-2 border-white/10 p-6 text-center text-xs sm:text-sm text-[#A1A1AA]">
-            No published clips logged yet. Paste a TikTok, YouTube Shorts, or Instagram Reels link above to start tracking earnings! 🚀
+          <div className="rounded-lg bg-[#09090B] border border-zinc-800/80 p-8 text-center text-xs sm:text-sm text-zinc-400">
+            No published clips logged yet. Paste a TikTok, YouTube Shorts, or Instagram Reels link above to start tracking earnings.
           </div>
         ) : (
-          <div className="divide-y divide-white/10 rounded-2xl bg-[#080D1A] border-2 border-white/10 overflow-hidden">
+          <div className="divide-y divide-zinc-800/70 rounded-lg bg-[#09090B] border border-zinc-800/80 overflow-hidden">
             {clips.map((clip) => {
               const viewsVal =
                 viewDrafts[clip.id] !== undefined
@@ -494,18 +576,18 @@ export function MyClipsAndSavedTab({
               return (
                 <div
                   key={clip.id}
-                  className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 hover:bg-white/[0.03] transition-colors"
+                  className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 hover:bg-[#151518] transition-colors"
                 >
                   <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-2 text-xs">
-                      <span className="px-2.5 py-0.5 rounded-xl bg-white/[0.08] border border-white/15 uppercase font-bold text-[#FAFAFA]">
+                      <span className="px-2 py-0.5 rounded-md bg-zinc-800 text-[11px] font-medium text-zinc-200">
                         {clip.platform}
                       </span>
-                      <span className="font-bold text-[#FAFAFA]">
+                      <span className="font-medium text-zinc-100">
                         {clip.campaignTitle}
                       </span>
                       {clip.budgetBurnWarning && (
-                        <span className="px-2.5 py-0.5 rounded-xl bg-[#FBBF24]/15 border border-[#FBBF24]/35 text-[11px] font-bold text-[#FBBF24]">
+                        <span className="px-2 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/20 text-[11px] font-medium text-amber-400">
                           Low Budget ({clip.campaignBudgetPercent}%)
                         </span>
                       )}
@@ -514,20 +596,20 @@ export function MyClipsAndSavedTab({
                       href={clip.postUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-xs font-mono-num text-[#22D3EE] hover:underline break-all"
+                      className="inline-flex items-center gap-1 text-xs font-code text-indigo-400 hover:text-indigo-300 break-all transition-colors"
                     >
                       <span>{clip.postUrl}</span>
-                      <ExternalLink className="w-3 h-3 shrink-0" />
+                      <ExternalLink className="w-3 h-3 shrink-0" strokeWidth={1.75} />
                     </a>
-                    <div className="text-[11px] font-mono-num text-[#A1A1AA]">
-                      CPM ${clip.cpmRate.toFixed(2)} · Max/clip{' '}
+                    <div className="text-[11px] font-mono-num text-zinc-500">
+                      CPM ${clip.cpmRate.toFixed(2)} &middot; Max/clip{' '}
                       {clip.maxPayoutPerClip > 0
                         ? `$${clip.maxPayoutPerClip.toLocaleString()}`
                         : 'Uncapped'}
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <select
                       aria-label={`Status for clip ${clip.id}`}
                       value={clip.status || 'Posted'}
@@ -537,7 +619,7 @@ export function MyClipsAndSavedTab({
                           status: e.target.value as PublishedClipStatus,
                         })
                       }
-                      className="min-h-[40px] px-2.5 py-1.5 rounded-xl bg-[#131B31] border-2 border-white/10 text-xs font-semibold text-[#FAFAFA]"
+                      className="h-8 px-2.5 rounded-lg bg-[#111113] border border-zinc-800 text-xs font-medium text-zinc-200 focus:outline-none focus:border-zinc-600"
                     >
                       {CLIP_STATUSES.map((s) => (
                         <option key={s} value={s}>
@@ -558,7 +640,7 @@ export function MyClipsAndSavedTab({
                             [clip.id]: e.target.value,
                           }))
                         }
-                        className="w-24 min-h-[40px] px-2.5 py-1.5 rounded-xl bg-[#131B31] border-2 border-white/10 text-xs font-mono-num text-[#FAFAFA]"
+                        className="w-24 h-8 px-2.5 rounded-lg bg-[#111113] border border-zinc-800 text-xs font-mono-num text-zinc-100 focus:outline-none focus:border-zinc-600"
                       />
                       <button
                         type="button"
@@ -568,13 +650,13 @@ export function MyClipsAndSavedTab({
                             views: Math.max(0, Math.round(Number(viewsVal) || 0)),
                           })
                         }
-                        className="min-h-[40px] px-3 py-1.5 rounded-xl bg-[#22D3EE]/15 hover:bg-[#22D3EE]/25 border border-[#22D3EE]/40 text-xs font-bold text-[#22D3EE] cursor-pointer whitespace-nowrap"
+                        className="h-8 px-3 rounded-lg bg-[#18181B] border border-zinc-800 hover:border-zinc-700 text-xs font-medium text-zinc-200 cursor-pointer whitespace-nowrap transition-colors"
                       >
                         Save
                       </button>
                     </div>
 
-                    <span className="min-w-[84px] text-right font-mono-num text-sm font-extrabold text-[#34D399]">
+                    <span className="min-w-[84px] text-right font-mono-num text-sm font-semibold text-emerald-400">
                       ${clip.estimatedEarnings.toFixed(2)}
                     </span>
 
@@ -583,9 +665,9 @@ export function MyClipsAndSavedTab({
                       disabled={isBusy}
                       onClick={() => handleDeleteClip(clip.id)}
                       aria-label="Delete clip"
-                      className="min-h-[40px] px-2.5 py-1.5 rounded-xl bg-white/[0.04] hover:bg-[#F43F5E]/20 border border-white/10 hover:border-[#F43F5E]/40 text-[#F43F5E] cursor-pointer"
+                      className="h-8 px-2.5 rounded-lg bg-[#111113] hover:bg-rose-500/15 border border-zinc-800 hover:border-rose-500/30 text-zinc-400 hover:text-rose-400 cursor-pointer transition-colors"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
                     </button>
                   </div>
                 </div>
@@ -596,68 +678,236 @@ export function MyClipsAndSavedTab({
       </section>
 
       {/* Saved Campaigns Library */}
-      <section className="rounded-3xl bg-[#131B31] border-2 border-white/15 p-5 sm:p-6 space-y-4 shadow-[0_14px_40px_rgba(0,0,0,0.35)]">
+      <section className="rounded-xl studio-card p-5 sm:p-6 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <span className="w-8 h-8 rounded-xl bg-[#A78BFA]/15 border border-[#A78BFA]/35 flex items-center justify-center shrink-0">
-              <Bookmark className="w-4 h-4 text-[#A78BFA]" />
-            </span>
-            <h3 className="font-display text-base sm:text-lg font-extrabold text-[#FAFAFA]">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Bookmark className="w-4 h-4 text-indigo-400 shrink-0" strokeWidth={1.75} />
+            <h3 className="text-base font-semibold text-zinc-100 tracking-tight">
               Saved Campaigns Library ({campaigns.length})
             </h3>
+            {campaigns.length >= 2 && (
+              <button
+                type="button"
+                disabled={selectedCompareIds.length < 2}
+                onClick={() => setShowCompareMatrix((v) => !v)}
+                className={`h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
+                  selectedCompareIds.length >= 2
+                    ? showCompareMatrix
+                      ? 'bg-indigo-500 text-white'
+                      : 'bg-zinc-100 text-zinc-950 hover:bg-white shadow-sm'
+                    : 'bg-[#18181B] border border-zinc-800 text-zinc-500 cursor-not-allowed'
+                }`}
+              >
+                <Columns3 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                <span>
+                  {showCompareMatrix
+                    ? 'Hide Compare'
+                    : `Compare Selected (${selectedCompareIds.length}/3)`}
+                </span>
+              </button>
+            )}
           </div>
 
           <div className="relative w-full sm:w-72">
-            <Search className="w-4 h-4 text-[#71717A] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="w-4 h-4 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" strokeWidth={1.75} />
             <input
               type="text"
               value={savedSearch}
               onChange={(e) => setSavedSearch(e.target.value)}
               placeholder="Search saved campaigns..."
               aria-label="Search saved campaigns"
-              className="w-full min-h-[44px] pl-10 pr-3.5 py-2 rounded-2xl bg-[#080D1A] border-2 border-white/15 focus:border-[#22D3EE] focus:outline-none text-xs sm:text-sm text-[#FAFAFA] placeholder:text-[#71717A]"
+              className="w-full h-9 pl-9 pr-3 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs text-zinc-100 placeholder:text-zinc-600 transition-colors"
             />
           </div>
         </div>
 
+        {/* Side-by-Side Campaign Arbitrage Matrix */}
+        {showCompareMatrix && compareRows.length >= 2 && (
+          <div className="rounded-xl bg-[#09090B] border border-zinc-800 overflow-hidden animate-studio-enter">
+            <div className="px-4 py-3 border-b border-zinc-800/80 bg-[#111113] flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs font-semibold text-zinc-100">
+                <Columns3 className="w-4 h-4 text-indigo-400" strokeWidth={1.75} />
+                <span>Campaign Arbitrage Matrix ({compareRows.length} Selected)</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCompareMatrix(false)}
+                aria-label="Close comparison matrix"
+                className="p-1 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" strokeWidth={1.75} />
+              </button>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-zinc-800/80 bg-[#09090B]">
+                    <th className="py-3 px-4 font-medium text-zinc-400 w-48">
+                      Decision Metric
+                    </th>
+                    {compareRows.map((row) => {
+                      const isWinner = row.campaign.id === highestRoiId;
+                      return (
+                        <th
+                          key={row.campaign.id}
+                          className={`py-3 px-4 font-semibold align-top min-w-[180px] ${
+                            isWinner ? 'bg-emerald-500/[0.04]' : ''
+                          }`}
+                        >
+                          <div className="space-y-1.5">
+                            {isWinner && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/25 text-[10px] font-medium text-emerald-400">
+                                <Award className="w-3 h-3" strokeWidth={1.75} />
+                                <span>Highest ROI Pick</span>
+                              </span>
+                            )}
+                            <div className="text-zinc-100 truncate max-w-[220px]">
+                              {row.campaign.title}
+                            </div>
+                          </div>
+                        </th>
+                      );
+                    })}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-800/70">
+                  <tr>
+                    <td className="py-2.5 px-4 text-zinc-400 font-medium">CPM Rate</td>
+                    {compareRows.map((row) => (
+                      <td
+                        key={row.campaign.id}
+                        className={`py-2.5 px-4 font-mono-num font-semibold text-emerald-400 ${
+                          row.campaign.id === highestRoiId ? 'bg-emerald-500/[0.04]' : ''
+                        }`}
+                      >
+                        {row.cpmRate > 0 ? `$${row.cpmRate.toFixed(2)} / 1K` : 'Not stated'}
+                      </td>
+                    ))}
+                  </tr>
+                  <tr>
+                    <td className="py-2.5 px-4 text-zinc-400 font-medium">Remaining Budget %</td>
+                    {compareRows.map((row) => (
+                      <td
+                        key={row.campaign.id}
+                        className={`py-2.5 px-4 font-mono-num text-zinc-200 ${
+                          row.campaign.id === highestRoiId ? 'bg-emerald-500/[0.04]' : ''
+                        }`}
+                      >
+                        {row.budgetPercent !== null
+                          ? `${row.budgetPercent}%`
+                          : 'N/A'}
+                        {row.budgetRemaining !== null
+                          ? ` ($${Math.round(row.budgetRemaining).toLocaleString()})`
+                          : ''}
+                      </td>
+                    ))}
+                  </tr>
+                  <tr>
+                    <td className="py-2.5 px-4 text-zinc-400 font-medium">Opportunity Score</td>
+                    {compareRows.map((row) => (
+                      <td
+                        key={row.campaign.id}
+                        className={`py-2.5 px-4 font-mono-num font-semibold ${
+                          row.campaign.id === highestRoiId
+                            ? 'bg-emerald-500/[0.04] text-emerald-400'
+                            : 'text-zinc-100'
+                        }`}
+                      >
+                        {row.opportunityScore} / 100
+                      </td>
+                    ))}
+                  </tr>
+                  <tr>
+                    <td className="py-2.5 px-4 text-zinc-400 font-medium">Top-5 Avg Views/Day</td>
+                    {compareRows.map((row) => (
+                      <td
+                        key={row.campaign.id}
+                        className={`py-2.5 px-4 font-mono-num text-zinc-200 ${
+                          row.campaign.id === highestRoiId ? 'bg-emerald-500/[0.04]' : ''
+                        }`}
+                      >
+                        {row.avgViewsPerDay.toLocaleString()} / day
+                      </td>
+                    ))}
+                  </tr>
+                  <tr>
+                    <td className="py-2.5 px-4 text-zinc-400 font-medium">
+                      Mandatory Requirements
+                    </td>
+                    {compareRows.map((row) => (
+                      <td
+                        key={row.campaign.id}
+                        className={`py-2.5 px-4 font-mono-num text-zinc-200 ${
+                          row.campaign.id === highestRoiId ? 'bg-emerald-500/[0.04]' : ''
+                        }`}
+                      >
+                        {row.rulesCount} rules
+                      </td>
+                    ))}
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
         {filteredSavedCampaigns.length === 0 ? (
-          <div className="rounded-2xl bg-[#080D1A] border-2 border-white/10 p-6 text-center text-xs sm:text-sm text-[#A1A1AA]">
+          <div className="rounded-lg bg-[#09090B] border border-zinc-800/80 p-8 text-center text-xs sm:text-sm text-zinc-400">
             {campaigns.length === 0
               ? 'No campaigns saved yet. Paste a campaign link above to analyze and save it here.'
               : 'No saved campaigns match your search.'}
           </div>
         ) : (
-          <div className="divide-y divide-white/10 rounded-2xl bg-[#080D1A] border-2 border-white/10 overflow-hidden">
+          <div className="divide-y divide-zinc-800/70 rounded-lg bg-[#09090B] border border-zinc-800/80 overflow-hidden">
             {filteredSavedCampaigns.map((c) => {
               const isCurrent = activeCampaign?.id === c.id;
               const isBusy = busySavedId === c.id;
+              const isSelectedCompare = selectedCompareIds.includes(c.id);
               const topCount = (c.topVideos || c.videos || []).length;
               return (
                 <div
                   key={c.id}
-                  className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-white/[0.03] transition-colors"
+                  className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[#151518] transition-colors"
                 >
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-bold text-[#FAFAFA]">
-                        {c.title}
-                      </span>
-                      {c.isPinned && (
-                        <span className="px-2.5 py-0.5 rounded-xl bg-[#22D3EE]/15 border border-[#22D3EE]/35 text-[11px] font-bold text-[#22D3EE]">
-                          Pinned
-                        </span>
+                  <div className="flex items-start gap-3 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => toggleCompareSelection(c.id)}
+                      aria-label={`Select ${c.title} for comparison`}
+                      aria-pressed={isSelectedCompare}
+                      title="Select 2–3 campaigns to compare ROI"
+                      className="mt-0.5 text-zinc-400 hover:text-zinc-100 cursor-pointer shrink-0 transition-colors"
+                    >
+                      {isSelectedCompare ? (
+                        <CheckSquare className="w-4 h-4 text-indigo-400" strokeWidth={1.75} />
+                      ) : (
+                        <Square className="w-4 h-4 text-zinc-600 hover:text-zinc-400" strokeWidth={1.75} />
                       )}
-                      {isCurrent && (
-                        <span className="px-2.5 py-0.5 rounded-xl bg-[#34D399]/15 border border-[#34D399]/35 text-[11px] font-bold text-[#34D399]">
-                          Active
+                    </button>
+
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-medium text-zinc-100">
+                          {c.title}
                         </span>
-                      )}
+                        {c.isPinned && (
+                          <span className="px-2 py-0.5 rounded-md bg-indigo-500/10 border border-indigo-500/20 text-[11px] font-medium text-indigo-300">
+                            Pinned
+                          </span>
+                        )}
+                        {isCurrent && (
+                          <span className="px-2 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/20 text-[11px] font-medium text-emerald-400">
+                            Active
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] font-mono-num text-zinc-500">
+                        {c.cpmRate ? `$${c.cpmRate.toFixed(2)} CPM` : 'CPM N/A'} &middot;{' '}
+                        {c.startDate ? `Start ${c.startDate}` : 'No start date'} &middot;{' '}
+                        {topCount} Top video(s)
+                      </p>
                     </div>
-                    <p className="text-[11px] font-mono-num text-[#A1A1AA]">
-                      {c.cpmRate ? `$${c.cpmRate.toFixed(2)} CPM` : 'CPM N/A'} ·{' '}
-                      {c.startDate ? `Start ${c.startDate}` : 'No start date'} ·{' '}
-                      {topCount} Top video(s)
-                    </p>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -666,20 +916,20 @@ export function MyClipsAndSavedTab({
                       disabled={isBusy}
                       onClick={() => handleTogglePin(c)}
                       title={c.isPinned ? 'Unpin campaign' : 'Pin campaign'}
-                      className={`min-h-[40px] px-3 py-1.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                      className={`h-8 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
                         c.isPinned
-                          ? 'bg-[#22D3EE]/15 border-[#22D3EE]/40 text-[#22D3EE]'
-                          : 'bg-[#131B31] border-white/15 text-[#A1A1AA] hover:text-[#FAFAFA]'
+                          ? 'bg-indigo-500/10 border-indigo-500/25 text-indigo-300'
+                          : 'bg-[#111113] border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
                       }`}
                     >
-                      <Pin className="w-3.5 h-3.5" />
+                      <Pin className="w-3.5 h-3.5" strokeWidth={1.75} />
                       <span>{c.isPinned ? 'Pinned' : 'Pin'}</span>
                     </button>
 
                     <button
                       type="button"
                       onClick={() => onSelectCampaign(c)}
-                      className="min-h-[40px] px-3.5 py-1.5 rounded-xl btn-3d-cyan text-xs font-extrabold cursor-pointer whitespace-nowrap shrink-0"
+                      className="h-8 px-3 rounded-lg bg-zinc-100 text-zinc-950 hover:bg-white text-xs font-medium shadow-sm cursor-pointer whitespace-nowrap shrink-0 transition-colors"
                     >
                       Load Brief
                     </button>
@@ -689,9 +939,9 @@ export function MyClipsAndSavedTab({
                       disabled={isBusy}
                       onClick={() => handleDeleteSaved(c.id)}
                       aria-label={`Delete saved campaign ${c.title}`}
-                      className="min-h-[40px] px-2.5 py-1.5 rounded-xl bg-white/[0.04] hover:bg-[#F43F5E]/20 border border-white/10 hover:border-[#F43F5E]/40 text-[#F43F5E] cursor-pointer"
+                      className="h-8 px-2.5 rounded-lg bg-[#111113] hover:bg-rose-500/15 border border-zinc-800 hover:border-rose-500/30 text-zinc-400 hover:text-rose-400 cursor-pointer transition-colors"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
                     </button>
                   </div>
                 </div>

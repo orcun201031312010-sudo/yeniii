@@ -18,7 +18,12 @@
       "isModerator": false,
       "channelKits": [],
       "remixBlueprints": [],
-      "totalSpentCredits": 0
+      "totalSpentCredits": 0,
+      "planTier": "pro",
+      "suspended": false,
+      "campaignsAnalyzedCount": 2,
+      "agencyTeamEmails": [],
+      "watchedCampaignSlugs": []
     },
     {
       "id": "usr_1796375276102_blwhd7",
@@ -57,7 +62,12 @@
           "targetLanguage": "French"
         }
       ],
-      "createdAt": "2026-12-04T09:07:56.184Z"
+      "createdAt": "2026-12-04T09:07:56.184Z",
+      "planTier": "free",
+      "suspended": false,
+      "campaignsAnalyzedCount": 1,
+      "agencyTeamEmails": [],
+      "watchedCampaignSlugs": []
     },
     {
       "id": "usr_1796375539301_i1sgf7",
@@ -96,7 +106,12 @@
           "targetLanguage": "French"
         }
       ],
-      "createdAt": "2026-12-04T09:12:19.353Z"
+      "createdAt": "2026-12-04T09:12:19.353Z",
+      "planTier": "free",
+      "suspended": false,
+      "campaignsAnalyzedCount": 2,
+      "agencyTeamEmails": [],
+      "watchedCampaignSlugs": []
     },
     {
       "id": "usr_1796375774856_41gaxy",
@@ -116,7 +131,12 @@
       },
       "channelKits": [],
       "remixBlueprints": [],
-      "createdAt": "2026-12-04T09:16:14.907Z"
+      "createdAt": "2026-12-04T09:16:14.907Z",
+      "planTier": "free",
+      "suspended": false,
+      "campaignsAnalyzedCount": 2,
+      "agencyTeamEmails": [],
+      "watchedCampaignSlugs": []
     },
     {
       "id": "LrZGstxZEtWT7LQJMKtOplyGxAi1",
@@ -136,7 +156,12 @@
       "isModerator": false,
       "channelKits": [],
       "remixBlueprints": [],
-      "totalSpentCredits": 0
+      "totalSpentCredits": 0,
+      "planTier": "pro",
+      "suspended": false,
+      "campaignsAnalyzedCount": 2,
+      "agencyTeamEmails": [],
+      "watchedCampaignSlugs": []
     },
     {
       "id": "usr_1796376641766_jz7zhy",
@@ -156,7 +181,12 @@
       },
       "channelKits": [],
       "remixBlueprints": [],
-      "createdAt": "2026-12-04T09:30:41.826Z"
+      "createdAt": "2026-12-04T09:30:41.826Z",
+      "planTier": "free",
+      "suspended": false,
+      "campaignsAnalyzedCount": 3,
+      "agencyTeamEmails": [],
+      "watchedCampaignSlugs": []
     },
     {
       "id": "usr_1796376909906_uy3r5c",
@@ -176,7 +206,12 @@
       },
       "channelKits": [],
       "remixBlueprints": [],
-      "createdAt": "2026-12-04T09:35:10.005Z"
+      "createdAt": "2026-12-04T09:35:10.005Z",
+      "planTier": "free",
+      "suspended": false,
+      "campaignsAnalyzedCount": 2,
+      "agencyTeamEmails": [],
+      "watchedCampaignSlugs": []
     },
     {
       "id": "usr_1796376958874_eacgyp",
@@ -196,13 +231,18 @@
       },
       "channelKits": [],
       "remixBlueprints": [],
-      "createdAt": "2026-12-04T09:35:58.961Z"
+      "createdAt": "2026-12-04T09:35:58.961Z",
+      "planTier": "free",
+      "suspended": false,
+      "campaignsAnalyzedCount": 2,
+      "agencyTeamEmails": [],
+      "watchedCampaignSlugs": []
     },
     {
       "id": "usr_admin_a26b2bdc9292e178",
       "email": "orcunkaan@gmail.com",
       "name": "Orcun Kaan",
-      "passwordHash": "f1b9904e295b57345b196fe6e0f1cb76:8a8e090d80a56e18ab9ce0e0b9ed7fc090717b642a7c9ce6ff45b6459a90a4f0deac7f882ff330eb23c0cca13ef868c7e0340d7a38f12fb61e5703ad6111e275",
+      "passwordHash": "ade6c35971666147c8a665a8b04e1a0a:fe831bf33503a10f858f7c4b692350e663c464846f2c8115d14ebc1f01fc344245b0fc018e0e247af7a73c2073fa14c356779e87508dcb270e4ba9e689c47f5b",
       "is_admin": true,
       "isModerator": false,
       "credits": 500,
@@ -216,7 +256,12 @@
       },
       "channelKits": [],
       "remixBlueprints": [],
-      "createdAt": "2026-12-04T15:11:09.256Z"
+      "createdAt": "2026-12-04T15:11:09.256Z",
+      "planTier": "pro",
+      "suspended": false,
+      "campaignsAnalyzedCount": 0,
+      "agencyTeamEmails": [],
+      "watchedCampaignSlugs": []
     }
   ],
   "systemConfig": {
@@ -241,7 +286,19 @@
     },
     "botCookiesEncrypted": "3fc1e6754ad8c64feb2fd0f8:a7608d7115969d38d33deb2c3f29e4e9:6a0f555aa68dec9167545bec1da90ef064cae9d226cc649ac4404f8ee274ab0ceadb60fb868c1dfbb4f70162f6f93a7248685080c1669dd683fac9476f8105350c56f01a9fe9ff1e690b037f5b3730cc1ab731818d207428aecfea67a5716a844bb5738b68cb4a765110e925228b611aff22c05775d2a30570efa7f14b2fcc70b3fa96ec203bd42ace2063792a3813a94f5d50f5d7b52099f3b205c71de57e8d30d6ed9c5e58378dc0f5f4f64b78d04a11a88f052dfb4d5a5b5f263957776dc48714c181c02d121bdd9ee326612deae449823955a8b48eecd77e350964a235daebe430e72fb46af2bf556788031ae0d60bb1a45e6d8aa712ce401aa48f4bd8c29da239ba576d9743a856ca17548d46e1c72f878f1b4d3b873f30415a52a23d2c4866a358300fd9ca1c1f7f70491c27309b906ccce777b46ae945910b94a9c86563df16d2b7b8c0771d7ef1a415d9554478a0f42c4cd5dde2acdc121ee2a286ae663328d1bfe39482aaa1ce0048d0cb8f60407e717a904cd329022c006ffbe01497ec7ea61881267024da707c899c82ab057069db0e98dc94bbb38eda1998b6db87fe602cb3caaa9fadca12a07f8b49f467ad3a926e7913faecdd7df4576127b40f16ba7b72c21159353c5e604107ac1c563b7e217fbe23ff3d6dd86cf4548437201006c148962ac1d9d10abb88142f3948f8be0e8fe3d9cc9684ad6bf5e8261d72e37361852212773d9b874a0003c875087e755978a00a78ff609b6746f69210f4dcb319e4737e7338738fae33dc7da0c70ef321ae26639a5181ad0da0ff2d627aadf07d80a7442ce4c6553e1d2f6d2efc9aea55fcd4c2f3815043a62164857868ba0a96295b134c1c09674477de0fa573a61d753040",
     "botCookieSummary": "__Host-cr-access-token, __Host-cr-access-token-refresh-at, __Host-cr-client-signals, __Host-cr-device (+6 more)",
-    "botStatusMessage": "Verified 10 cookies (__Host-cr tokens preserved)."
+    "botStatusMessage": "Verified 10 cookies (__Host-cr tokens preserved).",
+    "featuredCampaigns": [],
+    "announcement": null,
+    "whopWebhookLogs": [
+      {
+        "event": "ping",
+        "email": "unknown",
+        "status": "ignored",
+        "detail": "Unhandled Whop webhook event type.",
+        "id": "whop_1796406713069_ndtih",
+        "timestamp": "2026-12-04T17:51:53.069Z"
+      }
+    ]
   },
   "campaigns": [
     {
@@ -4982,7 +5039,8 @@
       "maxPayoutPerClip": 1000,
       "estimatedEarnings": 20,
       "lastSyncedAt": "2026-12-04T09:13:34.071Z",
-      "createdAt": "2026-12-04T09:13:34.071Z"
+      "createdAt": "2026-12-04T09:13:34.071Z",
+      "status": "Posted"
     },
     {
       "id": "pclip_1796375375397_62tei",
@@ -4998,7 +5056,8 @@
       "maxPayoutPerClip": 1000,
       "estimatedEarnings": 20,
       "lastSyncedAt": "2026-12-04T09:09:35.396Z",
-      "createdAt": "2026-12-04T09:09:35.396Z"
+      "createdAt": "2026-12-04T09:09:35.396Z",
+      "status": "Posted"
     }
   ],
   "topVideosBySlug": {
@@ -5155,5 +5214,10 @@
         "matchExplanation": "Matched brief keywords & publish window · Published 2026-11-27"
       }
     ]
-  }
+  },
+  "hookStudioCache": {},
+  "youtubeTimestampsCache": {},
+  "notifications": [],
+  "publicAuditFeed": [],
+  "cacheHitsSaved": 1
 }

@@ -5,10 +5,14 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   type ClipfyDatabase,
+  computeCampaignRulesCount,
   createDbController,
   defaultDb,
   normalizeLoadedDb,
+  sortPublicAuditFeed,
   type SupabaseStateClient,
+  toSanitizedPublicAuditItem,
+  upsertPublicAuditFeedEntry,
 } from './db';
 
 test('local JSON fallback mode emits single startup log and persists atomically', async () => {
@@ -299,4 +303,87 @@ test('non-service Supabase key (anon JWT or publishable key) skips doomed PostgR
     else process.env.SUPABASE_SERVICE_ROLE_KEY = prevKey;
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('publicAuditFeed upsert preserves admin isFeatured/hidden, caps at 30 entries, sorts featured first, and sanitizes public output', () => {
+  const db = defaultDb();
+  const baseRules = {
+    aiBanned: true,
+    aiBanReasons: ['No AI voice'],
+    mandatoryHashtags: ['#clipfy', '#viral'],
+    requiredPhrases: [{ text: 'link in bio', source: 'Campaign page' as const }],
+    requiredHandles: ['@creator'],
+    requiredBioUrls: [],
+    contentRules: [{ text: 'Must show face', source: 'Campaign page' as const }],
+    prohibitedContent: [{ text: 'No static images', source: 'Campaign page' as const }],
+    otherRequirements: [],
+    minClipSeconds: 15,
+    maxClipSeconds: 60,
+  };
+
+  assert.equal(computeCampaignRulesCount({ rules: baseRules }), 8);
+
+  // Admin showcase pins campaign A
+  const pinned = upsertPublicAuditFeedEntry(
+    db,
+    {
+      id: 'c_a',
+      crCampaignId: 'camp-a',
+      campaignSlug: 'camp-a',
+      title: 'Campaign A Showcase',
+      url: 'https://contentrewards.com/c/campaigns/camp-a',
+      cpmRate: 3.25,
+      rules: baseRules,
+    },
+    { source: 'admin_showcase', isFeatured: true }
+  );
+  assert.equal(pinned.isFeatured, true);
+  assert.equal(pinned.source, 'admin_showcase');
+
+  // Subsequent regular user audit on same slug preserves isFeatured: true
+  const reAudited = upsertPublicAuditFeedEntry(
+    db,
+    {
+      id: 'c_a_2',
+      crCampaignId: 'camp-a',
+      campaignSlug: 'camp-a',
+      title: 'Campaign A Updated',
+      url: 'https://contentrewards.com/c/campaigns/camp-a',
+      cpmRate: 3.5,
+      rules: baseRules,
+    },
+    { source: 'user_audit' }
+  );
+  assert.equal(reAudited.isFeatured, true);
+  assert.equal(reAudited.cpmRate, 3.5);
+  assert.equal(db.publicAuditFeed?.length, 1);
+
+  // Fill past 30 entries and verify cap at 30 while preserving featured item
+  for (let i = 1; i <= 35; i += 1) {
+    upsertPublicAuditFeedEntry(
+      db,
+      {
+        id: `c_${i}`,
+        crCampaignId: `camp-${i}`,
+        campaignSlug: `camp-${i}`,
+        title: `Campaign ${i}`,
+        url: `https://contentrewards.com/c/campaigns/camp-${i}`,
+        cpmRate: 1.5,
+        rules: baseRules,
+      },
+      { source: 'user_audit' }
+    );
+  }
+  assert.equal(db.publicAuditFeed?.length, 30);
+  const sorted = sortPublicAuditFeed(db.publicAuditFeed || []);
+  assert.equal(sorted[0].campaignSlug, 'camp-a');
+  assert.equal(sorted[0].isFeatured, true);
+
+  // Public sanitization strips hidden, source, and any unexpected fields
+  const sanitized = toSanitizedPublicAuditItem(sorted[0]) as unknown as Record<string, unknown>;
+  assert.equal('hidden' in sanitized, false);
+  assert.equal('source' in sanitized, false);
+  assert.equal('userId' in sanitized, false);
+  assert.equal('userEmail' in sanitized, false);
+  assert.equal(sanitized.campaignTitle, 'Campaign A Updated');
 });

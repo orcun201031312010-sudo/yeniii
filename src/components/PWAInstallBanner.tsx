@@ -1,24 +1,29 @@
 import React, { useEffect, useState } from 'react';
-import { Download, Smartphone, X, Zap } from 'lucide-react';
+import { Smartphone, X } from 'lucide-react';
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
 
 export const PWAInstallBanner: React.FC = () => {
-  const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
+  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [showBanner, setShowBanner] = useState(false);
+  const [showManualTip, setShowManualTip] = useState(false);
 
   useEffect(() => {
     const handler = (e: Event) => {
       e.preventDefault();
-      setDeferredPrompt(e);
+      setDeferredPrompt(e as BeforeInstallPromptEvent);
       setShowBanner(true);
     };
 
     window.addEventListener('beforeinstallprompt', handler);
 
-    // Also check if mobile on iOS/Android without standalone
     const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
     const isStandalone =
       window.matchMedia('(display-mode: standalone)').matches ||
-      (navigator as any).standalone;
+      (navigator as { standalone?: boolean }).standalone === true;
 
     if (isMobile && !isStandalone && sessionStorage.getItem('clipfy_pwa_dismissed') !== 'true') {
       setShowBanner(true);
@@ -31,16 +36,14 @@ export const PWAInstallBanner: React.FC = () => {
 
   const handleInstall = async () => {
     if (deferredPrompt) {
-      deferredPrompt.prompt();
+      await deferredPrompt.prompt();
       const { outcome } = await deferredPrompt.userChoice;
       if (outcome === 'accepted') {
         setShowBanner(false);
       }
       setDeferredPrompt(null);
     } else {
-      alert(
-        'To install Clipfy on your phone: Tap the browser share or menu button (3 dots / share icon) and select "Add to Home Screen".'
-      );
+      setShowManualTip((prev) => !prev);
     }
   };
 
@@ -52,34 +55,44 @@ export const PWAInstallBanner: React.FC = () => {
   if (!showBanner) return null;
 
   return (
-    <div className="fixed bottom-4 left-4 right-4 z-40 mx-auto max-w-lg rounded-2xl border border-cyan-500/30 bg-[#0B1020]/95 p-4 shadow-2xl shadow-cyan-500/20 backdrop-blur-xl animate-bounce-subtle md:hidden">
+    <div className="fixed bottom-4 left-4 right-4 z-40 mx-auto max-w-lg rounded-xl border border-white/[0.08] bg-[#111113]/95 p-3.5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06),0_16px_48px_rgba(0,0,0,0.85)] backdrop-blur-xl animate-studio-enter md:hidden">
       <div className="flex items-center justify-between gap-3">
-        <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-cyan-500/20 border border-cyan-500/30 text-cyan-400">
-          <Smartphone className="h-5 w-5" />
+        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-zinc-900 border border-white/[0.08] text-indigo-400">
+          <Smartphone className="h-4 w-4" strokeWidth={1.75} />
         </div>
-        <div className="flex-1">
-          <h4 className="text-xs font-bold text-white">
-            Install Clipfy Mobile App ⚡
+        <div className="flex-1 min-w-0">
+          <h4 className="text-xs font-semibold text-zinc-100 tracking-tight">
+            Install Clipfy Mobile App
           </h4>
-          <p className="text-[11px] text-slate-300">
-            Get instant access to campaign briefs & Top 5 clips right from your home screen.
+          <p className="text-[11px] text-zinc-400 truncate">
+            Access campaign briefs and Top 5 clips from your home screen.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
+            type="button"
             onClick={handleInstall}
-            className="rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 px-3 py-2 text-xs font-bold text-slate-950 shadow-md shadow-cyan-500/20 transition hover:scale-105"
+            className="h-8 rounded-lg bg-zinc-100 hover:bg-white px-3 text-xs font-medium text-zinc-950 shadow-sm transition-colors cursor-pointer"
           >
             Install
           </button>
           <button
+            type="button"
             onClick={handleDismiss}
-            className="rounded-full bg-white/5 p-1.5 text-slate-400 hover:bg-white/10 hover:text-white"
+            aria-label="Dismiss install banner"
+            className="w-8 h-8 flex items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-800/80 hover:text-zinc-100 transition-colors cursor-pointer"
           >
-            <X className="h-4 w-4" />
+            <X className="h-4 w-4" strokeWidth={1.75} />
           </button>
         </div>
       </div>
+      {showManualTip && (
+        <div className="mt-2.5 rounded-lg bg-[#09090B] border border-zinc-800 px-3 py-2 text-[11px] text-zinc-400">
+          Tap your browser&apos;s <strong className="text-zinc-200 font-medium">Share</strong> or{' '}
+          <strong className="text-zinc-200 font-medium">Menu</strong> button and choose{' '}
+          <strong className="text-zinc-200 font-medium">Add to Home Screen</strong>.
+        </div>
+      )}
     </div>
   );
 };

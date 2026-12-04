@@ -1,9 +1,15 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertCircle,
+  ArrowRight,
+  Bell,
+  CheckCheck,
   ChevronDown,
   Cookie,
   Crown,
+  FileText,
+  Flame,
+  FolderKanban,
   Gift,
   Home,
   Link2,
@@ -13,10 +19,12 @@ import {
   RefreshCw,
   Search,
   Shield,
+  ShieldCheck,
+  Sparkles,
   Trophy,
   User,
+  Wand2,
   X,
-  Zap,
 } from 'lucide-react';
 import type {
   Campaign,
@@ -24,7 +32,9 @@ import type {
   FeaturedCampaignItem,
   GlobalAnnouncement,
   PublicUser,
+  UserNotification,
 } from '../shared/types';
+import { normalizeCampaignSlug } from '../shared/engine';
 import { api, getAuthToken, setAuthToken } from './lib/api';
 import { AdminAccessModal } from './components/AdminAccessModal';
 import { AdminPanelModal } from './components/AdminPanelModal';
@@ -44,6 +54,9 @@ import { CheckoutModal } from './components/CheckoutModal';
 import { ReferralModal } from './components/ReferralModal';
 import { LeaderboardModal } from './components/LeaderboardModal';
 import { AccountModal } from './components/AccountModal';
+import { CommandPalette } from './components/CommandPalette';
+import { CookieConsent } from './components/CookieConsent';
+import { SupportWidget } from './components/SupportWidget';
 import { ToastProvider, useToast } from './components/ui/ToastStack';
 
 type WorkspaceTab = 'brief' | 'studio' | 'shield' | 'my_clips';
@@ -51,32 +64,12 @@ type WorkspaceTab = 'brief' | 'studio' | 'shield' | 'my_clips';
 const WORKSPACE_TABS: {
   id: WorkspaceTab;
   label: string;
-  activeClass: string;
+  icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
 }[] = [
-  {
-    id: 'brief',
-    label: '📋 Brief & Top 5',
-    activeClass:
-      'bg-[#22D3EE] text-[#0B1020] border-[#22D3EE] border-b-4 border-b-[#0891B2] shadow-[0_8px_20px_rgba(34,211,238,0.22)]',
-  },
-  {
-    id: 'studio',
-    label: '🪄 AI Hook Studio',
-    activeClass:
-      'bg-[#A78BFA] text-[#0B1020] border-[#A78BFA] border-b-4 border-b-[#7C3AED] shadow-[0_8px_20px_rgba(167,139,250,0.22)]',
-  },
-  {
-    id: 'shield',
-    label: '🛡️ Rejection Shield',
-    activeClass:
-      'bg-[#34D399] text-[#0B1020] border-[#34D399] border-b-4 border-b-[#059669] shadow-[0_8px_20px_rgba(52,211,153,0.22)]',
-  },
-  {
-    id: 'my_clips',
-    label: '💸 My Clips',
-    activeClass:
-      'bg-[#FBBF24] text-[#0B1020] border-[#FBBF24] border-b-4 border-b-[#D97706] shadow-[0_8px_20px_rgba(251,191,36,0.22)]',
-  },
+  { id: 'brief', label: 'Brief & Top 5', icon: FileText },
+  { id: 'studio', label: 'AI Hook Studio', icon: Wand2 },
+  { id: 'shield', label: 'Rejection Shield', icon: ShieldCheck },
+  { id: 'my_clips', label: 'My Clips', icon: FolderKanban },
 ];
 
 const DISMISSED_BANNER_KEY = 'clipfy_dismissed_announcement_at';
@@ -125,7 +118,14 @@ function ClipfyWorkspace() {
   const [referralModalOpen, setReferralModalOpen] = useState(false);
   const [leaderboardModalOpen, setLeaderboardModalOpen] = useState(false);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [checkoutCycle, setCheckoutCycle] = useState<'monthly' | 'yearly'>('monthly');
+  const [checkoutPlan, setCheckoutPlan] = useState<'pro' | 'agency'>('pro');
+
+  const [notifications, setNotifications] = useState<UserNotification[]>([]);
+  const [unreadNotifCount, setUnreadNotifCount] = useState(0);
+  const [notifPopoverOpen, setNotifPopoverOpen] = useState(false);
+  const [watchingBusy, setWatchingBusy] = useState(false);
 
   const [hasActiveSession, setHasActiveSession] = useState<boolean>(false);
 
@@ -138,10 +138,11 @@ function ClipfyWorkspace() {
 
   const loadWorkspaceData = useCallback(async () => {
     try {
-      const [campRes, sessionRes, metaRes] = await Promise.all([
+      const [campRes, sessionRes, metaRes, notifRes] = await Promise.all([
         api.listCampaigns(),
         api.getCrSessionStatus().catch(() => null),
         api.getWorkspaceMeta().catch(() => null),
+        api.getNotifications().catch(() => null),
       ]);
       const nextCampaigns = Array.isArray(campRes?.campaigns)
         ? campRes.campaigns
@@ -161,6 +162,12 @@ function ClipfyWorkspace() {
             : []
         );
         setAnnouncement(metaRes.announcement ?? null);
+      }
+      if (notifRes) {
+        setNotifications(
+          Array.isArray(notifRes.notifications) ? notifRes.notifications : []
+        );
+        setUnreadNotifCount(Number(notifRes.unreadCount || 0));
       }
     } catch (err) {
       setWorkspaceError(
@@ -193,8 +200,8 @@ function ClipfyWorkspace() {
                   setUser(verified.user);
                   pushToast({
                     kind: 'success',
-                    title: 'Welcome to Clipfy Pro! 👑',
-                    detail: 'Your payment was confirmed and Pro access is unlocked.',
+                    title: 'Pro Access Unlocked',
+                    detail: 'Your payment was confirmed and Pro access is active.',
                   });
                 }
               } catch {
@@ -246,6 +253,22 @@ function ClipfyWorkspace() {
     }
   }, [userId, loadWorkspaceData]);
 
+  useEffect(() => {
+    if (!userId) return;
+    const interval = window.setInterval(() => {
+      api
+        .getNotifications()
+        .then((res) => {
+          if (Array.isArray(res?.notifications)) {
+            setNotifications(res.notifications);
+            setUnreadNotifCount(Number(res.unreadCount || 0));
+          }
+        })
+        .catch(() => {});
+    }, 60_000);
+    return () => window.clearInterval(interval);
+  }, [userId]);
+
   const activeCampaign =
     campaigns.find((c) => c?.id && c.id === activeCampaignId) || null;
 
@@ -276,7 +299,7 @@ function ClipfyWorkspace() {
           setStudioFocusVideoUrl(null);
           pushToast({
             kind: 'success',
-            title: 'Campaign Unlocked! 🎉',
+            title: 'Campaign Brief Ready',
             detail: `Found Top ${Math.min(5, (res.campaign.topVideos || res.campaign.videos || []).length)} matching videos.`,
           });
         }
@@ -324,7 +347,7 @@ function ClipfyWorkspace() {
         );
         pushToast({
           kind: 'success',
-          title: 'Campaign Refreshed! ✨',
+          title: 'Campaign Refreshed',
           detail: 'Re-extracted rules and updated Top 5 videos.',
         });
       }
@@ -355,6 +378,49 @@ function ClipfyWorkspace() {
     }
   }
 
+  async function handleToggleWatchActive() {
+    if (!activeCampaign?.id) return;
+    setWatchingBusy(true);
+    try {
+      const res = await api.toggleWatchCampaign(activeCampaign.id);
+      if (res?.user?.id) {
+        setUser(res.user);
+      }
+      const notifRes = await api.getNotifications().catch(() => null);
+      if (notifRes) {
+        setNotifications(notifRes.notifications || []);
+        setUnreadNotifCount(Number(notifRes.unreadCount || 0));
+      }
+      pushToast({
+        kind: res.watched ? 'success' : 'info',
+        title: res.watched ? 'Campaign Added to Watchlist' : 'Removed From Watchlist',
+        detail: res.watched
+          ? "We'll alert you if remaining budget drops below 25%."
+          : `Stopped watching ${activeCampaign.title}.`,
+      });
+    } catch (err) {
+      pushToast({
+        kind: 'error',
+        title: 'Watch Toggle Failed',
+        detail: err instanceof Error ? err.message : 'Unable to update watchlist.',
+      });
+    } finally {
+      setWatchingBusy(false);
+    }
+  }
+
+  async function handleMarkNotificationsRead(notificationId?: string) {
+    try {
+      const res = await api.markNotificationsRead(
+        notificationId ? { notificationId } : { markAll: true }
+      );
+      setNotifications(res.notifications || []);
+      setUnreadNotifCount(Number(res.unreadCount || 0));
+    } catch {
+      // Ignore notification mark error
+    }
+  }
+
   function handleSignOut() {
     setAuthToken(null);
     setAuthError(null);
@@ -367,13 +433,16 @@ function ClipfyWorkspace() {
     setWorkspaceError(null);
     setActiveTab('brief');
     setStudioFocusVideoUrl(null);
+    setNotifications([]);
+    setUnreadNotifCount(0);
+    setNotifPopoverOpen(false);
   }
 
   if (booting) {
     return (
-      <div className="min-h-screen bg-[#0B1020] text-[#FAFAFA] flex items-center justify-center gap-3 text-sm font-semibold">
-        <Loader2 className="w-5 h-5 animate-spin text-[#22D3EE]" />
-        <span>Loading Clipfy...</span>
+      <div className="min-h-screen bg-[#09090B] text-zinc-100 flex items-center justify-center gap-3 text-xs font-medium">
+        <Loader2 className="w-4 h-4 animate-spin text-zinc-400" strokeWidth={1.75} />
+        <span className="text-zinc-400">Loading Clipfy Studio...</span>
       </div>
     );
   }
@@ -436,47 +505,65 @@ function ClipfyWorkspace() {
       announcement.updatedAt !== dismissedAnnouncementAt
   );
 
-  const isPro = user.planTier === 'pro';
+  const isAgencyOwner = user.ownPlanTier === 'agency' || user.planTier === 'agency';
+  const isPro = user.planTier === 'pro' || isAgencyOwner;
+  const activeCampaignSlug = activeCampaign
+    ? normalizeCampaignSlug(activeCampaign.campaignSlug || activeCampaign.crCampaignId)
+    : '';
+  const isActiveCampaignWatched = Boolean(
+    activeCampaignSlug &&
+      (user.watchedCampaignSlugs || []).includes(activeCampaignSlug)
+  );
+
+  const activeTopCount = activeCampaign
+    ? (activeCampaign.topVideos || activeCampaign.videos || []).filter(
+        (v) => v.verificationTier !== 'rejected'
+      ).length
+    : 0;
 
   return (
-    <div className="relative min-h-screen bg-[#0B1020] text-[#FAFAFA] flex flex-col overflow-x-hidden">
+    <div className="relative min-h-screen bg-[#09090B] text-zinc-100 flex flex-col overflow-x-hidden">
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 h-[440px] clipfy-ambient-glow"
+        className="pointer-events-none absolute inset-x-0 top-0 h-[420px] studio-spotlight"
       />
       <OfflineIndicator />
 
-      {/* Founder's Launch Offer Banner Strip for Free users */}
+      {/* Understated Founder's Release Strip for Free users */}
       {!isPro && (
-        <div className="relative bg-gradient-to-r from-[#22D3EE] via-[#06B6D4] to-[#34D399] animate-gradient-shift text-[#0B1020] px-4 py-2.5 text-center text-xs font-extrabold flex flex-wrap items-center justify-center gap-2 z-30 shadow-sm overflow-hidden">
-          <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/35 to-transparent animate-shimmer-sweep pointer-events-none" />
-          <div className="relative z-10 inline-flex items-center gap-1.5">
-            <Zap className="w-3.5 h-3.5 fill-current animate-pulse text-[#0B1020]" />
-            <span>FOUNDER&apos;S LAUNCH OFFER: Lock in Clipfy Pro at 50% OFF ($9/mo instead of $19) for life!</span>
+        <div className="relative bg-[#111113] border-b border-zinc-800/80 px-4 py-2 text-xs text-zinc-300 flex flex-wrap items-center justify-center gap-3 z-30">
+          <div className="inline-flex items-center gap-2">
+            <Sparkles className="w-3.5 h-3.5 text-indigo-400 shrink-0" strokeWidth={1.75} />
+            <span>
+              <span className="font-medium text-zinc-100">Founder&apos;s Offer</span>
+              <span className="text-zinc-600 mx-1.5">/</span>
+              Unlock Clipfy Pro at $9/mo (50% off) for unlimited brief audits and AI Hook Studios.
+            </span>
           </div>
           <button
             type="button"
             onClick={() => {
+              setCheckoutPlan('pro');
               setCheckoutCycle('monthly');
               setCheckoutModalOpen(true);
             }}
-            className="relative z-10 bg-[#0B1020] text-cyan-300 rounded-full px-3 py-0.5 text-xs font-extrabold shadow-md hover:scale-105 transition-transform inline-flex items-center gap-1 cursor-pointer"
+            className="inline-flex items-center gap-1 text-xs font-medium text-zinc-100 hover:text-white underline underline-offset-4 decoration-zinc-600 hover:decoration-zinc-300 cursor-pointer whitespace-nowrap"
           >
             <span>Claim 50% Off</span>
-            <span className="inline-block animate-arrow-nudge">&rarr;</span>
+            <ArrowRight className="w-3 h-3" strokeWidth={1.75} />
           </button>
         </div>
       )}
 
-      {/* Top Bar */}
-      <header className="relative border-b border-white/10 bg-[#0B1020]/90 backdrop-blur-md sticky top-0 z-30">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+      {/* Slim 56px Studio Top Bar */}
+      <header className="relative h-14 border-b border-zinc-800/80 bg-[#09090B]/90 backdrop-blur-md sticky top-0 z-30">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-full flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setViewingLanding(true)}
               title="Back to Home"
-              className="flex items-center gap-2.5 shrink-0 hover:opacity-95 transition-opacity cursor-pointer group"
+              className="flex items-center shrink-0 hover:opacity-90 transition-opacity cursor-pointer"
             >
               <ClipfyLogo size="sm" />
             </button>
@@ -484,9 +571,9 @@ function ClipfyWorkspace() {
             <button
               type="button"
               onClick={() => setViewingLanding(true)}
-              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold text-[#CBD5E1] hover:text-[#FAFAFA] hover:bg-white/[0.06] transition-colors duration-150 cursor-pointer whitespace-nowrap shrink-0"
+              className="hidden md:inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-medium text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900 transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
-              <Home className="w-3.5 h-3.5" />
+              <Home className="w-3.5 h-3.5" strokeWidth={1.75} />
               <span>Home</span>
             </button>
 
@@ -501,97 +588,206 @@ function ClipfyWorkspace() {
                     setWorkspaceError(null);
                   }}
                   aria-label="Recent Campaigns"
-                  className="appearance-none bg-[#131B31] hover:bg-[#192340] border-2 border-white/15 rounded-2xl pl-3.5 pr-8 py-2 text-xs font-bold text-[#FAFAFA] truncate max-w-[155px] sm:max-w-xs cursor-pointer focus:outline-none focus:border-[#22D3EE] transition-colors duration-150"
+                  className="appearance-none h-8 bg-[#111113] hover:bg-[#18181B] border border-zinc-800 hover:border-zinc-700 rounded-lg pl-3 pr-7 text-xs font-medium text-zinc-200 truncate max-w-[140px] sm:max-w-xs cursor-pointer focus:outline-none focus:border-zinc-600 transition-colors"
                 >
                   {campaigns.map((c) => (
                     <option
                       key={c.id}
                       value={c.id}
-                      className="bg-[#131B31] text-[#FAFAFA]"
+                      className="bg-[#111113] text-zinc-100"
                     >
-                      {c.isPinned ? `⭐ ${c.title}` : c.title}
+                      {c.isPinned ? `[Pinned] ${c.title}` : c.title}
                     </option>
                   ))}
                 </select>
-                <ChevronDown className="w-3.5 h-3.5 text-[#22D3EE] pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2" />
+                <ChevronDown className="w-3.5 h-3.5 text-zinc-400 pointer-events-none absolute right-2 top-1/2 -translate-y-1/2" strokeWidth={1.75} />
               </div>
             )}
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setCommandPaletteOpen(true)}
+              className="h-8 px-2.5 rounded-lg bg-[#111113] border border-zinc-800 hover:border-zinc-600 text-xs font-medium text-zinc-400 hover:text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+              title="Open Command Palette (⌘K)"
+            >
+              <Search className="w-3.5 h-3.5" strokeWidth={1.75} />
+              <span className="hidden sm:inline">Search ⌘K</span>
+            </button>
+
             <button
               type="button"
               onClick={() => setLeaderboardModalOpen(true)}
-              className="min-h-[40px] px-3.5 py-1.5 rounded-2xl bg-[#131B31] border border-white/15 text-xs font-bold text-[#CBD5E1] hover:text-[#FAFAFA] hover:bg-[#192340] flex items-center gap-1.5 cursor-pointer transition-all"
+              className="h-8 px-2.5 rounded-lg bg-[#111113] border border-zinc-800 hover:border-zinc-700 hover:bg-[#18181B] text-xs font-medium text-zinc-300 hover:text-zinc-100 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
             >
-              <Trophy className="w-3.5 h-3.5 text-amber-400" />
-              <span className="hidden sm:inline">Leaderboard</span>
+              <Trophy className="w-3.5 h-3.5 text-amber-400" strokeWidth={1.75} />
+              <span className="hidden lg:inline">Leaderboard</span>
             </button>
 
             <button
               type="button"
               onClick={() => setReferralModalOpen(true)}
-              className="min-h-[40px] px-3.5 py-1.5 rounded-2xl bg-[#131B31] border border-amber-500/30 text-xs font-bold text-amber-300 hover:bg-amber-500/20 flex items-center gap-1.5 cursor-pointer transition-all"
+              className="h-8 px-2.5 rounded-lg bg-[#111113] border border-zinc-800 hover:border-zinc-700 hover:bg-[#18181B] text-xs font-medium text-zinc-300 hover:text-zinc-100 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
             >
-              <Gift className="w-3.5 h-3.5 text-amber-400" />
-              <span>Get Free Pro</span>
+              <Gift className="w-3.5 h-3.5 text-indigo-400" strokeWidth={1.75} />
+              <span className="hidden md:inline">Referrals</span>
             </button>
 
-            {/* Live Plan Badge */}
+            {/* Notification Bell + Alert Feed */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setNotifPopoverOpen((v) => !v)}
+                aria-label="Campaign and budget alerts"
+                title="Watchlist and Budget Alerts"
+                className="relative h-8 px-2.5 rounded-lg bg-[#111113] hover:bg-[#18181B] border border-zinc-800 hover:border-zinc-700 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <Bell
+                  className={`w-4 h-4 ${
+                    unreadNotifCount > 0 ? 'text-amber-400' : 'text-zinc-400'
+                  }`}
+                  strokeWidth={1.75}
+                />
+                {unreadNotifCount > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-md bg-rose-500/20 border border-rose-500/30 text-rose-300 text-[10px] font-mono-num font-semibold leading-none">
+                    {unreadNotifCount > 9 ? '9+' : unreadNotifCount}
+                  </span>
+                )}
+              </button>
+
+              {notifPopoverOpen && (
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="absolute right-0 mt-2 w-80 sm:w-96 rounded-xl bg-[#111113] border border-white/[0.08] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06),0_24px_64px_rgba(0,0,0,0.85)] z-50 overflow-hidden animate-studio-modal"
+                >
+                  <div className="px-4 py-2.5 border-b border-zinc-800/80 flex items-center justify-between gap-2 bg-[#09090B]">
+                    <span className="text-xs font-medium text-zinc-200 flex items-center gap-1.5">
+                      <Bell className="w-3.5 h-3.5 text-amber-400" strokeWidth={1.75} />
+                      <span>Watchlist Alerts ({unreadNotifCount} unread)</span>
+                    </span>
+                    {unreadNotifCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => void handleMarkNotificationsRead()}
+                        className="text-[11px] font-medium text-indigo-400 hover:text-indigo-300 inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <CheckCheck className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        <span>Mark all read</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="max-h-80 overflow-y-auto divide-y divide-zinc-800/70">
+                    {notifications.length === 0 ? (
+                      <div className="p-6 text-center text-xs text-zinc-500">
+                        No alerts yet. Click <span className="font-medium text-zinc-300">Watch Campaign</span> on any brief to receive alerts when remaining budget drops below 25%.
+                      </div>
+                    ) : (
+                      notifications.map((n) => (
+                        <div
+                          key={n.id}
+                          onClick={() => {
+                            if (!n.read) void handleMarkNotificationsRead(n.id);
+                            if (n.campaignUrl) {
+                              setNotifPopoverOpen(false);
+                              setCampaignUrl(n.campaignUrl);
+                              void analyzeCampaignUrl(n.campaignUrl);
+                            }
+                          }}
+                          className={`p-3.5 space-y-1 text-xs cursor-pointer transition-colors ${
+                            n.read
+                              ? 'bg-transparent hover:bg-zinc-900/60 text-zinc-400'
+                              : 'bg-indigo-500/10 hover:bg-indigo-500/15 text-zinc-100'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-medium text-zinc-100">{n.title}</span>
+                            {!n.read && (
+                              <span className="w-1.5 h-1.5 rounded-full bg-indigo-400 shrink-0" />
+                            )}
+                          </div>
+                          <p className="text-[11px] leading-relaxed text-zinc-400">
+                            {n.message}
+                          </p>
+                          <div className="text-[10px] font-mono-num text-zinc-500">
+                            {new Date(n.createdAt).toLocaleString()}
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Live Plan Indicator */}
             {isPro ? (
               <button
                 type="button"
                 onClick={() => setAccountModalOpen(true)}
-                title="Manage Pro Account"
-                className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-2xl bg-gradient-to-r from-[#34D399]/20 to-[#22D3EE]/20 border border-[#34D399]/40 text-xs font-extrabold text-[#34D399] shadow-sm hover:scale-105 transition-all cursor-pointer"
+                title="Manage Plan"
+                className="hidden sm:inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-xs font-medium text-emerald-400 hover:bg-emerald-500/15 transition-colors cursor-pointer whitespace-nowrap"
               >
-                <Crown className="w-3.5 h-3.5 text-[#FBBF24]" />
-                <span>👑 PRO CREATOR</span>
+                <Crown className="w-3.5 h-3.5" strokeWidth={1.75} />
+                <span>
+                  {isAgencyOwner
+                    ? 'Agency (5 Seats)'
+                    : user.agencyOwnerEmail
+                    ? 'Team Pro'
+                    : user.proTrialExpiresAt &&
+                      Date.parse(user.proTrialExpiresAt) > Date.now() &&
+                      (user.ownPlanTier || 'free') === 'free'
+                    ? 'Pro Trial'
+                    : 'Pro'}
+                </span>
               </button>
             ) : (
               <button
                 type="button"
                 onClick={() => setPricingModalOpen(true)}
-                className="animate-pulse px-3 py-1.5 rounded-2xl bg-[#FBBF24]/20 border-2 border-[#FBBF24]/60 text-xs font-extrabold text-[#FBBF24] hover:bg-[#FBBF24]/30 cursor-pointer shadow-[0_0_15px_rgba(251,191,36,0.3)] whitespace-nowrap"
+                className="h-8 px-2.5 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
               >
-                👑 Upgrade — 50% OFF
+                <Crown className="w-3.5 h-3.5" strokeWidth={1.75} />
+                <span>Upgrade</span>
               </button>
             )}
 
-            {/* Clipper Account Pill */}
+            {/* Account Button */}
             <button
               type="button"
               onClick={() => setAccountModalOpen(true)}
               title="My Account & Plan"
-              className="min-h-[40px] px-3 py-1.5 rounded-2xl bg-[#131B31] hover:bg-[#192340] border border-white/15 text-xs font-bold text-[#FAFAFA] flex items-center gap-1.5 cursor-pointer transition-colors max-w-[130px] sm:max-w-xs shrink-0"
+              className="h-8 px-2.5 rounded-lg bg-[#111113] hover:bg-[#18181B] border border-zinc-800 hover:border-zinc-700 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer transition-colors max-w-[120px] sm:max-w-[160px] shrink-0"
             >
-              <User className="w-3.5 h-3.5 text-[#22D3EE] shrink-0" />
+              <User className="w-3.5 h-3.5 text-zinc-400 shrink-0" strokeWidth={1.75} />
               <span className="truncate">{user.handle || user.name || 'Account'}</span>
             </button>
 
-            {/* Admin Button - ONLY visible to admins and moderators */}
+            {/* Admin Button */}
             {(user.is_admin || user.isModerator) && (
               <button
                 type="button"
                 onClick={() => setAdminModalOpen(true)}
-                className="min-h-[40px] px-3 py-1.5 rounded-2xl border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all duration-150 whitespace-nowrap shrink-0 bg-[#22D3EE]/15 border-[#22D3EE]/40 text-[#22D3EE] hover:bg-[#22D3EE]/25"
+                className="h-8 px-2.5 rounded-lg bg-indigo-500/10 border border-indigo-500/25 hover:bg-indigo-500/20 text-xs font-medium text-indigo-300 inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
               >
-                <Shield className="w-3.5 h-3.5" />
-                <span>Admin</span>
+                <Shield className="w-3.5 h-3.5" strokeWidth={1.75} />
+                <span className="hidden sm:inline">Admin</span>
               </button>
             )}
 
             <button
               type="button"
               onClick={() => setCookieModalOpen(true)}
-              className={`min-h-[40px] px-3 py-1.5 rounded-2xl border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all duration-150 whitespace-nowrap shrink-0 ${
+              title="Content Rewards Session Cookie"
+              className={`h-8 px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                 hasActiveSession || user.personalCrStatus === 'connected'
-                  ? 'bg-[#34D399]/15 border-[#34D399]/40 text-[#34D399] hover:bg-[#34D399]/20'
-                  : 'bg-[#131B31] border-white/15 text-[#FAFAFA] hover:bg-[#192340]'
+                  ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400 hover:bg-emerald-500/15'
+                  : 'bg-[#111113] border-zinc-800 hover:border-zinc-700 text-zinc-300 hover:bg-[#18181B]'
               }`}
             >
-              <Cookie className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">
+              <Cookie className="w-3.5 h-3.5" strokeWidth={1.75} />
+              <span className="hidden xl:inline">
                 {hasActiveSession || user.personalCrStatus === 'connected'
                   ? 'Cookie Ready'
                   : 'Session Cookie'}
@@ -602,46 +798,47 @@ function ClipfyWorkspace() {
               type="button"
               onClick={handleSignOut}
               aria-label="Sign out"
-              className="min-h-[40px] px-3 py-1.5 rounded-2xl bg-[#131B31] hover:bg-[#192340] border border-white/15 text-xs font-bold text-[#CBD5E1] hover:text-[#FAFAFA] flex items-center gap-1.5 cursor-pointer transition-colors duration-150 whitespace-nowrap shrink-0"
+              title="Sign Out"
+              className="h-8 px-2.5 rounded-lg bg-[#111113] hover:bg-[#18181B] border border-zinc-800 hover:border-zinc-700 text-xs font-medium text-zinc-400 hover:text-zinc-100 inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
             >
-              <LogOut className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Sign Out</span>
+              <LogOut className="w-3.5 h-3.5" strokeWidth={1.75} />
             </button>
           </div>
         </div>
       </header>
 
       {/* Main Content */}
-      <main className="relative flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-5 sm:py-7 space-y-5">
+      <main className="relative flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 space-y-5">
         {/* Global Announcement Banner (if set by Admin) */}
         {showAnnouncementBanner && announcement && (
           <div
             role="status"
-            className="animate-pop rounded-2xl bg-[#22D3EE]/15 border-2 border-[#22D3EE]/40 px-4 py-3 flex items-center justify-between gap-3 text-xs sm:text-sm font-semibold text-[#FAFAFA]"
+            className="animate-studio-enter rounded-xl bg-[#111113] border border-indigo-500/30 px-4 py-3 flex items-center justify-between gap-3 text-xs sm:text-sm text-zinc-200"
           >
             <div className="flex items-start sm:items-center gap-2.5 min-w-0">
-              <Megaphone className="w-4 h-4 text-[#22D3EE] shrink-0 mt-0.5 sm:mt-0" />
+              <Megaphone className="w-4 h-4 text-indigo-400 shrink-0 mt-0.5 sm:mt-0" strokeWidth={1.75} />
               <p className="break-words">{announcement.message}</p>
             </div>
             <button
               type="button"
               onClick={handleDismissAnnouncement}
               aria-label="Dismiss announcement"
-              className="p-1.5 rounded-xl text-[#CBD5E1] hover:text-[#FAFAFA] hover:bg-white/10 cursor-pointer shrink-0"
+              className="p-1 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 cursor-pointer shrink-0 transition-colors"
             >
-              <X className="w-4 h-4" />
+              <X className="w-4 h-4" strokeWidth={1.75} />
             </button>
           </div>
         )}
 
-        {/* Admin Featured Campaigns Strip ("Hot Campaigns") */}
+        {/* Featured Campaigns Strip */}
         {featuredCampaigns.length > 0 && (
           <section
-            aria-label="Hot Featured Campaigns"
-            className="flex flex-wrap items-center gap-2.5"
+            aria-label="Featured Campaigns"
+            className="flex flex-wrap items-center gap-2"
           >
-            <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[#FBBF24] mr-1">
-              <span>🔥 Hot Campaigns</span>
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-400 mr-1">
+              <Flame className="w-3.5 h-3.5 text-amber-400" strokeWidth={1.75} />
+              <span>Featured Briefs</span>
             </span>
             {featuredCampaigns.map((item) => (
               <button
@@ -652,16 +849,16 @@ function ClipfyWorkspace() {
                   setCampaignUrl(item.url);
                   void analyzeCampaignUrl(item.url);
                 }}
-                className="min-h-[42px] px-3.5 py-2 rounded-2xl bg-[#131B31] hover:bg-[#192340] border-2 border-[#FBBF24]/25 hover:border-[#FBBF24]/55 text-xs inline-flex items-center gap-2 cursor-pointer transition-all duration-150 hover:scale-[1.03] whitespace-nowrap shrink-0 disabled:opacity-50"
+                className="h-8 px-3 rounded-lg bg-[#111113] hover:bg-[#18181B] border border-zinc-800 hover:border-zinc-700 text-xs inline-flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
               >
-                <span className="font-bold text-[#FAFAFA]">{item.title}</span>
+                <span className="font-medium text-zinc-200">{item.title}</span>
                 {item.cpmBadge && (
-                  <span className="font-mono-num text-[11px] font-bold text-[#34D399]">
+                  <span className="font-mono-num text-[11px] font-medium text-emerald-400">
                     {item.cpmBadge}
                   </span>
                 )}
                 {item.tag && (
-                  <span className="px-2 py-0.5 rounded-lg bg-[#F97316]/20 text-[10px] font-bold text-[#FBBF24]">
+                  <span className="px-1.5 py-0.5 rounded-md bg-zinc-800 text-[10px] font-medium text-zinc-300">
                     {item.tag}
                   </span>
                 )}
@@ -670,17 +867,14 @@ function ClipfyWorkspace() {
           </section>
         )}
 
-        {/* Campaign URL Input */}
-        <section
-          aria-label="Campaign URL Input"
-          className="rounded-3xl bg-[#131B31]/95 border-2 border-white/15 p-3.5 sm:p-4 space-y-3 shadow-[0_14px_36px_rgba(0,0,0,0.35)]"
-        >
+        {/* Command-Style Campaign URL Bar */}
+        <section aria-label="Campaign URL Input" className="space-y-2.5">
           <form
             onSubmit={handleAnalyzeSubmit}
-            className="flex flex-col sm:flex-row gap-2.5"
+            className="flex flex-col sm:flex-row gap-2 bg-[#111113] border border-zinc-800 focus-within:border-zinc-600 rounded-xl p-1.5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)] transition-colors"
           >
             <div className="relative flex-1">
-              <Link2 className="w-4 h-4 text-[#22D3EE] absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Link2 className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" strokeWidth={1.75} />
               <input
                 type="url"
                 required
@@ -688,22 +882,22 @@ function ClipfyWorkspace() {
                 onChange={(e) => setCampaignUrl(e.target.value)}
                 placeholder="Paste https://contentrewards.com/c/campaigns/..."
                 aria-label="Content Rewards campaign URL"
-                className="w-full min-h-[48px] pl-11 pr-4 py-2.5 rounded-2xl bg-[#080D1A] border-2 border-white/10 focus:border-[#22D3EE] focus:outline-none text-sm text-[#FAFAFA] placeholder:text-[#64748B] transition-colors duration-150"
+                className="w-full h-10 pl-10 pr-3.5 rounded-lg bg-transparent focus:outline-none text-sm text-zinc-100 placeholder:text-zinc-500"
               />
             </div>
 
-            <div className="flex items-center gap-2.5 shrink-0">
+            <div className="flex items-center gap-2 shrink-0">
               <button
                 type="submit"
                 disabled={analyzing || refreshing || !campaignUrl.trim()}
-                className="flex-1 sm:flex-initial min-h-[48px] px-6 py-2.5 rounded-2xl btn-3d-cyan disabled:opacity-50 text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
+                className="flex-1 sm:flex-initial h-10 px-4 rounded-lg bg-zinc-100 text-zinc-950 hover:bg-white disabled:opacity-50 text-xs font-medium inline-flex items-center justify-center gap-1.5 shadow-sm transition-colors cursor-pointer whitespace-nowrap"
               >
                 {analyzing ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.75} />
                 ) : (
-                  <Search className="w-4 h-4" />
+                  <Search className="w-4 h-4" strokeWidth={1.75} />
                 )}
-                <span>{analyzing ? 'Unlocking...' : 'Analyze 🚀'}</span>
+                <span>{analyzing ? 'Analyzing...' : 'Analyze'}</span>
               </button>
 
               {activeCampaign && (
@@ -711,13 +905,14 @@ function ClipfyWorkspace() {
                   type="button"
                   onClick={handleForceRefresh}
                   disabled={analyzing || refreshing}
-                  title="Bypass cache and re-fetch rules and Top 5 videos"
-                  className="min-h-[48px] px-4 py-2.5 rounded-2xl btn-3d-surface disabled:opacity-50 text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                  title="Bypass 6-hour cache and re-fetch rules and Top 5 videos"
+                  className="h-10 px-3.5 rounded-lg bg-[#18181B] border border-zinc-800 hover:border-zinc-700 hover:bg-zinc-800/80 disabled:opacity-50 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <RefreshCw
-                    className={`w-4 h-4 text-[#22D3EE] ${
+                    className={`w-3.5 h-3.5 text-zinc-400 ${
                       refreshing ? 'animate-spin' : ''
                     }`}
+                    strokeWidth={1.75}
                   />
                   <span>Refresh</span>
                 </button>
@@ -728,17 +923,17 @@ function ClipfyWorkspace() {
           {workspaceError && (
             <div
               role="alert"
-              className="animate-shake p-3.5 rounded-2xl bg-[#F43F5E]/15 border-2 border-[#F43F5E]/40 flex flex-wrap items-center justify-between gap-3 text-xs font-semibold text-[#FDA4AF]"
+              className="animate-shake p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/25 flex flex-wrap items-center justify-between gap-3 text-xs font-medium text-rose-300"
             >
               <div className="flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-[#F43F5E]" />
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" strokeWidth={1.75} />
                 <span>{workspaceError}</span>
               </div>
               {isCookieGateError && (
                 <button
                   type="button"
                   onClick={() => setCookieModalOpen(true)}
-                  className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-[#F43F5E] text-white text-xs font-extrabold cursor-pointer whitespace-nowrap"
+                  className="h-8 px-3 rounded-lg bg-rose-500 hover:bg-rose-400 text-white text-xs font-medium cursor-pointer whitespace-nowrap transition-colors"
                 >
                   Update Session Cookie
                 </button>
@@ -747,14 +942,21 @@ function ClipfyWorkspace() {
           )}
         </section>
 
-        {/* Bouncy 4-Tab Pill Navigation */}
+        {/* Linear-Style Underline Tab Bar */}
         <nav
           aria-label="Workspace Tabs"
           role="tablist"
-          className="flex items-center gap-2.5 overflow-x-auto pb-1.5"
+          className="flex items-center gap-6 border-b border-zinc-800/80 overflow-x-auto"
         >
           {WORKSPACE_TABS.map((tab) => {
             const isActive = activeTab === tab.id;
+            const Icon = tab.icon;
+            const countBadge =
+              tab.id === 'brief' && activeCampaign
+                ? activeTopCount
+                : tab.id === 'my_clips' && campaigns.length > 0
+                ? campaigns.length
+                : null;
             return (
               <button
                 key={tab.id}
@@ -762,13 +964,25 @@ function ClipfyWorkspace() {
                 role="tab"
                 aria-selected={isActive}
                 onClick={() => setActiveTab(tab.id)}
-                className={`min-h-[46px] px-4 py-2 rounded-2xl border-2 text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer transition-all duration-150 whitespace-nowrap shrink-0 ${
+                className={`relative pb-3 pt-1 text-xs sm:text-sm font-medium inline-flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap shrink-0 border-b-2 -mb-px ${
                   isActive
-                    ? `${tab.activeClass} scale-[1.02]`
-                    : 'bg-[#131B31] border-white/10 text-[#CBD5E1] hover:text-[#FAFAFA] hover:border-white/25 hover:scale-[1.01]'
+                    ? 'border-zinc-100 text-zinc-100'
+                    : 'border-transparent text-zinc-400 hover:text-zinc-200'
                 }`}
               >
+                <Icon className="w-4 h-4 shrink-0" strokeWidth={1.75} />
                 <span>{tab.label}</span>
+                {countBadge !== null && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono-num font-medium leading-none ${
+                      isActive
+                        ? 'bg-zinc-800 text-zinc-200'
+                        : 'bg-zinc-900 text-zinc-500'
+                    }`}
+                  >
+                    {countBadge}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -776,29 +990,31 @@ function ClipfyWorkspace() {
 
         {/* Loading State or Active Tab View */}
         {analyzing ? (
-          <div className="animate-pop rounded-3xl bg-[#131B31] border-2 border-[#22D3EE]/30 p-10 text-center space-y-3">
-            <div className="w-14 h-14 rounded-2xl bg-[#22D3EE]/15 border border-[#22D3EE]/40 flex items-center justify-center mx-auto animate-float">
-              <Loader2 className="w-7 h-7 animate-spin text-[#22D3EE]" />
+          <div className="animate-studio-enter rounded-xl studio-card p-12 text-center space-y-3">
+            <div className="w-10 h-10 rounded-lg bg-[#18181B] border border-zinc-800 flex items-center justify-center mx-auto">
+              <Loader2 className="w-5 h-5 animate-spin text-indigo-400" strokeWidth={1.75} />
             </div>
-            <p className="font-display text-base font-extrabold text-[#FAFAFA]">
-              Unlocking campaign rules &amp; hunting Top 5 viral clips... 🔍
+            <p className="text-sm font-semibold text-zinc-100">
+              Auditing campaign rules &amp; ranking Top 5 matching clips...
             </p>
-            <p className="text-xs text-[#CBD5E1]">
-              Checking TikTok, YouTube Shorts, and Instagram Reels posted after the campaign start date.
+            <p className="text-xs text-zinc-400">
+              Scanning TikTok, YouTube Shorts, and Instagram Reels posted after the campaign start date.
             </p>
           </div>
         ) : (
           <ErrorBoundary>
-            <div key={activeTab} className="animate-pop">
+            <div key={activeTab} className="animate-studio-enter">
               {activeTab === 'brief' &&
                 (!activeCampaign ? (
-                  <div className="rounded-3xl bg-[#131B31] border-2 border-white/10 p-10 text-center space-y-3">
-                    <div className="text-3xl animate-float">🚀</div>
-                    <h1 className="font-display text-lg sm:text-xl font-extrabold text-[#FAFAFA]">
-                      Paste a Content Rewards Campaign Link
+                  <div className="rounded-xl studio-card p-12 text-center space-y-3">
+                    <div className="w-10 h-10 rounded-lg bg-[#18181B] border border-zinc-800 flex items-center justify-center mx-auto text-zinc-400">
+                      <Link2 className="w-5 h-5" strokeWidth={1.75} />
+                    </div>
+                    <h1 className="text-base sm:text-lg font-semibold text-zinc-100 tracking-tight">
+                      Paste a Content Rewards campaign URL
                     </h1>
-                    <p className="text-xs sm:text-sm text-[#CBD5E1] max-w-xl mx-auto leading-relaxed">
-                      Drop any campaign link above (or tap a Hot Campaign pill) to unlock its full rules, source footage, payout estimator, and Top 5 highest-viewed matching videos.
+                    <p className="text-xs sm:text-sm text-zinc-400 max-w-lg mx-auto leading-relaxed">
+                      Enter any campaign link above or select a featured brief to extract its rules, source footage links, payout estimator, and Top 5 highest-viewed matching clips.
                     </p>
                   </div>
                 ) : (
@@ -806,6 +1022,11 @@ function ClipfyWorkspace() {
                     <CampaignRulesPanel
                       campaign={activeCampaign}
                       onOpenCookieSettings={() => setCookieModalOpen(true)}
+                      isWatched={isActiveCampaignWatched}
+                      onToggleWatch={() => void handleToggleWatchActive()}
+                      watchingBusy={watchingBusy}
+                      isPro={isPro}
+                      onOpenUpgrade={() => setPricingModalOpen(true)}
                     />
                     <Top5VideosPanel
                       campaign={activeCampaign}
@@ -818,11 +1039,17 @@ function ClipfyWorkspace() {
                 <HookCapCutStudioTab
                   campaign={activeCampaign}
                   initialFocusVideoUrl={studioFocusVideoUrl}
+                  isPro={isPro}
+                  onOpenUpgrade={() => setPricingModalOpen(true)}
                 />
               )}
 
               {activeTab === 'shield' && (
-                <RejectionShieldTab campaign={activeCampaign} />
+                <RejectionShieldTab
+                  campaign={activeCampaign}
+                  isPro={isPro}
+                  onOpenUpgrade={() => setPricingModalOpen(true)}
+                />
               )}
 
               {activeTab === 'my_clips' && (
@@ -875,8 +1102,9 @@ function ClipfyWorkspace() {
       <PricingModal
         open={pricingModalOpen}
         onClose={() => setPricingModalOpen(false)}
-        onSelectPlan={(cycle) => {
+        onSelectPlan={(cycle, plan = 'pro') => {
           setPricingModalOpen(false);
+          setCheckoutPlan(plan);
           setCheckoutCycle(cycle);
           setCheckoutModalOpen(true);
         }}
@@ -890,6 +1118,8 @@ function ClipfyWorkspace() {
           setCheckoutModalOpen(false);
         }}
         initialBillingCycle={checkoutCycle}
+        initialPlan={checkoutPlan}
+        user={user}
       />
 
       {(user.is_admin || user.isModerator) && (
@@ -935,6 +1165,29 @@ function ClipfyWorkspace() {
           onOpenReferral={() => setReferralModalOpen(true)}
         />
       )}
+
+      <div
+        id="studio-command-palette-trigger"
+        className="hidden"
+        onClick={() => setCommandPaletteOpen(true)}
+      />
+      <CommandPalette
+        isOpen={commandPaletteOpen}
+        onClose={() => setCommandPaletteOpen(false)}
+        onNavigateTab={(tabId) => {
+          setViewingLanding(false);
+          if (tabId === 'brief') setActiveTab('brief');
+          else if (tabId === 'hook' || tabId === 'studio') setActiveTab('studio');
+          else if (tabId === 'shield') setActiveTab('shield');
+          else if (tabId === 'clips') setActiveTab('my_clips');
+        }}
+        onOpenUpgrade={() => setPricingModalOpen(true)}
+        onOpenReferral={() => setReferralModalOpen(true)}
+        onOpenAccount={() => setAccountModalOpen(true)}
+        onOpenSupport={() => {}}
+      />
+      <CookieConsent />
+      <SupportWidget user={user} />
     </div>
   );
 }

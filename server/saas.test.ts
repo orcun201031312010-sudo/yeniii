@@ -39,7 +39,9 @@ test('SaaS upgrade end-to-end persistence, RBAC, cache, cooldown, kits, blueprin
     const { authRouter, settingsRouter, userRouter } = await import(
       './routes/authAndSettings'
     );
-    const { campaignsRouter } = await import('./routes/campaignsAndCopilot');
+    const { campaignsRouter, publicRouter } = await import(
+      './routes/campaignsAndCopilot'
+    );
     const { adminRouter, remixRouter } = await import('./routes/remixAndAdmin');
     const { trackerRouter } = await import('./routes/tracker');
 
@@ -56,6 +58,7 @@ test('SaaS upgrade end-to-end persistence, RBAC, cache, cooldown, kits, blueprin
     app.use('/api/user', userRouter);
     app.use('/api/settings', settingsRouter);
     app.use('/api/campaigns', campaignsRouter);
+    app.use('/api/public', publicRouter);
     app.use('/api/remix', remixRouter);
     app.use('/api/admin', adminRouter);
     app.use('/api/tracker', trackerRouter);
@@ -349,6 +352,84 @@ test('SaaS upgrade end-to-end persistence, RBAC, cache, cooldown, kits, blueprin
       await mutateDb((db) => {
         assert.ok(db.creditLedger.some((l) => l.reason === 'Creator bonus'));
       });
+
+      // 10. Public Audit Feed + Admin Showcase & Moderation RBAC
+      const showcaseForbidden = await fetch(`${base}/api/admin/showcase-analyze`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${userJson.token}`,
+        },
+        body: JSON.stringify({
+          url: 'https://contentrewards.com/c/campaigns/tom-segura-preposterous',
+          pinToTop: true,
+        }),
+      });
+      assert.equal(showcaseForbidden.status, 403);
+
+      const showcaseOk = await fetch(`${base}/api/admin/showcase-analyze`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminJson.token}`,
+        },
+        body: JSON.stringify({
+          url: 'https://contentrewards.com/c/campaigns/tom-segura-preposterous',
+          pinToTop: true,
+        }),
+      });
+      assert.equal(showcaseOk.status, 201);
+      const showcaseJson = (await showcaseOk.json()) as {
+        feedItem: { id: string; isFeatured: boolean; campaignSlug: string };
+      };
+      assert.equal(showcaseJson.feedItem.isFeatured, true);
+
+      const publicFeedRes = await fetch(`${base}/api/public/audit-feed`);
+      assert.equal(publicFeedRes.status, 200);
+      const publicFeedJson = (await publicFeedRes.json()) as {
+        feed: Array<Record<string, unknown>>;
+      };
+      assert.ok(publicFeedJson.feed.length >= 1);
+      const published = publicFeedJson.feed.find(
+        (f) => f.id === showcaseJson.feedItem.id
+      );
+      assert.ok(published);
+      assert.equal('source' in published, false);
+      assert.equal('hidden' in published, false);
+      assert.equal('userEmail' in published, false);
+
+      // Admin hides item -> disappears from public feed
+      const hideRes = await fetch(
+        `${base}/api/admin/audit-feed/${showcaseJson.feedItem.id}`,
+        {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${adminJson.token}`,
+          },
+          body: JSON.stringify({ hidden: true, isFeatured: false }),
+        }
+      );
+      assert.equal(hideRes.status, 200);
+
+      const publicAfterHide = await fetch(`${base}/api/public/audit-feed`);
+      const afterHideJson = (await publicAfterHide.json()) as {
+        feed: Array<{ id: string }>;
+      };
+      assert.equal(
+        afterHideJson.feed.some((f) => f.id === showcaseJson.feedItem.id),
+        false
+      );
+
+      // Admin deletes item
+      const deleteRes = await fetch(
+        `${base}/api/admin/audit-feed/${showcaseJson.feedItem.id}`,
+        {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${adminJson.token}` },
+        }
+      );
+      assert.equal(deleteRes.status, 200);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }

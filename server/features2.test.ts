@@ -1,0 +1,404 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import express from 'express';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { AddressInfo } from 'node:net';
+import {
+  validateYouTubeUrl,
+  extractChaptersFromDescription,
+  parseTimedtextXmlToLines,
+  parseJson3CaptionsToLines,
+} from './services/youtubeTimestamps';
+import {
+  buildWhopCheckoutRedirectUrl,
+  verifyWhopSignature,
+} from './routes/billing';
+
+test('YouTube Timestamp Finder: strict SSRF URL validation and caption/chapter parsers', () => {
+  const valid1 = validateYouTubeUrl('https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s');
+  assert.equal(valid1.videoId, 'dQw4w9WgXcQ');
+  assert.equal(valid1.canonicalUrl, 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+
+  const valid2 = validateYouTubeUrl('https://youtu.be/abc123XYZ_9');
+  assert.equal(valid2.videoId, 'abc123XYZ_9');
+
+  assert.throws(() => validateYouTubeUrl('https://evil.example.com/watch?v=dQw4w9WgXcQ'));
+  assert.throws(() => validateYouTubeUrl('http://127.0.0.1:3000/watch?v=dQw4w9WgXcQ'));
+  assert.throws(() => validateYouTubeUrl('file:///etc/passwd'));
+
+  const chapters = extractChaptersFromDescription(
+    'Intro note\n0:00 Warmup\n14:22 Heated Debate\n1:02:10 Final Twist'
+  );
+  assert.ok(chapters.includes('14:22 Heated Debate'));
+  assert.ok(chapters.includes('1:02:10 Final Twist'));
+  assert.ok(!chapters.includes('Intro note'));
+
+  const xmlLines = parseTimedtextXmlToLines(
+    '<transcript><text start="65.2" dur="3.1">This is wild &amp; true</text></transcript>'
+  );
+  assert.equal(xmlLines, '[1:05] This is wild & true');
+
+  const json3Lines = parseJson3CaptionsToLines(
+    JSON.stringify({
+      events: [{ tStartMs: 125000, segs: [{ utf8: 'Wait until ' }, { utf8: 'the end!' }] }],
+    })
+  );
+  assert.equal(json3Lines, '[2:05] Wait until the end!');
+});
+
+test('Whop checkout redirect attribution and HMAC-SHA256 webhook signature verification', () => {
+  const redirect = buildWhopCheckoutRedirectUrl(
+    'https://whop.com/checkout/plan_pro_monthly',
+    { id: 'usr_123', email: 'creator@clipfy.test' },
+    'agency'
+  );
+  const parsed = new URL(redirect);
+  assert.equal(parsed.searchParams.get('email'), 'creator@clipfy.test');
+  assert.equal(parsed.searchParams.get('metadata[clipfy_user_id]'), 'usr_123');
+  assert.equal(parsed.searchParams.get('metadata[clipfy_plan]'), 'agency');
+
+  const secret = 'whop_test_secret_123';
+  const payload = JSON.stringify({ event: 'membership.went_valid', data: { id: 'mem_1' } });
+  const hexSig = crypto.createHmac('sha256', secret).update(payload).digest('hex');
+
+  assert.equal(verifyWhopSignature(payload, hexSig, secret), true);
+  assert.equal(verifyWhopSignature(payload, `sha256=${hexSig}`, secret), true);
+
+  const ts = '1730000000';
+  const tsSig = crypto.createHmac('sha256', secret).update(`${ts}.${payload}`).digest('hex');
+  assert.equal(verifyWhopSignature(payload, `t=${ts},v1=${tsSig}`, secret), true);
+
+  assert.equal(verifyWhopSignature(payload, 'sha256=deadbeef', secret), false);
+  assert.equal(verifyWhopSignature(payload, undefined, secret), false);
+});
+
+test('End-to-end Whop webhook lifecycle, Agency 5-seat inheritance, Watchlist <25% alerts, and 6h cache counter', async () => {
+  const originalCwd = process.cwd();
+  const originalWhopSecret = process.env.WHOP_WEBHOOK_SECRET;
+  const originalWhopAgencyUrl = process.env.WHOP_AGENCY_CHECKOUT_URL;
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'clipfy-features2-test-'));
+
+  try {
+    process.chdir(tmpDir);
+    fs.mkdirSync(path.join(tmpDir, 'data'), { recursive: true });
+    process.env.WHOP_WEBHOOK_SECRET = 'whop_live_secret_abc';
+    process.env.WHOP_AGENCY_CHECKOUT_URL = 'https://whop.com/checkout/plan_agency_test';
+
+    const {
+      mutateDb,
+      getDbSnapshot,
+      resolveEffectivePlanTier,
+      toPublicUser,
+      notifyWatchersOfLowBudget,
+      incrementCacheHitSaved,
+    } = await import('./db');
+    const { authRouter, userRouter } = await import('./routes/authAndSettings');
+    const { billingRouter, whopWebhookRouter } = await import('./routes/billing');
+    const { campaignsRouter } = await import('./routes/campaignsAndCopilot');
+
+    const app = express();
+    app.use(
+      express.json({
+        limit: '2mb',
+        verify: (req, _res, buf) => {
+          (req as express.Request & { rawBody?: Buffer }).rawBody = buf;
+        },
+      })
+    );
+    app.use('/api/auth', authRouter);
+    app.use('/api/user', userRouter);
+    app.use('/api/billing', billingRouter);
+    app.use('/api/webhooks', whopWebhookRouter);
+    app.use('/api/campaigns', campaignsRouter);
+
+    const server = await new Promise<import('node:http').Server>((resolve) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+
+    try {
+      const { port } = server.address() as AddressInfo;
+      const base = `http://127.0.0.1:${port}`;
+
+      // 1. Register admin (1st user), agency owner (2nd user), and 5 teammates
+      const adminRes = await fetch(`${base}/api/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'Admin User',
+          email: 'admin-f2@clipfy.test',
+          password: 'password123',
+        }),
+      });
+      assert.equal(adminRes.status, 201);
+
+      const ownerRes = await fetch(`${base}/api/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'Agency Owner',
+          email: 'owner@agency.test',
+          password: 'password123',
+        }),
+      });
+      assert.equal(ownerRes.status, 201);
+      const ownerAuth = (await ownerRes.json()) as {
+        token: string;
+        user: { id: string; email: string; planTier: string };
+      };
+      assert.equal(ownerAuth.user.planTier, 'free');
+
+      const teammateRes = await fetch(`${base}/api/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'Teammate One',
+          email: 'mate1@agency.test',
+          password: 'password123',
+        }),
+      });
+      assert.equal(teammateRes.status, 201);
+      const mate1Auth = (await teammateRes.json()) as {
+        token: string;
+        user: { id: string; email: string; planTier: string };
+      };
+      assert.equal(mate1Auth.user.planTier, 'free');
+
+      // 2. Checkout endpoint returns attributed Whop redirect URL for Agency
+      const checkoutResp = await fetch(`${base}/api/billing/checkout`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${ownerAuth.token}`,
+        },
+        body: JSON.stringify({ billingCycle: 'monthly', plan: 'agency' }),
+      });
+      assert.equal(checkoutResp.status, 200);
+      const checkoutJson = (await checkoutResp.json()) as {
+        provider: string;
+        url: string;
+      };
+      assert.equal(checkoutJson.provider, 'whop');
+      assert.ok(checkoutJson.url.includes('metadata%5Bclipfy_plan%5D=agency'));
+
+      // 3. Invalid Whop signature is rejected (401)
+      const badWebhookResp = await fetch(`${base}/api/webhooks/whop`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-whop-signature': 'sha256=invalid',
+        },
+        body: JSON.stringify({
+          event: 'membership.went_valid',
+          data: { id: 'mem_bad', user: { email: 'owner@agency.test' } },
+        }),
+      });
+      assert.equal(badWebhookResp.status, 401);
+
+      // 4. Valid Whop membership.went_valid webhook upgrades owner to Agency + adds receipt & log
+      const validPayload = JSON.stringify({
+        event: 'membership.went_valid',
+        data: {
+          id: 'mem_agency_999',
+          plan_name: 'Clipfy Agency (5 Seats)',
+          amount: 29,
+          user: { email: 'owner@agency.test' },
+          metadata: {
+            clipfy_user_id: ownerAuth.user.id,
+            clipfy_plan: 'agency',
+          },
+        },
+      });
+      const validSig = crypto
+        .createHmac('sha256', 'whop_live_secret_abc')
+        .update(validPayload)
+        .digest('hex');
+
+      const okWebhookResp = await fetch(`${base}/api/webhooks/whop`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-whop-signature': validSig,
+        },
+        body: validPayload,
+      });
+      assert.equal(okWebhookResp.status, 200);
+      const okWebhookJson = (await okWebhookResp.json()) as {
+        received: boolean;
+        action: string;
+        tier: string;
+      };
+      assert.equal(okWebhookJson.received, true);
+      assert.equal(okWebhookJson.tier, 'agency');
+
+      // Verify owner is Agency & has receipt + webhook log
+      const snapshotAfterUpgrade = getDbSnapshot();
+      const upgradedOwner = snapshotAfterUpgrade.users.find((u) => u.id === ownerAuth.user.id)!;
+      assert.equal(upgradedOwner.planTier, 'agency');
+      assert.equal(upgradedOwner.whopMembershipId, 'mem_agency_999');
+      assert.ok((upgradedOwner.receipts || []).some((r) => r.provider === 'whop' && r.amount === 29));
+
+      // 5. Add up to 4 teammate seats (total 5 seats including owner); 5th teammate must be rejected
+      for (const email of ['mate1@agency.test', 'mate2@agency.test', 'mate3@agency.test', 'mate4@agency.test']) {
+        const seatResp = await fetch(`${base}/api/user/agency-seats`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${ownerAuth.token}`,
+          },
+          body: JSON.stringify({ email }),
+        });
+        assert.equal(seatResp.status, 201);
+      }
+
+      const fifthSeatResp = await fetch(`${base}/api/user/agency-seats`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${ownerAuth.token}`,
+        },
+        body: JSON.stringify({ email: 'mate5@agency.test' }),
+      });
+      assert.equal(fifthSeatResp.status, 400);
+
+      // Verify mate1 dynamically inherits Pro access
+      const snapWithSeats = getDbSnapshot();
+      const mate1User = snapWithSeats.users.find((u) => u.id === mate1Auth.user.id)!;
+      assert.equal(resolveEffectivePlanTier(snapWithSeats, mate1User).planTier, 'pro');
+      assert.equal(toPublicUser(mate1User, snapWithSeats).agencyOwnerEmail, 'owner@agency.test');
+
+      // 6. Seed campaign, toggle Watch Campaign, trigger <25% low budget alert
+      await mutateDb((draft) => {
+        draft.campaigns.push({
+          id: 'cmp_watch_1',
+          userId: ownerAuth.user.id,
+          crCampaignId: 'watch-camp-slug',
+          campaignSlug: 'watch-camp-slug',
+          url: 'https://contentrewards.com/c/campaigns/watch-camp-slug',
+          title: 'Watched High-CPM Campaign',
+          summary: 'Summary',
+          status: 'done',
+          startDateIsApprox: false,
+          materialsLocked: false,
+          diagnostics: [],
+          rules: {
+            aiBanned: false,
+            aiBanReasons: [],
+            mandatoryHashtags: ['#clip'],
+            requiredPhrases: [],
+            requiredBioUrls: [],
+            contentRules: [],
+            prohibitedContent: [],
+            otherRequirements: [],
+          },
+          materials: [],
+          platformStats: [],
+          videos: [],
+          kpis: { viewsToBeat5th: 0, medianViews: 0, bestVideoViews: 0, avgEngagement: 0 },
+          budgetRemaining: 400,
+          budgetRemainingPercent: 40,
+          updatedAt: new Date().toISOString(),
+        });
+      });
+
+      const watchResp = await fetch(`${base}/api/campaigns/cmp_watch_1/watch`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${ownerAuth.token}` },
+      });
+      assert.equal(watchResp.status, 200);
+      const watchJson = (await watchResp.json()) as { watched: boolean };
+      assert.equal(watchJson.watched, true);
+
+      // At 40%, no low-budget notification should be generated
+      await mutateDb((draft) => {
+        const cmp = draft.campaigns.find((c) => c.id === 'cmp_watch_1')!;
+        notifyWatchersOfLowBudget(draft, cmp);
+        // Drop budget to 22% -> triggers low budget notification
+        cmp.budgetRemainingPercent = 22;
+        notifyWatchersOfLowBudget(draft, cmp);
+        // Calling a second time while unread should dedupe
+        notifyWatchersOfLowBudget(draft, cmp);
+      });
+
+      const notifResp = await fetch(`${base}/api/user/notifications`, {
+        headers: { Authorization: `Bearer ${ownerAuth.token}` },
+      });
+      assert.equal(notifResp.status, 200);
+      const notifJson = (await notifResp.json()) as {
+        notifications: { type: string; message: string }[];
+        unreadCount: number;
+      };
+      const lowBudgetAlerts = notifJson.notifications.filter((n) => n.type === 'low_budget');
+      assert.equal(lowBudgetAlerts.length, 1);
+      assert.ok(lowBudgetAlerts[0].message.includes('22%'));
+
+      // 7. Cache savings counter increments both cacheHitsSaved & telemetry.cacheHits
+      await mutateDb((draft) => {
+        incrementCacheHitSaved(draft, 3);
+      });
+      assert.equal(getDbSnapshot().cacheHitsSaved, 3);
+      assert.equal(getDbSnapshot().systemConfig.telemetry?.cacheHits, 3);
+
+      // 8. Whop membership.went_invalid downgrades owner back to Free and revokes Agency seats
+      const cancelPayload = JSON.stringify({
+        event: 'membership.went_invalid',
+        data: {
+          id: 'mem_agency_999',
+          user: { email: 'owner@agency.test' },
+          metadata: { clipfy_user_id: ownerAuth.user.id },
+        },
+      });
+      const cancelSig = crypto
+        .createHmac('sha256', 'whop_live_secret_abc')
+        .update(cancelPayload)
+        .digest('hex');
+
+      const cancelResp = await fetch(`${base}/api/webhooks/whop`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-whop-signature': `sha256=${cancelSig}`,
+        },
+        body: cancelPayload,
+      });
+      assert.equal(cancelResp.status, 200);
+
+      const afterCancel = getDbSnapshot();
+      const downgradedOwner = afterCancel.users.find((u) => u.id === ownerAuth.user.id)!;
+      assert.equal(downgradedOwner.planTier, 'free');
+      assert.deepEqual(downgradedOwner.agencyTeamEmails, []);
+      const mate1After = afterCancel.users.find((u) => u.id === mate1Auth.user.id)!;
+      assert.equal(resolveEffectivePlanTier(afterCancel, mate1After).planTier, 'free');
+
+      // 9. Verify webhook log cap of 15 entries
+      for (let i = 0; i < 18; i++) {
+        const pingPayload = JSON.stringify({
+          event: 'membership.went_valid',
+          data: { id: `mem_cap_${i}`, user: { email: 'nonexistent@example.com' } },
+        });
+        const pingSig = crypto
+          .createHmac('sha256', 'whop_live_secret_abc')
+          .update(pingPayload)
+          .digest('hex');
+        const r = await fetch(`${base}/api/webhooks/whop`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-whop-signature': pingSig },
+          body: pingPayload,
+        });
+        assert.equal(r.status, 200);
+      }
+      assert.equal((getDbSnapshot().systemConfig.whopWebhookLogs || []).length, 15);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  } finally {
+    process.chdir(originalCwd);
+    if (originalWhopSecret === undefined) delete process.env.WHOP_WEBHOOK_SECRET;
+    else process.env.WHOP_WEBHOOK_SECRET = originalWhopSecret;
+    if (originalWhopAgencyUrl === undefined) delete process.env.WHOP_AGENCY_CHECKOUT_URL;
+    else process.env.WHOP_AGENCY_CHECKOUT_URL = originalWhopAgencyUrl;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

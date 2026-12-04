@@ -3,19 +3,24 @@ import type {
   ChannelKit,
   RemixBlueprint,
   RemixDefaults,
+  SupportChatMessage,
+  SupportThread,
   User,
 } from '../../shared/types';
 import { normalizeCrayoBaseUrl } from '../../shared/engine';
 import {
   appendActivity,
   appendCreditLedger,
+  appendNotification,
   ensureDefaultAdminAccount,
   getConfiguredAdminEmail,
   getConfiguredAdminEmails,
   getDbSnapshot,
   mutateDb,
+  resolveEffectivePlanTier,
   seedStarterWorkspaceForUser,
   toPublicUser,
+  touchUserActivity,
 } from '../db';
 import {
   decryptSecret,
@@ -24,6 +29,7 @@ import {
   maskSecret,
   signSessionToken,
   verifyPassword,
+  verifySessionToken,
 } from '../vault';
 import {
   getEnvContentRewardsCookie,
@@ -38,6 +44,231 @@ import {
 export const authRouter = Router();
 export const settingsRouter = Router();
 export const userRouter = Router();
+export const supportRouter = Router();
+
+function extractEmailFromRequest(req: { headers?: { authorization?: string }; query?: Record<string, unknown> }): string | null {
+  const authHeader = req.headers?.authorization || '';
+  const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (bearer) {
+    try {
+      const payload = verifySessionToken(bearer);
+      if (payload?.email) return payload.email.toLowerCase().trim();
+      if (payload?.userId) {
+        const db = getDbSnapshot();
+        const user = db.users.find((u) => u.id === payload.userId);
+        if (user?.email) return user.email.toLowerCase().trim();
+      }
+    } catch {
+      // ignore
+    }
+  }
+  const queryEmail = typeof req.query?.email === 'string' ? req.query.email.trim().toLowerCase() : '';
+  if (queryEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(queryEmail)) {
+    return queryEmail;
+  }
+  return null;
+}
+
+supportRouter.get('/my-thread', async (req, res) => {
+  const email = extractEmailFromRequest(req);
+  if (!email) {
+    res.json({ thread: null });
+    return;
+  }
+  const db = getDbSnapshot();
+  const thread = (db.supportThreads || []).find((t) => t.userEmail.toLowerCase() === email);
+  if (!thread) {
+    res.json({ thread: null });
+    return;
+  }
+  if (thread.unreadByUser) {
+    await mutateDb((dbDraft) => {
+      const target = (dbDraft.supportThreads || []).find((t) => t.id === thread.id);
+      if (target) {
+        target.unreadByUser = false;
+      }
+    });
+    thread.unreadByUser = false;
+  }
+  res.json({ thread });
+});
+
+supportRouter.post('/messages', async (req, res) => {
+  const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
+    email?: unknown;
+    category?: unknown;
+    text?: unknown;
+    name?: unknown;
+  };
+
+  let email = extractEmailFromRequest(req);
+  if (!email && typeof body.email === 'string') {
+    email = body.email.trim().toLowerCase();
+  }
+  const text = typeof body.text === 'string' ? body.text.trim() : '';
+  const category =
+    typeof body.category === 'string' && body.category.trim()
+      ? body.category.trim()
+      : 'Feature Request';
+  const name = typeof body.name === 'string' ? body.name.trim() : undefined;
+
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    res.status(400).json({ error: 'A valid email address is required.' });
+    return;
+  }
+  if (!text) {
+    res.status(400).json({ error: 'Message text cannot be empty.' });
+    return;
+  }
+
+  try {
+    const updatedThread = await mutateDb((db) => {
+      if (!Array.isArray(db.supportThreads)) db.supportThreads = [];
+      const user = db.users.find((u) => u.email.toLowerCase() === email);
+      let thread = db.supportThreads.find((t) => t.userEmail.toLowerCase() === email);
+      const newMsg: SupportChatMessage = {
+        id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        sender: 'user',
+        text: text.slice(0, 2000),
+        createdAt: new Date().toISOString(),
+      };
+
+      if (!thread) {
+        thread = {
+          id: `th_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          userEmail: email!,
+          userName: name || user?.name || user?.handle || undefined,
+          category,
+          status: 'open',
+          unreadByAdmin: true,
+          unreadByUser: false,
+          updatedAt: new Date().toISOString(),
+          messages: [newMsg],
+        };
+        db.supportThreads.unshift(thread);
+      } else {
+        thread.messages.push(newMsg);
+        thread.unreadByAdmin = true;
+        thread.unreadByUser = false;
+        thread.status = 'open';
+        thread.updatedAt = new Date().toISOString();
+        if (category && category !== 'Feature Request') {
+          thread.category = category;
+        }
+        if (name && !thread.userName) {
+          thread.userName = name;
+        }
+      }
+
+      if (user) {
+        appendActivity(db, {
+          userId: user.id,
+          type: 'admin_adjustment',
+          title: `Support Message Sent (${thread.category})`,
+          detail: `User message: "${text.slice(0, 60)}..."`,
+          creditsDelta: 0,
+        });
+      }
+
+      return thread;
+    });
+
+    res.status(201).json({ thread: updatedThread });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Unable to send message.',
+    });
+  }
+});
+
+const handleTicketSubmit = async (req: any, res: any) => {
+  const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
+    email?: unknown;
+    category?: unknown;
+    message?: unknown;
+  };
+  const email = String(body.email || '').trim().toLowerCase();
+  const category = String(body.category || 'Feature Request').trim() as any;
+  const message = String(body.message || '').trim().slice(0, 1000);
+
+  if (!email || !message) {
+    res.status(400).json({ error: 'Email and message are required.' });
+    return;
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    res.status(400).json({ error: 'Enter a valid email address.' });
+    return;
+  }
+
+  try {
+    const result = await mutateDb((db) => {
+      if (!Array.isArray(db.supportTickets)) db.supportTickets = [];
+      if (!Array.isArray(db.supportThreads)) db.supportThreads = [];
+      const user = db.users.find((u) => u.email.toLowerCase() === email);
+      const newTicket = {
+        id: `tkt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        userId: user?.id,
+        email,
+        category: ['Billing & Whop', 'Campaign URL Issue', 'Account Access', 'Feature Request'].includes(category)
+          ? category
+          : 'Feature Request',
+        message,
+        status: 'open' as const,
+        createdAt: new Date().toISOString(),
+      };
+      db.supportTickets.unshift(newTicket);
+
+      // Also ensure support thread is created/appended
+      let thread = db.supportThreads.find((t) => t.userEmail.toLowerCase() === email);
+      const newMsg: SupportChatMessage = {
+        id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        sender: 'user',
+        text: message,
+        createdAt: new Date().toISOString(),
+      };
+      if (!thread) {
+        thread = {
+          id: `th_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          userEmail: email,
+          userName: user?.name || user?.handle || undefined,
+          category: newTicket.category,
+          status: 'open',
+          unreadByAdmin: true,
+          unreadByUser: false,
+          updatedAt: new Date().toISOString(),
+          messages: [newMsg],
+        };
+        db.supportThreads.unshift(thread);
+      } else {
+        thread.messages.push(newMsg);
+        thread.unreadByAdmin = true;
+        thread.unreadByUser = false;
+        thread.status = 'open';
+        thread.updatedAt = new Date().toISOString();
+      }
+
+      if (user) {
+        appendActivity(db, {
+          userId: user.id,
+          type: 'admin_adjustment',
+          title: `Support Ticket Submitted (${newTicket.category})`,
+          detail: `Ticket sent to admin inbox: "${message.slice(0, 60)}..."`,
+          creditsDelta: 0,
+        });
+      }
+      return { ticket: newTicket, thread };
+    });
+
+    res.status(201).json({ success: true, ticket: result.ticket, thread: result.thread });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Unable to submit support ticket.',
+    });
+  }
+};
+
+supportRouter.post('/', handleTicketSubmit);
+supportRouter.post('/tickets', handleTicketSubmit);
 
 function buildAuthSuccessPayload(user: User): {
   token: string;
@@ -118,14 +349,20 @@ authRouter.post('/register', async (req, res) => {
             appendActivity(db, {
               userId: referrer.id,
               type: 'admin_adjustment',
-              title: 'Free Pro Unlocked via Referrals! 👑',
-              detail: `Reached ${referrer.referredCount} successful clipper referrals. Upgraded to Pro + 50 bonus credits!`,
+              title: 'Free Pro Unlocked via Referrals',
+              detail: `Reached ${referrer.referredCount} successful clipper referrals. Upgraded to Pro + 50 bonus credits.`,
               creditsDelta: 50,
             });
             appendCreditLedger(db, {
               userId: referrer.id,
               delta: 50,
               reason: 'Viral Referral Reward: Free Pro Upgrade',
+            });
+            appendNotification(db, {
+              userId: referrer.id,
+              type: 'referral_reward',
+              title: 'Free Pro Unlocked via Referrals',
+              message: `3 clippers joined with your referral link — enjoy Clipfy Pro + 50 bonus credits.`,
             });
           }
         }
@@ -158,6 +395,7 @@ authRouter.post('/register', async (req, res) => {
         channelKits: [],
         remixBlueprints: [],
         createdAt: new Date().toISOString(),
+        lastActiveAt: new Date().toISOString(),
       };
       db.users.push(newUser);
       seedStarterWorkspaceForUser(db, newUser.id);
@@ -185,6 +423,52 @@ authRouter.post('/register', async (req, res) => {
     res
       .status(400)
       .json({ error: err instanceof Error ? err.message : 'Registration failed.' });
+  }
+});
+
+authRouter.post('/reset-password', async (req, res) => {
+  const { email, newPassword } = (req.body || {}) as {
+    email?: unknown;
+    newPassword?: unknown;
+  };
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const password = String(newPassword || '');
+
+  if (!cleanEmail || !password) {
+    res.status(400).json({ error: 'Email and new password are required.' });
+    return;
+  }
+  if (password.length < 6) {
+    res.status(400).json({ error: 'New password must be at least 6 characters.' });
+    return;
+  }
+
+  try {
+    const updated = await mutateDb((db) => {
+      const user = db.users.find((u) => u.email.toLowerCase() === cleanEmail);
+      if (!user) {
+        throw new Error('No account found with this email address.');
+      }
+      user.passwordHash = hashPassword(password);
+      appendActivity(db, {
+        userId: user.id,
+        type: 'admin_adjustment',
+        title: 'Account Password Reset',
+        detail: `Password reset successfully via recovery flow for ${user.email}.`,
+        creditsDelta: 0,
+      });
+      return user;
+    });
+
+    res.json({
+      success: true,
+      message: 'Password reset successfully. Sign in with your new password.',
+      user: toPublicUser(updated),
+    });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Password reset failed.',
+    });
   }
 });
 
@@ -226,7 +510,12 @@ authRouter.post('/login', async (req, res) => {
       return;
     }
 
-    res.json(buildAuthSuccessPayload(user));
+    const updatedUser = await mutateDb((draftDb) => {
+      touchUserActivity(draftDb, user!.id);
+      return draftDb.users.find((u) => u.id === user!.id) || user!;
+    });
+
+    res.json(buildAuthSuccessPayload(updatedUser));
   } catch (err) {
     res
       .status(500)
@@ -399,6 +688,156 @@ userRouter.get('/billing-history', (req: AuthedRequest, res) => {
     res.json({ receipts });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to load billing history.' });
+  }
+});
+
+userRouter.get('/notifications', (req: AuthedRequest, res) => {
+  const db = getDbSnapshot();
+  const list = (db.notifications || [])
+    .filter((n) => n.userId === req.user!.id)
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+    .slice(0, 40);
+  const unreadCount = list.filter((n) => !n.read).length;
+  res.json({ notifications: list, unreadCount });
+});
+
+userRouter.post('/notifications/read', async (req: AuthedRequest, res) => {
+  const { notificationId, markAll } = (req.body || {}) as {
+    notificationId?: string;
+    markAll?: boolean;
+  };
+  const result = await mutateDb((db) => {
+    if (!Array.isArray(db.notifications)) db.notifications = [];
+    for (const n of db.notifications) {
+      if (n.userId !== req.user!.id) continue;
+      if (markAll || (notificationId && n.id === notificationId)) {
+        n.read = true;
+      }
+    }
+    const list = db.notifications
+      .filter((n) => n.userId === req.user!.id)
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+      .slice(0, 40);
+    const unreadCount = list.filter((n) => !n.read).length;
+    return { notifications: list, unreadCount };
+  });
+  res.json(result);
+});
+
+userRouter.post('/agency-seats', async (req: AuthedRequest, res) => {
+  const rawEmail = String((req.body as { email?: unknown })?.email || '')
+    .trim()
+    .toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)) {
+    res.status(400).json({ error: 'Enter a valid teammate email address.' });
+    return;
+  }
+
+  try {
+    const updated = await mutateDb((db) => {
+      const owner = db.users.find((u) => u.id === req.user!.id);
+      if (!owner) throw new Error('User not found.');
+      if (owner.planTier !== 'agency') {
+        throw new Error('Agency plan ($29/mo) is required to manage team seats.');
+      }
+      if (rawEmail === owner.email.toLowerCase()) {
+        throw new Error('You already occupy the Agency owner seat (Seat 1 of 5).');
+      }
+      const current = Array.isArray(owner.agencyTeamEmails)
+        ? owner.agencyTeamEmails.map((e) => e.trim().toLowerCase())
+        : [];
+      if (current.includes(rawEmail)) {
+        throw new Error('This teammate email already has a seat on your Agency team.');
+      }
+      if (current.length >= 4) {
+        throw new Error('All 5 Agency seats (1 owner + 4 teammates) are currently filled.');
+      }
+
+      owner.agencyTeamEmails = [...current, rawEmail];
+
+      const teammate = db.users.find((u) => u.email.toLowerCase() === rawEmail);
+      if (teammate) {
+        appendNotification(db, {
+          userId: teammate.id,
+          type: 'team_seat',
+          title: 'Agency Team Pro Access Granted',
+          message: `${owner.email} added your account to their Clipfy Agency team — full Pro access is active.`,
+        });
+      }
+
+      appendActivity(db, {
+        userId: owner.id,
+        type: 'admin_adjustment',
+        title: `Added Agency Team Seat (${rawEmail})`,
+        detail: `Team seats used: ${owner.agencyTeamEmails.length + 1}/5.`,
+        creditsDelta: 0,
+      });
+
+      return { owner, publicUser: toPublicUser(owner, db) };
+    });
+
+    res.status(201).json({
+      user: updated.publicUser,
+      agencyTeamEmails: updated.owner.agencyTeamEmails || [],
+    });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Unable to add Agency seat.',
+    });
+  }
+});
+
+userRouter.delete('/agency-seats', async (req: AuthedRequest, res) => {
+  const rawEmail = String(
+    (req.body as { email?: unknown })?.email || req.query.email || ''
+  )
+    .trim()
+    .toLowerCase();
+  if (!rawEmail) {
+    res.status(400).json({ error: 'Teammate email is required.' });
+    return;
+  }
+
+  try {
+    const updated = await mutateDb((db) => {
+      const owner = db.users.find((u) => u.id === req.user!.id);
+      if (!owner) throw new Error('User not found.');
+      const current = Array.isArray(owner.agencyTeamEmails)
+        ? owner.agencyTeamEmails
+        : [];
+      owner.agencyTeamEmails = current.filter(
+        (e) => e.trim().toLowerCase() !== rawEmail
+      );
+
+      const teammate = db.users.find((u) => u.email.toLowerCase() === rawEmail);
+      if (teammate) {
+        appendNotification(db, {
+          userId: teammate.id,
+          type: 'team_seat',
+          title: 'Agency Team Seat Removed',
+          message: `Your inherited Pro seat from ${owner.email} was removed.`,
+        });
+      }
+
+      appendActivity(db, {
+        userId: owner.id,
+        type: 'admin_adjustment',
+        title: `Removed Agency Team Seat (${rawEmail})`,
+        detail: `Team seats used: ${owner.agencyTeamEmails.length + 1}/5.`,
+        creditsDelta: 0,
+      });
+
+      return { owner, publicUser: toPublicUser(owner, db) };
+    });
+
+    res.json({
+      user: updated.publicUser,
+      agencyTeamEmails: updated.owner.agencyTeamEmails || [],
+    });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Unable to remove Agency seat.',
+    });
   }
 });
 
@@ -842,7 +1281,7 @@ settingsRouter.post('/checkout', async (req: AuthedRequest, res) => {
       appendActivity(db, {
         userId: u.id,
         type: 'admin_adjustment',
-        title: 'Clipfy Pro Subscription Activated 👑',
+        title: 'Clipfy Pro Subscription Activated',
         detail: `Upgraded to Pro (${billingCycle || 'monthly'} plan, promo: ${promoCode || 'none'}). Granted +100 bonus credits.`,
         creditsDelta: 100,
       });
@@ -857,7 +1296,7 @@ settingsRouter.post('/checkout', async (req: AuthedRequest, res) => {
     res.json({
       success: true,
       user: toPublicUser(updated),
-      message: 'Welcome to Clipfy Pro! All Pro features unlocked 🎉',
+      message: 'Welcome to Clipfy Pro! All Pro features unlocked.',
     });
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : 'Checkout failed.' });
@@ -877,7 +1316,7 @@ settingsRouter.get('/leaderboard', (_req, res) => {
         return {
           id: u.id,
           name: u.name || u.email.split('@')[0],
-          planTier: u.planTier || 'free',
+          planTier: resolveEffectivePlanTier(db, u).planTier,
           totalViews,
           estimatedEarnings,
           clipsCount,
@@ -888,11 +1327,11 @@ settingsRouter.get('/leaderboard', (_req, res) => {
       .slice(0, 25);
 
     const defaultBenchmarks = [
-      { id: 'b1', name: 'Mert Clips 🔥', planTier: 'pro' as const, totalViews: 1420500, estimatedEarnings: 2130.75, clipsCount: 38, referredCount: 12 },
-      { id: 'b2', name: 'Sarah Viral 🚀', planTier: 'pro' as const, totalViews: 980200, estimatedEarnings: 1470.30, clipsCount: 29, referredCount: 8 },
-      { id: 'b3', name: 'Alex TikToks ⚡', planTier: 'pro' as const, totalViews: 745000, estimatedEarnings: 1117.50, clipsCount: 24, referredCount: 5 },
-      { id: 'b4', name: 'Jordan Reels 💎', planTier: 'free' as const, totalViews: 412000, estimatedEarnings: 618.00, clipsCount: 17, referredCount: 2 },
-      { id: 'b5', name: 'Chloe Shorts 👑', planTier: 'pro' as const, totalViews: 329000, estimatedEarnings: 493.50, clipsCount: 14, referredCount: 3 },
+      { id: 'b1', name: 'Mert Clips', planTier: 'pro' as const, totalViews: 1420500, estimatedEarnings: 2130.75, clipsCount: 38, referredCount: 12 },
+      { id: 'b2', name: 'Sarah Viral', planTier: 'pro' as const, totalViews: 980200, estimatedEarnings: 1470.30, clipsCount: 29, referredCount: 8 },
+      { id: 'b3', name: 'Alex TikToks', planTier: 'pro' as const, totalViews: 745000, estimatedEarnings: 1117.50, clipsCount: 24, referredCount: 5 },
+      { id: 'b4', name: 'Jordan Reels', planTier: 'free' as const, totalViews: 412000, estimatedEarnings: 618.00, clipsCount: 17, referredCount: 2 },
+      { id: 'b5', name: 'Chloe Shorts', planTier: 'pro' as const, totalViews: 329000, estimatedEarnings: 493.50, clipsCount: 14, referredCount: 3 },
     ];
 
     const combined = [...clippers, ...defaultBenchmarks].slice(0, 20);

@@ -6,7 +6,11 @@ import type {
   AdminOverview,
   BotSessionEntry,
   FeaturedCampaignItem,
+  HighIntentFreeUser,
+  PromoCode,
   RemixJob,
+  SupportChatMessage,
+  SupportThread,
   User,
 } from '../../shared/types';
 import {
@@ -18,10 +22,14 @@ import {
 import {
   appendActivity,
   appendCreditLedger,
+  appendNotification,
   DEFAULT_REMIX_DEFAULTS,
   getDbSnapshot,
   getStorageMode,
   mutateDb,
+  notifyWatchersOfLowBudget,
+  resolveEffectivePlanTier,
+  sortPublicAuditFeed,
   toPublicBotSession,
   toPublicUser,
   UPLOADS_DIR,
@@ -49,6 +57,9 @@ import {
 import {
   buildDeduplicatedRadarList,
   clearUserResearchCooldown,
+  executeCampaignPipeline,
+  findFreshCachedCampaignForSlug,
+  serveCachedCampaignToUser,
 } from './campaignsAndCopilot';
 
 export const remixRouter = Router();
@@ -568,7 +579,12 @@ function buildAdminSystemStatus(db: ReturnType<typeof getDbSnapshot>) {
   const yt = decryptSecret(db.systemConfig.youtubeApiKeyEncrypted);
   const apify = decryptSecret(db.systemConfig.apifyApiTokenEncrypted);
   const gemini = decryptSecret(db.systemConfig.geminiApiKeyEncrypted);
+  const whopSecret = decryptSecret(db.systemConfig.whopWebhookSecretEncrypted);
   const clips = Array.isArray(db.publishedClips) ? db.publishedClips : [];
+  const cacheHitsSaved = Math.max(
+    Number(db.cacheHitsSaved ?? 0) || 0,
+    Number(db.systemConfig.telemetry?.cacheHits ?? 0) || 0
+  );
 
   return {
     hasYoutubeKey: Boolean(yt || process.env.YOUTUBE_API_KEY),
@@ -596,16 +612,39 @@ function buildAdminSystemStatus(db: ReturnType<typeof getDbSnapshot>) {
       : undefined,
     apifyMp4ActorId:
       db.systemConfig.apifyMp4ActorId || 'apify~social-media-video-downloader',
+    whopMonthlyCheckoutUrl:
+      db.systemConfig.whopMonthlyCheckoutUrl ||
+      process.env.WHOP_MONTHLY_CHECKOUT_URL ||
+      '',
+    whopYearlyCheckoutUrl:
+      db.systemConfig.whopYearlyCheckoutUrl ||
+      process.env.WHOP_YEARLY_CHECKOUT_URL ||
+      '',
+    whopAgencyCheckoutUrl:
+      db.systemConfig.whopAgencyCheckoutUrl ||
+      process.env.WHOP_AGENCY_CHECKOUT_URL ||
+      '',
+    hasWhopWebhookSecret: Boolean(whopSecret || process.env.WHOP_WEBHOOK_SECRET),
+    whopWebhookSecretMasked: whopSecret
+      ? maskSecret(whopSecret)
+      : process.env.WHOP_WEBHOOK_SECRET
+      ? 'env-configured'
+      : undefined,
+    whopWebhookLogs: (db.systemConfig.whopWebhookLogs || []).slice(0, 15),
+    cacheHitsSaved,
     botStatus: db.systemConfig.botStatus,
     botStatusMessage: db.systemConfig.botStatusMessage,
     botCookieSummary: db.systemConfig.botCookieSummary,
     auto_join_enabled: db.systemConfig.auto_join_enabled,
     lastBotJoinAt: db.systemConfig.lastBotJoinAt,
     researchCooldownSeconds: db.systemConfig.researchCooldownSeconds ?? 15,
-    telemetry: db.systemConfig.telemetry || {
-      geminiCalls: 0,
-      crayoJobs: 0,
-      cacheHits: 0,
+    telemetry: {
+      ...(db.systemConfig.telemetry || {
+        geminiCalls: 0,
+        crayoJobs: 0,
+        cacheHits: 0,
+      }),
+      cacheHits: cacheHitsSaved,
     },
     storageMode: getStorageMode(),
     hasEnvContentRewardsCookie: Boolean(getEnvContentRewardsCookie()),
@@ -623,6 +662,61 @@ function buildAdminSystemStatus(db: ReturnType<typeof getDbSnapshot>) {
   };
 }
 
+export function buildHighIntentFreeUsers(
+  db: ReturnType<typeof getDbSnapshot>,
+  nowMs = Date.now()
+): HighIntentFreeUser[] {
+  const todayPrefix = new Date(nowMs).toISOString().slice(0, 10);
+  const dailyScansByUser = new Map<string, number>();
+  for (const act of db.activities || []) {
+    if (act.type === 'video_scan' && act.createdAt?.startsWith(todayPrefix)) {
+      dailyScansByUser.set(act.userId, (dailyScansByUser.get(act.userId) || 0) + 1);
+    }
+  }
+
+  const campaignCounts = new Map<string, number>();
+  for (const camp of db.campaigns || []) {
+    campaignCounts.set(camp.userId, (campaignCounts.get(camp.userId) || 0) + 1);
+  }
+
+  return (db.users || [])
+    .filter((u) => {
+      if (u.is_admin || u.suspended) return false;
+      const tier = resolveEffectivePlanTier(db, u, nowMs);
+      if (tier.ownPlanTier !== 'free') return false;
+      const analyzedCount = Math.max(
+        u.campaignsAnalyzedCount || 0,
+        campaignCounts.get(u.id) || 0
+      );
+      const dailyScansToday = dailyScansByUser.get(u.id) || 0;
+      const hasTrialActive =
+        Boolean(u.proTrialExpiresAt) &&
+        Date.parse(u.proTrialExpiresAt!) > nowMs;
+      return analyzedCount >= 2 || dailyScansToday >= 2 || hasTrialActive;
+    })
+    .map((u) => {
+      const analyzedCount = Math.max(
+        u.campaignsAnalyzedCount || 0,
+        campaignCounts.get(u.id) || 0
+      );
+      const dailyScansToday = dailyScansByUser.get(u.id) || 0;
+      return {
+        id: u.id,
+        email: u.email,
+        name: u.name,
+        campaignsAnalyzedCount: analyzedCount,
+        lastActiveAt: u.lastActiveAt || u.createdAt,
+        hitDailyQuota: dailyScansToday >= 2 || analyzedCount >= 2,
+        proTrialExpiresAt: u.proTrialExpiresAt,
+      };
+    })
+    .sort((a, b) => {
+      const countDiff = b.campaignsAnalyzedCount - a.campaignsAnalyzedCount;
+      if (countDiff !== 0) return countDiff;
+      return Date.parse(b.lastActiveAt) - Date.parse(a.lastActiveAt);
+    });
+}
+
 adminRouter.get('/overview', requireModeratorOrAdmin, (_req, res) => {
   const db = getDbSnapshot();
   const userLookup = new Map(db.users.map((u) => [u.id, u]));
@@ -633,6 +727,7 @@ adminRouter.get('/overview', requireModeratorOrAdmin, (_req, res) => {
     botPool: (db.systemConfig.botPool || []).map(toPublicBotSession),
     cachedCampaigns: buildDeduplicatedRadarList(db),
     featuredCampaigns: db.systemConfig.featuredCampaigns || [],
+    publicAuditFeed: sortPublicAuditFeed(db.publicAuditFeed || []),
     announcement: db.systemConfig.announcement ?? null,
     totalCampaigns: db.campaigns.length,
     totalRemixJobs: db.remixJobs.length,
@@ -653,6 +748,19 @@ adminRouter.get('/overview', requireModeratorOrAdmin, (_req, res) => {
       };
     }),
     publishedClips: (db.publishedClips || []).slice(0, 50),
+    highIntentFreeUsers: buildHighIntentFreeUsers(db),
+    promoCodes: [...(db.promoCodes || [])].sort(
+      (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)
+    ),
+    supportTickets: [...(db.supportTickets || [])].sort(
+      (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)
+    ),
+    supportThreads: [...(db.supportThreads || [])].sort((a, b) => {
+      if (a.unreadByAdmin !== b.unreadByAdmin) {
+        return a.unreadByAdmin ? -1 : 1;
+      }
+      return Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
+    }),
   };
   res.json(overview);
 });
@@ -917,12 +1025,20 @@ adminRouter.put('/integrations', requireAdmin, async (req: AuthedRequest, res) =
     geminiApiKey,
     apifyMp4ActorId,
     researchCooldownSeconds,
+    whopMonthlyCheckoutUrl,
+    whopYearlyCheckoutUrl,
+    whopAgencyCheckoutUrl,
+    whopWebhookSecret,
   } = req.body as {
     youtubeApiKey?: string;
     apifyApiToken?: string;
     geminiApiKey?: string;
     apifyMp4ActorId?: string;
     researchCooldownSeconds?: number;
+    whopMonthlyCheckoutUrl?: string;
+    whopYearlyCheckoutUrl?: string;
+    whopAgencyCheckoutUrl?: string;
+    whopWebhookSecret?: string;
   };
 
   let normalizedActorId: string | undefined;
@@ -935,6 +1051,33 @@ adminRouter.put('/integrations', requireAdmin, async (req: AuthedRequest, res) =
       });
       return;
     }
+  }
+
+  const normalizeOptionalUrl = (val: unknown, label: string): string | undefined => {
+    if (typeof val !== 'string') return undefined;
+    const trimmed = val.trim();
+    if (!trimmed) return '';
+    try {
+      const u = new URL(trimmed);
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+        throw new Error('Invalid protocol');
+      }
+      return u.toString();
+    } catch {
+      throw new Error(`${label} must be a valid https:// URL.`);
+    }
+  };
+
+  let nextMonthlyUrl: string | undefined;
+  let nextYearlyUrl: string | undefined;
+  let nextAgencyUrl: string | undefined;
+  try {
+    nextMonthlyUrl = normalizeOptionalUrl(whopMonthlyCheckoutUrl, 'Whop Monthly Checkout URL');
+    nextYearlyUrl = normalizeOptionalUrl(whopYearlyCheckoutUrl, 'Whop Yearly Checkout URL');
+    nextAgencyUrl = normalizeOptionalUrl(whopAgencyCheckoutUrl, 'Whop Agency Checkout URL');
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid Whop URL.' });
+    return;
   }
 
   await mutateDb((db) => {
@@ -954,6 +1097,20 @@ adminRouter.put('/integrations', requireAdmin, async (req: AuthedRequest, res) =
     if (normalizedActorId) {
       db.systemConfig.apifyMp4ActorId = normalizedActorId;
     }
+    if (nextMonthlyUrl !== undefined) {
+      db.systemConfig.whopMonthlyCheckoutUrl = nextMonthlyUrl || undefined;
+    }
+    if (nextYearlyUrl !== undefined) {
+      db.systemConfig.whopYearlyCheckoutUrl = nextYearlyUrl || undefined;
+    }
+    if (nextAgencyUrl !== undefined) {
+      db.systemConfig.whopAgencyCheckoutUrl = nextAgencyUrl || undefined;
+    }
+    if (whopWebhookSecret?.trim()) {
+      db.systemConfig.whopWebhookSecretEncrypted = encryptSecret(
+        whopWebhookSecret.trim()
+      );
+    }
     if (
       typeof researchCooldownSeconds === 'number' &&
       Number.isFinite(researchCooldownSeconds)
@@ -966,8 +1123,8 @@ adminRouter.put('/integrations', requireAdmin, async (req: AuthedRequest, res) =
     appendActivity(db, {
       userId: req.user!.id,
       type: 'admin_adjustment',
-      title: 'Updated Platform API Integrations',
-      detail: 'Encrypted system integration keys updated in vault.',
+      title: 'Updated Platform API & Whop Integrations',
+      detail: 'Encrypted system integration keys and Whop billing configuration updated.',
       creditsDelta: 0,
     });
   });
@@ -1300,6 +1457,8 @@ adminRouter.post(
           camp.updatedAt = new Date().toISOString();
         }
 
+        notifyWatchersOfLowBudget(db, target);
+
         appendActivity(db, {
           userId: req.user!.id,
           type: 'admin_adjustment',
@@ -1328,7 +1487,7 @@ adminRouter.delete(
   requireAdmin,
   async (req: AuthedRequest, res) => {
     const provider = String(req.params.provider || '').toLowerCase();
-    if (!['youtube', 'apify', 'gemini', 'all'].includes(provider)) {
+    if (!['youtube', 'apify', 'gemini', 'whop', 'all'].includes(provider)) {
       res.status(400).json({ error: 'Invalid integration provider.' });
       return;
     }
@@ -1342,6 +1501,9 @@ adminRouter.delete(
       }
       if (provider === 'gemini' || provider === 'all') {
         delete db.systemConfig.geminiApiKeyEncrypted;
+      }
+      if (provider === 'whop' || provider === 'all') {
+        delete db.systemConfig.whopWebhookSecretEncrypted;
       }
       appendActivity(db, {
         userId: req.user!.id,
@@ -1408,6 +1570,9 @@ adminRouter.post('/cache/clear', requireAdmin, async (req: AuthedRequest, res) =
   const result = await mutateDb((db) => {
     const clearedVideoBuckets = Object.keys(db.topVideosBySlug || {}).length;
     db.topVideosBySlug = {};
+    db.hookStudioCache = {};
+    db.youtubeTimestampsCache = {};
+    db.folderInspectCache = {};
 
     let clearedCampaigns = 0;
     if (scope === 'all') {
@@ -1455,7 +1620,7 @@ adminRouter.patch('/users/:id/manage', requireAdmin, async (req: AuthedRequest, 
       const target = db.users.find((u) => u.id === req.params.id);
       if (!target) throw new Error('User not found.');
 
-      if (body.planTier === 'free' || body.planTier === 'pro') {
+      if (body.planTier === 'free' || body.planTier === 'pro' || body.planTier === 'agency') {
         target.planTier = body.planTier;
       }
 
@@ -1622,6 +1787,18 @@ adminRouter.post('/featured', requireAdmin, async (req: AuthedRequest, res) => {
     };
     db.systemConfig.featuredCampaigns.unshift(item);
 
+    for (const user of db.users || []) {
+      if (user.suspended) continue;
+      appendNotification(db, {
+        userId: user.id,
+        type: 'hot_campaign',
+        title: `New Hot Campaign Pinned: ${item.title}`,
+        message: `Admin pinned "${item.title}" (${item.cpmBadge} · ${item.tag}) — click to analyze & start clipping.`,
+        campaignUrl: item.url,
+        dedupeKey: `hot_${item.id}`,
+      });
+    }
+
     appendActivity(db, {
       userId: req.user!.id,
       type: 'admin_adjustment',
@@ -1718,3 +1895,491 @@ adminRouter.put('/announcement', requireAdmin, async (req: AuthedRequest, res) =
 
   res.json({ announcement });
 });
+
+// --- Admin Live Audit Feed & Showcase Routes ---
+adminRouter.post('/showcase-analyze', requireAdmin, async (req: AuthedRequest, res) => {
+  const { url, pinToTop = true, forceRefresh = false } = (req.body || {}) as {
+    url?: string;
+    pinToTop?: boolean;
+    forceRefresh?: boolean;
+  };
+
+  if (!url || !url.trim()) {
+    res.status(400).json({ error: 'Campaign URL is required.' });
+    return;
+  }
+
+  let crCampaignId: string;
+  let normalizedUrl: string;
+  try {
+    const parsed = normalizeContentRewardsUrl(url);
+    crCampaignId = parsed.crCampaignId;
+    normalizedUrl = parsed.normalizedUrl;
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Invalid contentrewards.com campaign URL.',
+    });
+    return;
+  }
+
+  const shouldPin = pinToTop !== false;
+  const campaignSlug = normalizeCampaignSlug(crCampaignId);
+
+  try {
+    const snap = getDbSnapshot();
+    const nowMs = Date.now();
+    let campaign;
+    let cached = false;
+
+    if (!forceRefresh) {
+      const freshCached = findFreshCachedCampaignForSlug(snap, campaignSlug, nowMs);
+      if (freshCached) {
+        cached = true;
+        campaign = await serveCachedCampaignToUser({
+          userId: req.user!.id,
+          campaignSlug,
+          freshCached,
+          auditFeedOptions: {
+            source: 'admin_showcase',
+            isFeatured: shouldPin,
+            hidden: false,
+          },
+        });
+      }
+    }
+
+    if (!campaign) {
+      const existingForUser = snap.campaigns.find(
+        (c) => c.userId === req.user!.id && c.crCampaignId === crCampaignId
+      );
+      const campaignId =
+        existingForUser?.id ||
+        `camp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+      campaign = await executeCampaignPipeline({
+        userId: req.user!.id,
+        campaignId,
+        rawUrl: normalizedUrl,
+        existingCampaign: existingForUser,
+        bypassCache: Boolean(forceRefresh),
+        auditFeedOptions: {
+          source: 'admin_showcase',
+          isFeatured: shouldPin,
+          hidden: false,
+        },
+      });
+    }
+
+    const updatedFeed = await mutateDb((db) => {
+      appendActivity(db, {
+        userId: req.user!.id,
+        type: 'admin_adjustment',
+        title: `Published Showcase Campaign (${campaign!.title})`,
+        detail: `${campaign!.url} published to live landing audit feed${shouldPin ? ' (pinned)' : ''}.`,
+        creditsDelta: 0,
+      });
+      return sortPublicAuditFeed(db.publicAuditFeed || []);
+    });
+
+    const feedItem =
+      updatedFeed.find((item) => item.campaignSlug === campaignSlug) || updatedFeed[0];
+
+    res.status(201).json({
+      campaign,
+      cached,
+      feedItem,
+      feed: updatedFeed,
+    });
+  } catch (err) {
+    res.status(400).json({
+      error:
+        err instanceof Error
+          ? err.message
+          : 'Unable to analyze and publish showcase campaign.',
+    });
+  }
+});
+
+adminRouter.patch('/audit-feed/:id', requireAdmin, async (req: AuthedRequest, res) => {
+  const { hidden, isFeatured } = (req.body || {}) as {
+    hidden?: unknown;
+    isFeatured?: unknown;
+  };
+
+  if (typeof hidden !== 'boolean' && typeof isFeatured !== 'boolean') {
+    res.status(400).json({ error: 'Provide hidden or isFeatured boolean.' });
+    return;
+  }
+
+  try {
+    const result = await mutateDb((db) => {
+      const list = db.publicAuditFeed || [];
+      const target = list.find((entry) => entry.id === req.params.id);
+      if (!target) {
+        throw new Error('Audit feed entry not found.');
+      }
+      if (typeof hidden === 'boolean') target.hidden = hidden;
+      if (typeof isFeatured === 'boolean') target.isFeatured = isFeatured;
+      db.publicAuditFeed = sortPublicAuditFeed(list);
+      return { item: target, feed: db.publicAuditFeed };
+    });
+    res.json(result);
+  } catch (err) {
+    res
+      .status(404)
+      .json({ error: err instanceof Error ? err.message : 'Audit feed entry not found.' });
+  }
+});
+
+adminRouter.delete('/audit-feed/:id', requireAdmin, async (req: AuthedRequest, res) => {
+  try {
+    const result = await mutateDb((db) => {
+      const list = db.publicAuditFeed || [];
+      const exists = list.some((entry) => entry.id === req.params.id);
+      if (!exists) {
+        throw new Error('Audit feed entry not found.');
+      }
+      db.publicAuditFeed = sortPublicAuditFeed(
+        list.filter((entry) => entry.id !== req.params.id)
+      );
+      return { deletedId: req.params.id, feed: db.publicAuditFeed };
+    });
+    res.json(result);
+  } catch (err) {
+    res
+      .status(404)
+      .json({ error: err instanceof Error ? err.message : 'Audit feed entry not found.' });
+  }
+});
+
+// --- High-Intent Lead 7-Day Trial Grant & Promo Code Manager ---
+adminRouter.post(
+  '/users/:id/grant-trial',
+  requireAdmin,
+  async (req: AuthedRequest, res) => {
+    try {
+      const nowMs = Date.now();
+      const expiresIso = new Date(nowMs + 7 * 24 * 60 * 60 * 1000).toISOString();
+
+      const result = await mutateDb((db) => {
+        const target = db.users.find((u) => u.id === req.params.id);
+        if (!target) throw new Error('User not found.');
+        target.proTrialExpiresAt = expiresIso;
+
+        appendActivity(db, {
+          userId: target.id,
+          type: 'admin_adjustment',
+          title: 'Granted 7-Day Clipfy Pro Trial',
+          detail: `Admin ${req.user!.email} activated a 7-day Pro trial for ${target.email} (expires ${expiresIso.slice(0, 10)}).`,
+          creditsDelta: 0,
+        });
+        appendNotification(db, {
+          userId: target.id,
+          type: 'plan_upgrade',
+          title: '7-Day Clipfy Pro Trial Activated',
+          message:
+            'Your account has been upgraded with a 7-day Clipfy Pro trial — full Viral Timestamp Finder, Rejection Shield, Folder Inspector, and Top-5 intelligence unlocked.',
+          dedupeKey: `trial_${target.id}_${expiresIso.slice(0, 10)}`,
+        });
+
+        return {
+          user: toPublicUser(target, db),
+          highIntentFreeUsers: buildHighIntentFreeUsers(db, nowMs),
+        };
+      });
+
+      res.json(result);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to grant Pro trial.';
+      res.status(msg === 'User not found.' ? 404 : 400).json({ error: msg });
+    }
+  }
+);
+
+adminRouter.post('/promo-codes', requireAdmin, async (req: AuthedRequest, res) => {
+  const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
+    code?: unknown;
+    discountPercent?: unknown;
+    maxUses?: unknown;
+    description?: unknown;
+  };
+
+  const normalizedCode =
+    typeof body.code === 'string' ? body.code.trim().toUpperCase() : '';
+  const discountPercent = Number(body.discountPercent);
+  const maxUses = Number(body.maxUses);
+  const description =
+    typeof body.description === 'string' ? body.description.trim().slice(0, 120) : '';
+
+  if (!/^[A-Z0-9_-]{3,24}$/.test(normalizedCode)) {
+    res.status(400).json({
+      error: 'Promo code must be 3–24 uppercase letters, numbers, dashes, or underscores.',
+    });
+    return;
+  }
+  if (!Number.isInteger(discountPercent) || discountPercent < 1 || discountPercent > 100) {
+    res.status(400).json({
+      error: 'Discount percentage must be a whole number between 1 and 100.',
+    });
+    return;
+  }
+  if (!Number.isInteger(maxUses) || maxUses < 1 || maxUses > 100000) {
+    res.status(400).json({
+      error: 'Max uses must be a whole number between 1 and 100,000.',
+    });
+    return;
+  }
+
+  try {
+    const result = await mutateDb((db) => {
+      if (!Array.isArray(db.promoCodes)) db.promoCodes = [];
+      if (db.promoCodes.some((p) => p.code.toUpperCase() === normalizedCode)) {
+        throw new Error(`Promo code "${normalizedCode}" already exists.`);
+      }
+      const created: PromoCode = {
+        code: normalizedCode,
+        discountPercent,
+        maxUses,
+        usedCount: 0,
+        active: true,
+        createdAt: new Date().toISOString(),
+      };
+      db.promoCodes.unshift(created);
+      appendActivity(db, {
+        userId: req.user!.id,
+        type: 'admin_adjustment',
+        title: `Created Promo Code ${created.code}`,
+        detail: `${created.discountPercent}% discount, limit ${created.maxUses} redemptions.`,
+        creditsDelta: 0,
+      });
+      return { promoCode: created, promoCodes: db.promoCodes };
+    });
+
+    res.status(201).json(result);
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Unable to create promo code.',
+    });
+  }
+});
+
+adminRouter.patch('/promo-codes/:code', requireAdmin, async (req: AuthedRequest, res) => {
+  const normalizedCode = String(req.params.code || '').trim().toUpperCase();
+  const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
+    active?: unknown;
+    discountPercent?: unknown;
+    maxUses?: unknown;
+  };
+
+  try {
+    const result = await mutateDb((db) => {
+      if (!Array.isArray(db.promoCodes)) db.promoCodes = [];
+      const target = db.promoCodes.find((p) => p.code.toUpperCase() === normalizedCode);
+      if (!target) throw new Error('Promo code not found.');
+
+      if (typeof body.active === 'boolean') {
+        target.active = body.active;
+      } else if (body.discountPercent === undefined && body.maxUses === undefined) {
+        target.active = !target.active;
+      }
+
+      if (body.discountPercent !== undefined) {
+        const pct = Number(body.discountPercent);
+        if (!Number.isInteger(pct) || pct < 1 || pct > 100) {
+          throw new Error('Discount percentage must be an integer between 1 and 100.');
+        }
+        target.discountPercent = pct;
+      }
+
+      if (body.maxUses !== undefined) {
+        const limit = Number(body.maxUses);
+        if (!Number.isInteger(limit) || limit < 1 || limit > 100000) {
+          throw new Error('Max uses must be an integer between 1 and 100,000.');
+        }
+        target.maxUses = limit;
+      }
+
+      appendActivity(db, {
+        userId: req.user!.id,
+        type: 'admin_adjustment',
+        title: `${target.active ? 'Activated' : 'Paused'} Promo Code ${target.code}`,
+        detail: `${target.discountPercent}% off (${target.usedCount}/${target.maxUses} used).`,
+        creditsDelta: 0,
+      });
+
+      return { promoCode: target, promoCodes: db.promoCodes };
+    });
+
+    res.json(result);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Unable to update promo code.';
+    res.status(msg === 'Promo code not found.' ? 404 : 400).json({ error: msg });
+  }
+});
+
+adminRouter.delete('/promo-codes/:code', requireAdmin, async (req: AuthedRequest, res) => {
+  const normalizedCode = String(req.params.code || '').trim().toUpperCase();
+  try {
+    const result = await mutateDb((db) => {
+      if (!Array.isArray(db.promoCodes)) db.promoCodes = [];
+      const exists = db.promoCodes.some((p) => p.code.toUpperCase() === normalizedCode);
+      if (!exists) throw new Error('Promo code not found.');
+      db.promoCodes = db.promoCodes.filter((p) => p.code.toUpperCase() !== normalizedCode);
+      appendActivity(db, {
+        userId: req.user!.id,
+        type: 'admin_adjustment',
+        title: `Deleted Promo Code ${normalizedCode}`,
+        detail: 'Promo code was removed by admin.',
+        creditsDelta: 0,
+      });
+      return { deletedCode: normalizedCode, promoCodes: db.promoCodes };
+    });
+    res.json(result);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Unable to delete promo code.';
+    res.status(msg === 'Promo code not found.' ? 404 : 400).json({ error: msg });
+  }
+});
+
+adminRouter.patch('/support-tickets/:id', requireModeratorOrAdmin, async (req: AuthedRequest, res) => {
+  const { status, adminNote } = (req.body || {}) as {
+    status?: unknown;
+    adminNote?: unknown;
+  };
+  try {
+    const result = await mutateDb((db) => {
+      if (!Array.isArray(db.supportTickets)) db.supportTickets = [];
+      const ticket = db.supportTickets.find((t) => t.id === req.params.id);
+      if (!ticket) throw new Error('Support ticket not found.');
+      if (status === 'open' || status === 'resolved') {
+        ticket.status = status;
+      } else {
+        ticket.status = ticket.status === 'open' ? 'resolved' : 'open';
+      }
+      if (typeof adminNote === 'string') {
+        ticket.adminNote = adminNote.trim() || undefined;
+      }
+      return { ticket, supportTickets: db.supportTickets };
+    });
+    res.json(result);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Unable to update ticket.';
+    res.status(msg === 'Support ticket not found.' ? 404 : 400).json({ error: msg });
+  }
+});
+
+adminRouter.delete('/support-tickets/:id', requireAdmin, async (req: AuthedRequest, res) => {
+  try {
+    const result = await mutateDb((db) => {
+      if (!Array.isArray(db.supportTickets)) db.supportTickets = [];
+      const exists = db.supportTickets.some((t) => t.id === req.params.id);
+      if (!exists) throw new Error('Support ticket not found.');
+      db.supportTickets = db.supportTickets.filter((t) => t.id !== req.params.id);
+      return { deletedId: req.params.id, supportTickets: db.supportTickets };
+    });
+    res.json(result);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Unable to delete ticket.';
+    res.status(msg === 'Support ticket not found.' ? 404 : 400).json({ error: msg });
+  }
+});
+
+adminRouter.get('/support-threads', requireModeratorOrAdmin, (_req: AuthedRequest, res) => {
+  const db = getDbSnapshot();
+  const sorted = [...(db.supportThreads || [])].sort((a, b) => {
+    if (a.unreadByAdmin !== b.unreadByAdmin) {
+      return a.unreadByAdmin ? -1 : 1;
+    }
+    return Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
+  });
+  res.json({ threads: sorted });
+});
+
+adminRouter.post('/support-threads/:id/reply', requireModeratorOrAdmin, async (req: AuthedRequest, res) => {
+  const { text } = (req.body || {}) as { text?: unknown };
+  const cleanText = typeof text === 'string' ? text.trim().slice(0, 3000) : '';
+  if (!cleanText) {
+    res.status(400).json({ error: 'Reply text cannot be empty.' });
+    return;
+  }
+
+  try {
+    const result = await mutateDb((db) => {
+      if (!Array.isArray(db.supportThreads)) db.supportThreads = [];
+      const thread = db.supportThreads.find((t) => t.id === req.params.id);
+      if (!thread) throw new Error('Support thread not found.');
+
+      const replyMsg: SupportChatMessage = {
+        id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        sender: 'admin',
+        text: cleanText,
+        createdAt: new Date().toISOString(),
+      };
+
+      thread.messages.push(replyMsg);
+      thread.unreadByAdmin = false;
+      thread.unreadByUser = true;
+      thread.updatedAt = new Date().toISOString();
+
+      return { thread, threads: db.supportThreads };
+    });
+
+    res.status(201).json(result);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Unable to send reply.';
+    res.status(msg === 'Support thread not found.' ? 404 : 400).json({ error: msg });
+  }
+});
+
+adminRouter.patch('/support-threads/:id/status', requireModeratorOrAdmin, async (req: AuthedRequest, res) => {
+  const { status, markRead } = (req.body || {}) as {
+    status?: unknown;
+    markRead?: unknown;
+  };
+
+  try {
+    const result = await mutateDb((db) => {
+      if (!Array.isArray(db.supportThreads)) db.supportThreads = [];
+      const thread = db.supportThreads.find((t) => t.id === req.params.id);
+      if (!thread) throw new Error('Support thread not found.');
+
+      if (status === 'open' || status === 'resolved') {
+        thread.status = status;
+      } else if (markRead === undefined) {
+        thread.status = thread.status === 'open' ? 'resolved' : 'open';
+      }
+
+      if (typeof markRead === 'boolean') {
+        thread.unreadByAdmin = !markRead;
+      } else if (status) {
+        thread.unreadByAdmin = false;
+      }
+
+      thread.updatedAt = new Date().toISOString();
+      return { thread, threads: db.supportThreads };
+    });
+
+    res.json(result);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Unable to update thread status.';
+    res.status(msg === 'Support thread not found.' ? 404 : 400).json({ error: msg });
+  }
+});
+
+adminRouter.delete('/support-threads/:id', requireAdmin, async (req: AuthedRequest, res) => {
+  try {
+    const result = await mutateDb((db) => {
+      if (!Array.isArray(db.supportThreads)) db.supportThreads = [];
+      const exists = db.supportThreads.some((t) => t.id === req.params.id);
+      if (!exists) throw new Error('Support thread not found.');
+      db.supportThreads = db.supportThreads.filter((t) => t.id !== req.params.id);
+      return { deletedId: req.params.id, threads: db.supportThreads };
+    });
+    res.json(result);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Unable to delete thread.';
+    res.status(msg === 'Support thread not found.' ? 404 : 400).json({ error: msg });
+  }
+});
+
+

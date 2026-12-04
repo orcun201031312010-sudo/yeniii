@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  Link2,
   Loader2,
   Lock,
   Mail,
@@ -115,24 +116,15 @@ export function AuthScreen({
   const card = (
     <div
       onClick={(e) => e.stopPropagation()}
-      className="animate-pop w-full max-w-md rounded-3xl bg-[#131B31] border-2 border-white/15 p-6 sm:p-8 space-y-5 shadow-[0_28px_90px_rgba(0,0,0,0.85)]"
+      className="animate-studio-modal w-full max-w-md rounded-xl bg-[#111113] border border-white/[0.08] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06),0_28px_80px_rgba(0,0,0,0.85)] p-6 sm:p-7 space-y-5"
     >
       <div className="flex items-start justify-between gap-4">
-        <div className="space-y-1.5">
-          <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-2xl bg-[#22D3EE]/15 border-2 border-[#22D3EE]/40 flex items-center justify-center text-xl shrink-0">
-              {mode === 'register' ? '🎉' : '👋'}
-            </div>
-            <div>
-              <h2 className="font-display text-xl font-extrabold tracking-tight text-[#FAFAFA]">
-                {mode === 'register'
-                  ? 'Create your free Clipfy pass 🎉'
-                  : 'Welcome back, Clipper! 👋'}
-              </h2>
-            </div>
-          </div>
-          <p className="text-xs text-[#CBD5E1] pt-0.5">
-            Unlock campaign rules and find the Top 5 viral clips in seconds.
+        <div className="space-y-1">
+          <h2 className="text-lg font-semibold tracking-tight text-zinc-100">
+            {mode === 'register' ? 'Create your Clipfy account' : 'Sign in to Clipfy'}
+          </h2>
+          <p className="text-xs text-zinc-400">
+            Extract campaign rules and inspect the Top 5 matching clips.
           </p>
         </div>
 
@@ -141,34 +133,35 @@ export function AuthScreen({
             type="button"
             onClick={onClose}
             aria-label="Back to Home"
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-[#CBD5E1] hover:text-[#FAFAFA] hover:bg-white/10 transition-colors cursor-pointer shrink-0"
+            className="h-8 w-8 flex items-center justify-center rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/70 transition-colors cursor-pointer shrink-0"
           >
-            <X className="w-4 h-4" />
+            <X className="w-4 h-4" strokeWidth={1.75} />
           </button>
         )}
       </div>
 
       {pendingCampaignUrl && (
-        <div className="p-3.5 rounded-2xl bg-[#22D3EE]/10 border border-[#22D3EE]/35 text-xs space-y-1">
-          <div className="font-bold text-[#FAFAFA]">
-            🚀 Campaign ready for instant lookup
+        <div className="p-3 rounded-lg bg-[#09090B] border border-zinc-800 text-xs space-y-1">
+          <div className="flex items-center gap-1.5 font-medium text-zinc-200">
+            <Link2 className="w-3.5 h-3.5 text-indigo-400 shrink-0" strokeWidth={1.75} />
+            <span>Campaign queued for analysis</span>
           </div>
-          <div className="font-mono-num truncate text-[#22D3EE]">
+          <div className="font-code text-[11px] truncate text-zinc-400">
             {pendingCampaignUrl}
           </div>
         </div>
       )}
 
       {!hasUsers && (
-        <div className="p-4 rounded-2xl bg-[#34D399]/10 border-2 border-[#34D399]/35 space-y-3">
+        <div className="p-3.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 space-y-3">
           <div className="flex items-start gap-2.5">
-            <ShieldCheck className="w-4 h-4 text-[#34D399] shrink-0 mt-0.5" />
+            <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" strokeWidth={1.75} />
             <div className="space-y-0.5">
-              <p className="text-xs font-bold text-[#FAFAFA]">
+              <p className="text-xs font-medium text-zinc-100">
                 Fresh Workspace Ready
               </p>
-              <p className="text-xs text-[#CBD5E1]">
-                Jump straight in as the workspace admin.
+              <p className="text-xs text-zinc-400">
+                Initialize and enter directly as the workspace administrator.
               </p>
             </div>
           </div>
@@ -176,26 +169,26 @@ export function AuthScreen({
             type="button"
             onClick={handleDemoAdmin}
             disabled={loading}
-            className="w-full min-h-[46px] py-2.5 px-4 rounded-2xl btn-3d-emerald disabled:opacity-50 font-extrabold text-xs flex items-center justify-center gap-2 cursor-pointer"
+            className="w-full h-9 px-3.5 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 disabled:opacity-50 font-medium text-xs shadow-sm flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
           >
             <span>Open Workspace</span>
-            <ArrowRight className="w-4 h-4" />
+            <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.75} />
           </button>
         </div>
       )}
 
-      {/* Springy Tab Switch */}
-      <div className="grid grid-cols-2 gap-1.5 p-1.5 bg-[#080D1A] border border-white/10 rounded-2xl">
+      {/* Segmented Switch */}
+      <div className="grid grid-cols-2 gap-1 p-1 bg-[#09090B] border border-zinc-800 rounded-lg">
         <button
           type="button"
           onClick={() => {
             setMode('login');
             setError(null);
           }}
-          className={`min-h-[40px] py-2 text-xs font-bold rounded-xl transition-all duration-150 cursor-pointer ${
+          className={`h-8 text-xs font-medium rounded-md transition-colors cursor-pointer ${
             mode === 'login'
-              ? 'bg-[#22D3EE] text-[#0B1020] shadow-sm scale-[1.01]'
-              : 'text-[#94A3B8] hover:text-[#FAFAFA]'
+              ? 'bg-zinc-800 text-zinc-100'
+              : 'text-zinc-400 hover:text-zinc-200'
           }`}
         >
           Sign In
@@ -206,27 +199,27 @@ export function AuthScreen({
             setMode('register');
             setError(null);
           }}
-          className={`min-h-[40px] py-2 text-xs font-bold rounded-xl transition-all duration-150 cursor-pointer ${
+          className={`h-8 text-xs font-medium rounded-md transition-colors cursor-pointer ${
             mode === 'register'
-              ? 'bg-[#22D3EE] text-[#0B1020] shadow-sm scale-[1.01]'
-              : 'text-[#94A3B8] hover:text-[#FAFAFA]'
+              ? 'bg-zinc-800 text-zinc-100'
+              : 'text-zinc-400 hover:text-zinc-200'
           }`}
         >
-          Sign Up Free
+          Create Account
         </button>
       </div>
 
-      <form onSubmit={handleSubmit} className="space-y-3.5 animate-pop" key={mode}>
+      <form onSubmit={handleSubmit} className="space-y-3.5" key={mode}>
         {mode === 'register' && (
           <div className="space-y-1.5">
             <label
               htmlFor="auth-name"
-              className="block text-xs font-bold text-[#CBD5E1]"
+              className="block text-xs font-medium text-zinc-300"
             >
               Creator Name
             </label>
             <div className="relative">
-              <User className="w-4 h-4 text-[#22D3EE] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <User className="w-4 h-4 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" strokeWidth={1.75} />
               <input
                 id="auth-name"
                 type="text"
@@ -234,7 +227,7 @@ export function AuthScreen({
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Alex Rivera"
-                className="w-full min-h-[46px] pl-10 pr-3.5 py-2 rounded-2xl bg-[#080D1A] border-2 border-white/10 focus:border-[#22D3EE] focus:outline-none text-sm text-[#FAFAFA] placeholder:text-[#64748B]"
+                className="w-full h-10 pl-9 pr-3 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-sm text-zinc-100 placeholder:text-zinc-600 transition-colors"
               />
             </div>
           </div>
@@ -243,12 +236,12 @@ export function AuthScreen({
         <div className="space-y-1.5">
           <label
             htmlFor="auth-email"
-            className="block text-xs font-bold text-[#CBD5E1]"
+            className="block text-xs font-medium text-zinc-300"
           >
             Email Address
           </label>
           <div className="relative">
-            <Mail className="w-4 h-4 text-[#22D3EE] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Mail className="w-4 h-4 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" strokeWidth={1.75} />
             <input
               id="auth-email"
               type="email"
@@ -256,7 +249,7 @@ export function AuthScreen({
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="you@example.com"
-              className="w-full min-h-[46px] pl-10 pr-3.5 py-2 rounded-2xl bg-[#080D1A] border-2 border-white/10 focus:border-[#22D3EE] focus:outline-none text-sm text-[#FAFAFA] placeholder:text-[#64748B]"
+              className="w-full h-10 pl-9 pr-3 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-sm text-zinc-100 placeholder:text-zinc-600 transition-colors"
             />
           </div>
         </div>
@@ -264,12 +257,12 @@ export function AuthScreen({
         <div className="space-y-1.5">
           <label
             htmlFor="auth-password"
-            className="block text-xs font-bold text-[#CBD5E1]"
+            className="block text-xs font-medium text-zinc-300"
           >
             Password
           </label>
           <div className="relative">
-            <Lock className="w-4 h-4 text-[#22D3EE] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Lock className="w-4 h-4 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" strokeWidth={1.75} />
             <input
               id="auth-password"
               type="password"
@@ -278,7 +271,7 @@ export function AuthScreen({
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Minimum 6 characters"
-              className="w-full min-h-[46px] pl-10 pr-3.5 py-2 rounded-2xl bg-[#080D1A] border-2 border-white/10 focus:border-[#22D3EE] focus:outline-none text-sm text-[#FAFAFA] placeholder:text-[#64748B]"
+              className="w-full h-10 pl-9 pr-3 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-sm text-zinc-100 placeholder:text-zinc-600 transition-colors"
             />
           </div>
         </div>
@@ -287,7 +280,7 @@ export function AuthScreen({
           <div
             key={shakeKey}
             role="alert"
-            className="animate-shake p-3.5 rounded-2xl bg-[#F43F5E]/15 border-2 border-[#F43F5E]/40 text-xs font-semibold text-[#FDA4AF]"
+            className="animate-shake p-3 rounded-lg bg-rose-500/10 border border-rose-500/20 text-xs font-medium text-rose-400"
           >
             {error}
           </div>
@@ -296,21 +289,21 @@ export function AuthScreen({
         <button
           type="submit"
           disabled={loading}
-          className="w-full min-h-[48px] py-2.5 px-4 rounded-2xl btn-3d-cyan disabled:opacity-50 font-extrabold text-sm flex items-center justify-center gap-2 cursor-pointer"
+          className="w-full h-10 px-4 rounded-lg bg-zinc-100 text-zinc-950 hover:bg-white disabled:opacity-50 font-medium text-sm flex items-center justify-center gap-2 shadow-sm transition-colors cursor-pointer"
         >
           {loading ? (
-            <Loader2 className="w-4 h-4 animate-spin" />
+            <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.75} />
           ) : (
-            <Lock className="w-4 h-4" />
+            <Lock className="w-4 h-4" strokeWidth={1.75} />
           )}
           <span>
             {loading
-              ? 'Signing in...'
+              ? 'Authenticating...'
               : mode === 'register'
               ? 'Create Account'
               : 'Sign In'}
           </span>
-          {!loading && <ArrowRight className="w-4 h-4" />}
+          {!loading && <ArrowRight className="w-4 h-4" strokeWidth={1.75} />}
         </button>
       </form>
 
@@ -319,9 +312,9 @@ export function AuthScreen({
           <button
             type="button"
             onClick={onClose}
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#94A3B8] hover:text-[#FAFAFA] transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-400 hover:text-zinc-200 transition-colors cursor-pointer"
           >
-            <ArrowLeft className="w-3.5 h-3.5" />
+            <ArrowLeft className="w-3.5 h-3.5" strokeWidth={1.75} />
             <span>Back to Home</span>
           </button>
         </div>
@@ -344,7 +337,7 @@ export function AuthScreen({
   }
 
   return (
-    <div className="min-h-screen bg-[#0B1020] text-[#FAFAFA] flex items-center justify-center p-6">
+    <div className="min-h-screen bg-[#09090B] text-zinc-100 flex items-center justify-center p-6">
       {card}
     </div>
   );

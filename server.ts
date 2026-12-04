@@ -3,11 +3,12 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createServer as createViteServer } from 'vite';
-import { authRouter, settingsRouter, userRouter } from './server/routes/authAndSettings';
+import { authRouter, settingsRouter, userRouter, supportRouter } from './server/routes/authAndSettings';
 import {
   activitiesRouter,
   campaignsRouter,
   copilotRouter,
+  publicRouter,
 } from './server/routes/campaignsAndCopilot';
 import {
   adminRouter,
@@ -16,7 +17,9 @@ import {
 } from './server/routes/remixAndAdmin';
 import { ensureDefaultAdminAccount, flushDbWrites, initDb } from './server/db';
 import { trackerRouter } from './server/routes/tracker';
-import { billingRouter } from './server/routes/billing';
+import { billingRouter, whopWebhookRouter } from './server/routes/billing';
+import { timestampsRouter } from './server/routes/timestamps';
+import { folderInspectorRouter } from './server/routes/folderInspector';
 
 async function startServer() {
   await initDb();
@@ -26,7 +29,14 @@ async function startServer() {
   const PORT = 3000;
 
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '10mb' }));
+  app.use(
+    express.json({
+      limit: '10mb',
+      verify: (req, _res, buf) => {
+        (req as express.Request & { rawBody?: Buffer }).rawBody = buf;
+      },
+    })
+  );
   app.use(express.urlencoded({ extended: true }));
 
   // API routes
@@ -34,10 +44,15 @@ async function startServer() {
     res.json({ ok: true, service: 'clipfy-creator-os' });
   });
 
+  app.use('/api/public', publicRouter);
   app.use('/api/auth', authRouter);
   app.use('/api/user', userRouter);
   app.use('/api/settings', settingsRouter);
+  app.use('/api/support', supportRouter);
   app.use('/api/billing', billingRouter);
+  app.use('/api/webhooks', whopWebhookRouter);
+  app.use('/api/timestamps', timestampsRouter);
+  app.use('/api/inspect-folder', folderInspectorRouter);
   app.use('/api/campaigns', campaignsRouter);
   app.use('/api/copilot', copilotRouter);
   app.use('/api/activities', activitiesRouter);

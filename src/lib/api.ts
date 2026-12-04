@@ -1,15 +1,22 @@
 import type {
   ActivityItem,
+  AdminAuditFeedItem,
   AdminOverview,
   Campaign,
   ChannelKit,
   CookieHealthCheckResult,
   CreditLedgerEntry,
   FeaturedCampaignItem,
+  FolderInspectResult,
   GlobalAnnouncement,
+  HighIntentFreeUser,
   HookAndBlueprintStudioResult,
+  PlanTier,
   PreflightCheckInput,
   PreflightResult,
+  PromoCode,
+  PromoValidationResult,
+  PublicAuditFeedItem,
   PublicBotSessionEntry,
   PublicUser,
   PublishedClip,
@@ -19,7 +26,11 @@ import type {
   RemixBlueprint,
   RemixDefaults,
   RemixJob,
+  SupportChatMessage,
+  SupportThread,
+  UserNotification,
   WorkspaceMetaPayload,
+  YouTubeTimestampsResult,
 } from '../../shared/types';
 
 const AUTH_STORAGE_KEY = 'clipfy_auth_token';
@@ -175,6 +186,8 @@ export const api = {
     return { user: data.user };
   },
 
+  getPublicAuditFeed: () =>
+    apiRequest<{ feed: PublicAuditFeedItem[] }>('/api/public/audit-feed'),
   listCampaigns: () => apiRequest<{ campaigns: Campaign[] }>('/api/campaigns'),
   getWorkspaceMeta: () =>
     apiRequest<WorkspaceMetaPayload>('/api/campaigns/workspace-meta'),
@@ -216,14 +229,43 @@ export const api = {
     ),
   generateHookStudio: (
     id: string,
-    payload: { customAngle?: string; focusVideoUrl?: string }
+    payload: { customAngle?: string; focusVideoUrl?: string; forceRefresh?: boolean }
   ) =>
-    apiRequest<{ studio: HookAndBlueprintStudioResult }>(
+    apiRequest<{ studio: HookAndBlueprintStudioResult; cached?: boolean }>(
       `/api/campaigns/${id}/hook-studio`,
       {
         method: 'POST',
         body: JSON.stringify(payload),
       }
+    ),
+  findYouTubeTimestamps: (payload: {
+    youtubeUrl: string;
+    campaignId?: string;
+    forceRefresh?: boolean;
+  }) =>
+    apiRequest<{ result: YouTubeTimestampsResult; cached?: boolean }>(
+      '/api/timestamps',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+  inspectFolder: (payload: {
+    folderUrl: string;
+    campaignId?: string;
+    forceRefresh?: boolean;
+  }) =>
+    apiRequest<{ result: FolderInspectResult; cached?: boolean }>(
+      '/api/inspect-folder',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+  toggleWatchCampaign: (id: string) =>
+    apiRequest<{ watched: boolean; watchedCampaignSlugs: string[]; user: PublicUser }>(
+      `/api/campaigns/${id}/watch`,
+      { method: 'POST' }
     ),
   runRejectionShield: (
     id: string,
@@ -510,6 +552,10 @@ export const api = {
     geminiApiKey?: string;
     apifyMp4ActorId?: string;
     researchCooldownSeconds?: number;
+    whopMonthlyCheckoutUrl?: string;
+    whopYearlyCheckoutUrl?: string;
+    whopAgencyCheckoutUrl?: string;
+    whopWebhookSecret?: string;
   }) =>
     apiRequest<{ ok: boolean }>('/api/admin/integrations', {
       method: 'PUT',
@@ -596,7 +642,9 @@ export const api = {
     apiRequest<{ deletedId: string }>(`/api/admin/users/${userId}`, {
       method: 'DELETE',
     }),
-  adminClearIntegrationKey: (provider: 'youtube' | 'apify' | 'gemini' | 'all') =>
+  adminClearIntegrationKey: (
+    provider: 'youtube' | 'apify' | 'gemini' | 'whop' | 'all'
+  ) =>
     apiRequest<{ ok: boolean }>(`/api/admin/integrations/${provider}`, {
       method: 'DELETE',
     }),
@@ -620,7 +668,7 @@ export const api = {
     }),
   adminManageUser: (
     userId: string,
-    payload: { planTier?: 'free' | 'pro'; suspended?: boolean; resetUsage?: boolean }
+    payload: { planTier?: PlanTier; suspended?: boolean; resetUsage?: boolean }
   ) =>
     apiRequest<{ user: PublicUser }>(`/api/admin/users/${userId}/manage`, {
       method: 'PATCH',
@@ -687,25 +735,138 @@ export const api = {
         body: JSON.stringify({ message }),
       }
     ),
-  checkoutPro: (payload: { billingCycle: 'monthly' | 'yearly'; promoCode?: string }) =>
+  adminShowcaseAnalyze: (payload: {
+    url: string;
+    pinToTop?: boolean;
+    forceRefresh?: boolean;
+  }) =>
+    apiRequest<{
+      campaign: Campaign;
+      cached: boolean;
+      feedItem: AdminAuditFeedItem;
+      feed: AdminAuditFeedItem[];
+    }>('/api/admin/showcase-analyze', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  adminUpdateAuditFeedItem: (
+    id: string,
+    payload: { hidden?: boolean; isFeatured?: boolean }
+  ) =>
+    apiRequest<{ item: AdminAuditFeedItem; feed: AdminAuditFeedItem[] }>(
+      `/api/admin/audit-feed/${id}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }
+    ),
+  adminDeleteAuditFeedItem: (id: string) =>
+    apiRequest<{ deletedId: string; feed: AdminAuditFeedItem[] }>(
+      `/api/admin/audit-feed/${id}`,
+      { method: 'DELETE' }
+    ),
+  adminGrantTrial: (userId: string) =>
+    apiRequest<{
+      user: PublicUser;
+      highIntentFreeUsers: HighIntentFreeUser[];
+    }>(`/api/admin/users/${userId}/grant-trial`, {
+      method: 'POST',
+    }),
+  adminCreatePromo: (payload: {
+    code: string;
+    discountPercent: number;
+    maxUses: number;
+    description?: string;
+  }) =>
+    apiRequest<{ promoCode: PromoCode; promoCodes: PromoCode[] }>(
+      '/api/admin/promo-codes',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+  adminTogglePromo: (
+    code: string,
+    payload: { active?: boolean; discountPercent?: number; maxUses?: number } = {}
+  ) =>
+    apiRequest<{ promoCode: PromoCode; promoCodes: PromoCode[] }>(
+      `/api/admin/promo-codes/${encodeURIComponent(code)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }
+    ),
+  adminDeletePromo: (code: string) =>
+    apiRequest<{ deletedCode: string; promoCodes: PromoCode[] }>(
+      `/api/admin/promo-codes/${encodeURIComponent(code)}`,
+      {
+        method: 'DELETE',
+      }
+    ),
+  validatePromo: (payload: {
+    code: string;
+    plan?: 'pro' | 'agency';
+    billingCycle?: 'monthly' | 'yearly';
+  }) =>
+    apiRequest<PromoValidationResult>('/api/billing/validate-promo', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  checkoutPro: (payload: {
+    billingCycle: 'monthly' | 'yearly';
+    plan?: 'pro' | 'agency';
+    promoCode?: string;
+  }) =>
     apiRequest<{
       success?: boolean;
       user: PublicUser;
       message?: string;
       url?: string;
-      provider?: 'stripe' | 'launch_promo';
+      provider?: 'whop' | 'stripe' | 'launch_promo';
     }>('/api/billing/checkout', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
   getBillingStatus: () =>
-    apiRequest<{ stripeConfigured: boolean; mode: string }>('/api/billing/status'),
+    apiRequest<{
+      stripeConfigured: boolean;
+      whopConfigured?: boolean;
+      whopUrls?: { monthly: boolean; yearly: boolean; agency: boolean };
+      mode: string;
+    }>('/api/billing/status'),
   verifyBillingSession: (sessionId?: string) =>
     apiRequest<{ success: boolean; user: PublicUser; message: string }>(
       '/api/billing/verify-session',
       {
         method: 'POST',
         body: JSON.stringify({ sessionId }),
+      }
+    ),
+  getNotifications: () =>
+    apiRequest<{ notifications: UserNotification[]; unreadCount: number }>(
+      '/api/user/notifications'
+    ),
+  markNotificationsRead: (payload: { notificationId?: string; markAll?: boolean }) =>
+    apiRequest<{ notifications: UserNotification[]; unreadCount: number }>(
+      '/api/user/notifications/read',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+  addAgencySeat: (email: string) =>
+    apiRequest<{ user: PublicUser; agencyTeamEmails: string[] }>(
+      '/api/user/agency-seats',
+      {
+        method: 'POST',
+        body: JSON.stringify({ email }),
+      }
+    ),
+  removeAgencySeat: (email: string) =>
+    apiRequest<{ user: PublicUser; agencyTeamEmails: string[] }>(
+      `/api/user/agency-seats?email=${encodeURIComponent(email)}`,
+      {
+        method: 'DELETE',
       }
     ),
   updateProfile: (payload: { name?: string; handle?: string; showOnLeaderboard?: boolean }) =>
@@ -729,4 +890,50 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ showOnLeaderboard }),
     }),
+  submitSupportTicket: (payload: { email: string; category: string; message: string }) =>
+    apiRequest<{ success: boolean; ticket: any }>('/api/support', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getSupportThread: (email?: string) =>
+    apiRequest<{ thread: SupportThread | null }>(
+      email ? `/api/support/my-thread?email=${encodeURIComponent(email)}` : '/api/support/my-thread'
+    ),
+  sendSupportMessage: (payload: { email?: string; category?: string; text: string; name?: string }) =>
+    apiRequest<{ thread: SupportThread }>('/api/support/messages', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  adminGetSupportThreads: () =>
+    apiRequest<{ threads: SupportThread[] }>('/api/admin/support-threads'),
+  adminReplySupportThread: (id: string, text: string) =>
+    apiRequest<{ thread: SupportThread; threads: SupportThread[] }>(
+      `/api/admin/support-threads/${id}/reply`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ text }),
+      }
+    ),
+  adminUpdateSupportThreadStatus: (
+    id: string,
+    payload: { status?: 'open' | 'resolved'; markRead?: boolean }
+  ) =>
+    apiRequest<{ thread: SupportThread; threads: SupportThread[] }>(
+      `/api/admin/support-threads/${id}/status`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }
+    ),
+  adminDeleteSupportThread: (id: string) =>
+    apiRequest<{ deletedId: string; threads: SupportThread[] }>(
+      `/api/admin/support-threads/${id}`,
+      { method: 'DELETE' }
+    ),
+  resetPassword: (payload: { email: string; newPassword: string }) =>
+    apiRequest<{ success: boolean; message: string; user: PublicUser }>('/api/auth/reset-password', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };
+

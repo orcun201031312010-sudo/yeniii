@@ -4,6 +4,7 @@ import type {
   CampaignKPIs,
   CampaignRules,
   CandidateVideo,
+  CapCutBlueprintItem,
   PlatformStats,
   PreflightCheckInput,
   PreflightChecklistItem,
@@ -2935,6 +2936,57 @@ export function buildReadyToPostCaption(
     missingNotes,
   };
 }
+
+export function computeCampaignRulesCount(campaign: Pick<Campaign, 'rules'>): number {
+  const rules = campaign.rules;
+  if (!rules) return 0;
+  return (
+    (rules.mandatoryHashtags?.length || 0) +
+    (rules.requiredPhrases?.length || 0) +
+    (rules.requiredHandles?.length || 0) +
+    (rules.requiredBioUrls?.length || 0) +
+    (rules.contentRules?.length || 0) +
+    (rules.prohibitedContent?.length || 0) +
+    (rules.otherRequirements?.length || 0) +
+    (rules.aiBanned ? 1 : 0) +
+    (rules.minClipSeconds || rules.maxClipSeconds ? 1 : 0)
+  );
+}
+
+function cleanSrtCueLine(text: string, fallback: string): string {
+  const cleaned = (text || '')
+    .replace(/\r?\n+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned || fallback;
+}
+
+export function buildCapCutSrt(blueprint: CapCutBlueprintItem): string {
+  const cues: Array<{ start: string; end: string; text: string }> = [
+    {
+      start: '00:00:00,000',
+      end: '00:00:03,000',
+      text: cleanSrtCueLine(blueprint.timeline?.hook, 'Opening Hook'),
+    },
+    {
+      start: '00:00:03,000',
+      end: '00:00:15,000',
+      text: cleanSrtCueLine(blueprint.timeline?.pacingAndBroll, 'Pacing and B-Roll'),
+    },
+    {
+      start: '00:00:15,000',
+      end: '00:00:35,000',
+      text: cleanSrtCueLine(blueprint.timeline?.payoffAndLoop, 'Payoff and Loop'),
+    },
+  ];
+
+  return (
+    cues
+      .map((cue, idx) => `${idx + 1}\n${cue.start} --> ${cue.end}\n${cue.text}`)
+      .join('\n\n') + '\n'
+  );
+}
+
 
 
 

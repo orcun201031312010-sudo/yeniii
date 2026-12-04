@@ -1,13 +1,17 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
+  Clock,
   Copy,
   ExternalLink,
   Eye,
   Film,
-  Flame,
   Play,
+  Search,
+  TrendingUp,
+  Trophy,
   Wand2,
+  Zap,
 } from 'lucide-react';
 import type { Campaign, CandidateVideo } from '../../shared/types';
 import {
@@ -32,10 +36,14 @@ const PLATFORM_FILTERS: PlatformFilter[] = [
   'Instagram Reels',
 ];
 
-const SORT_OPTIONS: { id: SortMode; label: string }[] = [
-  { id: 'highest_views', label: '🔥 Highest Views' },
-  { id: 'velocity', label: '⚡ Views/Day' },
-  { id: 'newest', label: '🕒 Newest' },
+const SORT_OPTIONS: {
+  id: SortMode;
+  label: string;
+  icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+}[] = [
+  { id: 'highest_views', label: 'Highest Views', icon: TrendingUp },
+  { id: 'velocity', label: 'Views/Day', icon: Zap },
+  { id: 'newest', label: 'Newest', icon: Clock },
 ];
 
 function formatExactViews(views: number): string {
@@ -55,13 +63,6 @@ function getPlatformShortTag(platform: CandidateVideo['platform']): string {
   return 'TikTok';
 }
 
-function getRankLabel(index: number): string {
-  if (index === 0) return '🥇 #1';
-  if (index === 1) return '🥈 #2';
-  if (index === 2) return '🥉 #3';
-  return `#${index + 1}`;
-}
-
 function VideoThumbnail({ video }: { video: CandidateVideo }) {
   const resolvedUrl = resolveVideoThumbnailUrl(
     video.videoUrl,
@@ -74,7 +75,7 @@ function VideoThumbnail({ video }: { video: CandidateVideo }) {
   }, [resolvedUrl, video.id]);
 
   return (
-    <div className="relative w-16 h-24 sm:w-20 sm:h-28 rounded-2xl overflow-hidden bg-[#131B31] border-2 border-white/10 shrink-0 flex items-center justify-center">
+    <div className="relative w-16 h-24 sm:w-20 sm:h-28 rounded-lg overflow-hidden bg-[#18181B] border border-zinc-800 shrink-0 flex items-center justify-center">
       {resolvedUrl && !imageFailed ? (
         <img
           src={resolvedUrl}
@@ -85,11 +86,11 @@ function VideoThumbnail({ video }: { video: CandidateVideo }) {
           className="w-full h-full object-cover"
         />
       ) : (
-        <div className="w-full h-full flex flex-col items-center justify-center gap-1.5 bg-gradient-to-b from-[#22D3EE]/20 via-[#131B31] to-[#080D1A] text-[#CBD5E1]">
-          <div className="w-8 h-8 rounded-full bg-white/10 border border-white/15 flex items-center justify-center">
-            <Play className="w-3.5 h-3.5 text-[#22D3EE] fill-[#22D3EE]/35 ml-0.5" />
+        <div className="w-full h-full flex flex-col items-center justify-center gap-1.5 bg-[#111113] text-zinc-400">
+          <div className="w-7 h-7 rounded-full bg-zinc-800/80 border border-zinc-700 flex items-center justify-center">
+            <Play className="w-3.5 h-3.5 text-zinc-200 ml-0.5" strokeWidth={1.75} />
           </div>
-          <span className="text-[10px] font-bold tracking-wide text-[#94A3B8]">
+          <span className="text-[10px] font-medium tracking-wide text-zinc-500">
             {getPlatformShortTag(video.platform)}
           </span>
         </div>
@@ -186,21 +187,21 @@ export function Top5VideosPanel({
   return (
     <section
       aria-labelledby="top-5-videos-heading"
-      className="rounded-3xl bg-[#131B31] border-2 border-white/15 p-5 sm:p-7 space-y-5 shadow-[0_18px_48px_rgba(0,0,0,0.35)]"
+      className="rounded-xl studio-card p-5 sm:p-6 space-y-5"
     >
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-white/10">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-zinc-800/80">
         <div className="space-y-1">
           <div className="flex items-center gap-2">
-            <Film className="w-4 h-4 text-[#22D3EE]" />
+            <Trophy className="w-4 h-4 text-amber-400" strokeWidth={1.75} />
             <h2
               id="top-5-videos-heading"
-              className="font-display text-lg sm:text-xl font-extrabold text-[#FAFAFA]"
+              className="text-lg font-semibold text-zinc-100 tracking-tight"
             >
-              🏆 Top 5 Viral Winners
+              Top 5 Matching Clips
             </h2>
           </div>
-          <p className="text-xs text-[#CBD5E1]">
-            Highest-viewed TikTok, YouTube Shorts, and Instagram Reels matching campaign rules
+          <p className="text-xs text-zinc-400">
+            Highest-viewed TikTok, YouTube Shorts, and Instagram Reels clips matching campaign rules
             {campaign.startDate
               ? ` and posted on or after ${campaign.startDate}`
               : ''}
@@ -209,7 +210,7 @@ export function Top5VideosPanel({
         </div>
 
         {/* Platform Coverage Summary */}
-        <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono-num text-[#CBD5E1]">
+        <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono-num text-zinc-400">
           {(campaign.platformStats || []).map((stat) => {
             const isQuotaLimit =
               Boolean(stat.quotaLimited) ||
@@ -220,18 +221,18 @@ export function Top5VideosPanel({
             return (
               <span
                 key={stat.platform}
-                className="px-2.5 py-1 rounded-xl bg-[#080D1A] border border-white/10 inline-flex items-center gap-1.5"
+                className="px-2.5 py-1 rounded-md bg-[#09090B] border border-zinc-800/80 inline-flex items-center gap-1.5"
               >
-                <span className="font-bold text-[#FAFAFA]">
+                <span className="font-medium text-zinc-200">
                   {stat.platform}
                 </span>
-                <span className="text-[#94A3B8]">
+                <span className="text-zinc-500">
                   {stat.status === 'done'
                     ? `${stat.matchedTagsDateCount}/${stat.foundCount}`
                     : stat.status}
                 </span>
                 {isQuotaLimit && (
-                  <span className="text-[#FBBF24] font-bold">· Quota Limit</span>
+                  <span className="text-amber-400 font-medium">&middot; Quota Limit</span>
                 )}
               </span>
             );
@@ -239,12 +240,12 @@ export function Top5VideosPanel({
         </div>
       </div>
 
-      {/* Platform Filter Pills + Sort Controls */}
+      {/* Segmented Platform Filter + Sort Controls */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div
           role="tablist"
           aria-label="Filter top videos by platform"
-          className="flex flex-wrap items-center gap-2"
+          className="inline-flex flex-wrap items-center gap-1 p-1 rounded-lg bg-[#09090B] border border-zinc-800/80 self-start"
         >
           {PLATFORM_FILTERS.map((platform) => {
             const isActive = selectedPlatform === platform;
@@ -256,16 +257,16 @@ export function Top5VideosPanel({
                 role="tab"
                 aria-selected={isActive}
                 onClick={() => setSelectedPlatform(platform)}
-                className={`min-h-[42px] px-3.5 py-1.5 rounded-2xl border-2 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-all duration-150 whitespace-nowrap shrink-0 ${
+                className={`h-8 px-3 rounded-md text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                   isActive
-                    ? 'bg-[#22D3EE] border-[#22D3EE] text-[#0B1020]'
-                    : 'bg-[#080D1A] border-white/10 text-[#CBD5E1] hover:text-[#FAFAFA] hover:border-white/25'
+                    ? 'bg-zinc-800 text-zinc-100'
+                    : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
                 <span>{platform}</span>
                 <span
                   className={`font-mono-num text-[11px] ${
-                    isActive ? 'text-[#0B1020]/80' : 'text-[#22D3EE]'
+                    isActive ? 'text-zinc-300' : 'text-zinc-500'
                   }`}
                 >
                   {count}
@@ -278,22 +279,24 @@ export function Top5VideosPanel({
         <div
           role="group"
           aria-label="Sort top videos"
-          className="inline-flex flex-wrap items-center gap-1 p-1 rounded-2xl bg-[#080D1A] border border-white/10 self-start lg:self-auto"
+          className="inline-flex flex-wrap items-center gap-1 p-1 rounded-lg bg-[#09090B] border border-zinc-800/80 self-start lg:self-auto"
         >
           {SORT_OPTIONS.map((opt) => {
             const active = sortMode === opt.id;
+            const Icon = opt.icon;
             return (
               <button
                 key={opt.id}
                 type="button"
                 onClick={() => setSortMode(opt.id)}
-                className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer transition-all duration-150 ${
+                className={`h-8 px-3 rounded-md text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
                   active
-                    ? 'bg-[#22D3EE]/20 text-[#22D3EE] border border-[#22D3EE]/40'
-                    : 'text-[#CBD5E1] hover:text-[#FAFAFA] border border-transparent'
+                    ? 'bg-zinc-800 text-zinc-100'
+                    : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
-                {opt.label}
+                <Icon className="w-3.5 h-3.5" strokeWidth={1.75} />
+                <span>{opt.label}</span>
               </button>
             );
           })}
@@ -301,10 +304,10 @@ export function Top5VideosPanel({
       </div>
 
       {platformErrors.length > 0 && (
-        <div className="p-3.5 rounded-2xl bg-[#080D1A] border border-white/10 space-y-1 text-xs text-[#CBD5E1]">
+        <div className="p-3.5 rounded-lg bg-[#09090B] border border-zinc-800/80 space-y-1 text-xs text-zinc-400">
           {platformErrors.map((s) => (
             <div key={s.platform}>
-              <span className="font-bold text-[#FBBF24]">
+              <span className="font-medium text-amber-400">
                 {s.platform}:
               </span>{' '}
               {s.errorMessage}
@@ -314,14 +317,16 @@ export function Top5VideosPanel({
       )}
 
       {visibleTop5.length === 0 ? (
-        <div className="rounded-2xl bg-[#080D1A] border border-white/10 p-8 text-center space-y-2">
-          <div className="text-2xl">🔎</div>
-          <p className="text-sm font-extrabold text-[#FAFAFA]">
+        <div className="rounded-lg bg-[#09090B] border border-zinc-800/80 p-10 text-center space-y-2.5">
+          <div className="w-9 h-9 rounded-lg bg-[#111113] border border-zinc-800 flex items-center justify-center mx-auto text-zinc-400">
+            <Search className="w-4 h-4" strokeWidth={1.75} />
+          </div>
+          <p className="text-sm font-semibold text-zinc-100">
             {selectedPlatform === 'All'
               ? `No matching clips found${campaign.startDate ? ` after ${campaign.startDate}` : ''} for ${displaySubject}`
               : `No matching ${selectedPlatform} clips found in this campaign`}
           </p>
-          <p className="text-xs text-[#94A3B8] max-w-lg mx-auto">
+          <p className="text-xs text-zinc-400 max-w-lg mx-auto leading-relaxed">
             {selectedPlatform === 'All'
               ? `Only clips referencing ${displaySubject} (or the campaign's unique handles/hashtags)${campaign.startDate ? ` on or after ${campaign.startDate}` : ''} qualify for Top 5 Videos.`
               : 'Switch back to All or pick another platform tab to view ranked clips.'}
@@ -334,36 +339,43 @@ export function Top5VideosPanel({
             return (
               <article
                 key={video.id}
-                className="rounded-2xl bg-[#080D1A] border-2 border-white/10 hover:border-[#22D3EE]/45 hover:scale-[1.01] p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 transition-all duration-150"
+                className="rounded-xl bg-[#09090B] border border-zinc-800/80 hover:border-zinc-700/80 hover:bg-[#151518] p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 transition-colors duration-200"
               >
                 <div className="flex items-start gap-3.5 min-w-0 flex-1">
-                  <div className="px-2.5 py-1.5 rounded-xl bg-[#131B31] border border-white/15 font-mono-num text-xs font-extrabold text-[#FBBF24] shrink-0">
-                    {getRankLabel(index)}
+                  <div
+                    className={`px-2 py-1 rounded-md border font-mono-num text-xs font-semibold shrink-0 ${
+                      index === 0
+                        ? 'bg-amber-500/10 border-amber-500/25 text-amber-400'
+                        : 'bg-[#111113] border-zinc-800 text-zinc-400'
+                    }`}
+                  >
+                    #{index + 1}
                   </div>
 
                   <VideoThumbnail video={video} />
 
                   <div className="min-w-0 flex-1 space-y-1.5">
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-[#94A3B8]">
-                      <span className="font-bold text-[#FAFAFA]">
-                        {video.platform}
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
+                      <span className="font-medium text-zinc-200 inline-flex items-center gap-1">
+                        <Film className="w-3.5 h-3.5 text-zinc-500" strokeWidth={1.75} />
+                        <span>{video.platform}</span>
                       </span>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-mono-num text-[#CBD5E1]">
+                      <span aria-hidden="true" className="text-zinc-600">&middot;</span>
+                      <span className="font-mono-num text-zinc-300">
                         {video.authorHandle || '@creator'}
                       </span>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-mono-num">
+                      <span aria-hidden="true" className="text-zinc-600">&middot;</span>
+                      <span className="font-mono-num text-zinc-500">
                         {formatPublishDate(video.publishedAt)}
                       </span>
                     </div>
 
-                    <p className="text-sm font-bold text-[#FAFAFA] leading-snug break-words">
+                    <p className="text-sm font-medium text-zinc-100 leading-snug break-words">
                       {video.caption || '(No caption available)'}
                     </p>
 
                     {video.hashtags && video.hashtags.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5 pt-0.5 text-[11px] font-mono-num font-bold text-[#22D3EE]">
+                      <div className="flex flex-wrap gap-2 pt-0.5 text-[11px] font-code text-zinc-400">
                         {video.hashtags.slice(0, 6).map((tag) => (
                           <span key={tag}>{tag}</span>
                         ))}
@@ -371,21 +383,21 @@ export function Top5VideosPanel({
                     )}
 
                     {video.matchExplanation && (
-                      <p className="text-[11px] text-[#94A3B8]">
+                      <p className="text-[11px] text-zinc-500">
                         {video.matchExplanation}
                       </p>
                     )}
                   </div>
                 </div>
 
-                <div className="flex flex-col sm:flex-row md:flex-col items-start sm:items-center md:items-end justify-between gap-2.5 shrink-0 pl-10 md:pl-0">
+                <div className="flex flex-col sm:flex-row md:flex-col items-start sm:items-center md:items-end justify-between gap-3 shrink-0 pl-9 md:pl-0">
                   <div className="space-y-0.5 md:text-right">
-                    <div className="flex items-center gap-1.5 text-sm sm:text-base font-extrabold font-mono-num text-[#34D399]">
-                      <Eye className="w-4 h-4" />
+                    <div className="flex items-center gap-1.5 text-sm sm:text-base font-semibold font-mono-num text-emerald-400">
+                      <Eye className="w-4 h-4" strokeWidth={1.75} />
                       <span>{formatExactViews(video.views)} views</span>
                     </div>
-                    <div className="flex items-center md:justify-end gap-1 text-[11px] font-mono-num font-semibold text-[#FBBF24]">
-                      <Flame className="w-3.5 h-3.5" />
+                    <div className="flex items-center md:justify-end gap-1 text-[11px] font-mono-num text-zinc-400">
+                      <Zap className="w-3 h-3 text-amber-400" strokeWidth={1.75} />
                       <span>{viewsPerDay.toLocaleString()} views/day</span>
                     </div>
                   </div>
@@ -395,9 +407,9 @@ export function Top5VideosPanel({
                       <button
                         type="button"
                         onClick={() => onAnalyzeHook(video)}
-                        className="min-h-[44px] sm:min-h-[38px] px-3.5 py-1.5 rounded-xl btn-3d-violet text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                        className="h-8 px-3 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
                       >
-                        <Wand2 className="w-3.5 h-3.5" />
+                        <Wand2 className="w-3.5 h-3.5" strokeWidth={1.75} />
                         <span>Analyze Viral Hook</span>
                       </button>
                     )}
@@ -405,17 +417,17 @@ export function Top5VideosPanel({
                     <button
                       type="button"
                       onClick={() => handleCopyVideoLink(video)}
-                      className="relative min-h-[44px] sm:min-h-[38px] px-3 py-1.5 rounded-xl btn-3d-surface text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                      className="relative h-8 px-3 rounded-lg bg-[#18181B] border border-zinc-800 hover:border-zinc-700 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
                     >
                       <CelebrationBurst active={burstVideoId === video.id} />
                       {copiedVideoId === video.id ? (
                         <>
-                          <Check className="w-3.5 h-3.5 text-[#34D399]" />
-                          <span className="text-[#34D399]">Copied! 🎉</span>
+                          <Check className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} />
+                          <span className="text-emerald-400">Copied</span>
                         </>
                       ) : (
                         <>
-                          <Copy className="w-3.5 h-3.5 text-[#CBD5E1]" />
+                          <Copy className="w-3.5 h-3.5 text-zinc-400" strokeWidth={1.75} />
                           <span>Copy Link</span>
                         </>
                       )}
@@ -425,10 +437,10 @@ export function Top5VideosPanel({
                       href={video.videoUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="min-h-[44px] sm:min-h-[38px] px-3.5 py-1.5 rounded-xl btn-3d-cyan text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                      className="h-8 px-3 rounded-lg bg-zinc-100 text-zinc-950 hover:bg-white text-xs font-medium inline-flex items-center gap-1.5 shadow-sm whitespace-nowrap shrink-0 transition-colors"
                     >
                       <span>Open Video</span>
-                      <ExternalLink className="w-3.5 h-3.5" />
+                      <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.75} />
                     </a>
                   </div>
                 </div>

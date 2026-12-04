@@ -111,9 +111,12 @@ export interface BillingReceipt {
   plan: string;
   billingCycle: 'monthly' | 'yearly';
   status: 'paid';
-  provider: 'stripe' | 'launch_promo';
+  provider: 'stripe' | 'launch_promo' | 'whop';
+  whopMembershipId?: string;
   createdAt: string;
 }
+
+export type PlanTier = 'free' | 'pro' | 'agency';
 
 export interface User {
   id: string;
@@ -123,7 +126,10 @@ export interface User {
   passwordHash: string;
   is_admin: boolean;
   isModerator?: boolean;
-  planTier?: 'free' | 'pro';
+  planTier?: PlanTier;
+  whopMembershipId?: string;
+  agencyTeamEmails?: string[];
+  watchedCampaignSlugs?: string[];
   suspended?: boolean;
   campaignsAnalyzedCount?: number;
   credits: number;
@@ -143,6 +149,8 @@ export interface User {
   referredUsers?: { email: string; createdAt: string; planTier?: string }[];
   showOnLeaderboard?: boolean;
   receipts?: BillingReceipt[];
+  proTrialExpiresAt?: string;
+  lastActiveAt?: string;
   createdAt: string;
 }
 
@@ -150,6 +158,9 @@ export type PublicUser = Omit<
   User,
   'passwordHash' | 'personalCrCookiesEncrypted' | 'crayoApiKeyEncrypted'
 > & {
+  ownPlanTier?: PlanTier;
+  effectivePlanTier?: PlanTier;
+  agencyOwnerEmail?: string;
   remixedCount?: number;
   savedClipsCount?: number;
 };
@@ -160,11 +171,26 @@ export interface SystemTelemetry {
   cacheHits: number;
 }
 
+export interface WhopWebhookLogEntry {
+  id: string;
+  event: string;
+  email: string;
+  status: 'processed' | 'ignored' | 'rejected';
+  planTier?: PlanTier;
+  detail?: string;
+  timestamp: string;
+}
+
 export interface SystemConfig {
   youtubeApiKeyEncrypted?: string;
   apifyApiTokenEncrypted?: string;
   geminiApiKeyEncrypted?: string;
   apifyMp4ActorId?: string;
+  whopMonthlyCheckoutUrl?: string;
+  whopYearlyCheckoutUrl?: string;
+  whopAgencyCheckoutUrl?: string;
+  whopWebhookSecretEncrypted?: string;
+  whopWebhookLogs?: WhopWebhookLogEntry[];
   botCookiesEncrypted?: string;
   botCookieSummary?: string;
   botStatus: 'not_configured' | 'active' | 'rejected' | 'expired';
@@ -328,6 +354,52 @@ export interface HookAndBlueprintStudioResult {
   hooks: StudioHookItem[];
   blueprints: CapCutBlueprintItem[];
   modelUsed: string;
+  cached?: boolean;
+  cachedAt?: string;
+}
+
+export interface CachedHookStudioEntry {
+  key: string;
+  campaignSlug: string;
+  focusVideoUrl?: string;
+  customAngle?: string;
+  studio: HookAndBlueprintStudioResult;
+  cachedAt: string;
+}
+
+export interface YouTubeTimestampClip {
+  id: string;
+  startTime: string;
+  endTime: string;
+  suggestedHook: string;
+  angleTag: string;
+  whyItWillPop: string;
+}
+
+export interface YouTubeTimestampsResult {
+  videoId: string;
+  videoUrl: string;
+  title: string;
+  channelTitle?: string;
+  clips: YouTubeTimestampClip[];
+  transcriptSource: 'youtube_captions' | 'chapters_and_description';
+  modelUsed: string;
+  cached?: boolean;
+  cachedAt: string;
+}
+
+export interface UserNotification {
+  id: string;
+  userId: string;
+  type: 'low_budget' | 'hot_campaign' | 'referral_reward' | 'plan_upgrade' | 'team_seat';
+  title: string;
+  message: string;
+  campaignId?: string;
+  campaignSlug?: string;
+  campaignUrl?: string;
+  read: boolean;
+  dedupeKey?: string;
+  createdAt: string;
 }
 
 export interface RejectionShieldCheck {
@@ -440,8 +512,108 @@ export interface AdminTrackedClipSummary {
   totalEstimatedEarnings: number;
 }
 
+export interface PublicAuditFeedItem {
+  id: string;
+  campaignSlug: string;
+  campaignTitle: string;
+  campaignUrl: string;
+  cpmRate: number;
+  rulesCount: number;
+  analyzedAt: string;
+  isFeatured: boolean;
+}
+
+export interface AdminAuditFeedItem extends PublicAuditFeedItem {
+  hidden: boolean;
+  source: 'admin_showcase' | 'user_audit';
+}
+
+export interface PromoCode {
+  code: string;
+  discountPercent: number;
+  maxUses: number;
+  usedCount: number;
+  active: boolean;
+  createdAt: string;
+}
+
+export interface PromoValidationResult {
+  valid: boolean;
+  code: string;
+  discountPercent: number;
+  originalPrice: number;
+  discountedPrice: number;
+  savingsAmount: number;
+  message: string;
+}
+
+export interface FolderInspectItem {
+  rank: number;
+  fileName: string;
+  fileType: string;
+  viralHookScore: number;
+  editRecommendation: string;
+  locked?: boolean;
+}
+
+export interface FolderInspectResult {
+  folderUrl: string;
+  provider: 'Google Drive' | 'Dropbox';
+  folderTitle: string;
+  totalFilesDetected: number;
+  items: FolderInspectItem[];
+  modelUsed: string;
+  cached?: boolean;
+  cachedAt: string;
+  proLockedCount: number;
+}
+
+export interface HighIntentFreeUser {
+  id: string;
+  email: string;
+  name: string;
+  campaignsAnalyzedCount: number;
+  lastActiveAt: string;
+  hitDailyQuota: boolean;
+  proTrialExpiresAt?: string;
+}
+
+export interface SupportTicket {
+  id: string;
+  userId?: string;
+  email: string;
+  category: 'Billing & Whop' | 'Campaign URL Issue' | 'Account Access' | 'Feature Request';
+  message: string;
+  status: 'open' | 'resolved';
+  adminNote?: string;
+  createdAt: string;
+}
+
+export interface SupportChatMessage {
+  id: string;
+  sender: 'user' | 'admin';
+  text: string;
+  createdAt: string;
+}
+
+export interface SupportThread {
+  id: string;
+  userEmail: string;
+  userName?: string;
+  category: string;
+  status: 'open' | 'resolved';
+  unreadByAdmin: boolean;
+  unreadByUser: boolean;
+  updatedAt: string;
+  messages: SupportChatMessage[];
+}
+
 export interface AdminOverview {
   users: PublicUser[];
+  highIntentFreeUsers?: HighIntentFreeUser[];
+  promoCodes?: PromoCode[];
+  supportTickets?: SupportTicket[];
+  supportThreads?: SupportThread[];
   systemStatus: {
     hasYoutubeKey: boolean;
     youtubeKeyMasked?: string;
@@ -450,6 +622,13 @@ export interface AdminOverview {
     hasGeminiKey: boolean;
     geminiKeyMasked?: string;
     apifyMp4ActorId?: string;
+    whopMonthlyCheckoutUrl?: string;
+    whopYearlyCheckoutUrl?: string;
+    whopAgencyCheckoutUrl?: string;
+    hasWhopWebhookSecret?: boolean;
+    whopWebhookSecretMasked?: string;
+    whopWebhookLogs?: WhopWebhookLogEntry[];
+    cacheHitsSaved: number;
     botStatus: SystemConfig['botStatus'];
     botStatusMessage?: string;
     botCookieSummary?: string;
@@ -466,6 +645,7 @@ export interface AdminOverview {
   botPool: PublicBotSessionEntry[];
   cachedCampaigns: RadarCampaign[];
   featuredCampaigns?: FeaturedCampaignItem[];
+  publicAuditFeed?: AdminAuditFeedItem[];
   announcement?: GlobalAnnouncement | null;
   totalCampaigns: number;
   totalRemixJobs: number;

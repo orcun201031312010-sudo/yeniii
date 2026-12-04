@@ -64,29 +64,29 @@ export function PWAInstallButton() {
       <button
         type="button"
         onClick={handleInstall}
-        className="w-full px-3 py-2 rounded-lg text-xs font-medium bg-[#06B6D4]/10 hover:bg-[#06B6D4]/20 border border-[#06B6D4]/30 text-[#06B6D4] transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+        className="w-full h-9 px-3 rounded-lg text-xs font-medium bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-200 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
       >
         {isIos ? (
-          <Smartphone className="w-3.5 h-3.5" />
+          <Smartphone className="w-3.5 h-3.5 text-indigo-400" strokeWidth={1.75} />
         ) : (
-          <Download className="w-3.5 h-3.5" />
+          <Download className="w-3.5 h-3.5 text-indigo-400" strokeWidth={1.75} />
         )}
         Install Clipfy App
       </button>
 
       {showIosTip && (
-        <div className="p-2.5 rounded-lg bg-[#09090B] border border-[#27272A] text-[11px] text-[#A1A1AA] flex items-start justify-between gap-2">
+        <div className="p-2.5 rounded-lg bg-[#09090B] border border-zinc-800 text-[11px] text-zinc-400 flex items-start justify-between gap-2">
           <span>
-            In Safari, tap <strong className="text-[#FAFAFA]">Share</strong> then{' '}
-            <strong className="text-[#FAFAFA]">Add to Home Screen</strong>.
+            In Safari, tap <strong className="text-zinc-100 font-medium">Share</strong> then{' '}
+            <strong className="text-zinc-100 font-medium">Add to Home Screen</strong>.
           </span>
           <button
             type="button"
             onClick={() => setShowIosTip(false)}
             aria-label="Dismiss iOS install instructions"
-            className="text-[#71717A] hover:text-[#FAFAFA] shrink-0"
+            className="text-zinc-500 hover:text-zinc-100 shrink-0 cursor-pointer"
           >
-            <X className="w-3 h-3" />
+            <X className="w-3.5 h-3.5" strokeWidth={1.75} />
           </button>
         </div>
       )}
@@ -115,9 +115,9 @@ export function OfflineIndicator() {
   return (
     <div
       role="status"
-      className="px-4 py-2 bg-[#F59E0B]/15 border-b border-[#F59E0B]/30 text-xs text-[#F59E0B] flex items-center justify-center gap-2"
+      className="px-4 py-2 bg-amber-500/10 border-b border-amber-500/20 text-xs text-amber-400 flex items-center justify-center gap-2"
     >
-      <WifiOff className="w-3.5 h-3.5 shrink-0" />
+      <WifiOff className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
       <span>Offline Mode — Cached shell loaded. Reconnect to sync live metrics.</span>
     </div>
   );

@@ -3,25 +3,39 @@ import path from 'node:path';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type {
   ActivityItem,
+  AdminAuditFeedItem,
   BotSessionEntry,
+  CachedHookStudioEntry,
   Campaign,
   CandidateVideo,
   CreditLedgerEntry,
+  FolderInspectResult,
+  PlanTier,
+  PromoCode,
+  PublicAuditFeedItem,
   PublicBotSessionEntry,
   PublicUser,
   PublishedClip,
   RemixJob,
   SystemConfig,
   User,
+  UserNotification,
+  WhopWebhookLogEntry,
+  YouTubeTimestampsResult,
+  SupportTicket,
+  SupportThread,
 } from '../shared/types';
 import {
   calculateCampaignOpportunityScore,
+  computeCampaignRulesCount,
   normalizeCampaignSlug,
   sanitizeHashtagList,
   stableUrlHash,
   verifyAndRankVideos,
 } from '../shared/engine';
 import { hashPassword } from './vault';
+
+export { computeCampaignRulesCount };
 
 export interface ClipfyDatabase {
   users: User[];
@@ -32,6 +46,15 @@ export interface ClipfyDatabase {
   creditLedger: CreditLedgerEntry[];
   publishedClips: PublishedClip[];
   topVideosBySlug?: Record<string, CandidateVideo[]>;
+  hookStudioCache?: Record<string, CachedHookStudioEntry>;
+  youtubeTimestampsCache?: Record<string, YouTubeTimestampsResult>;
+  folderInspectCache?: Record<string, FolderInspectResult>;
+  promoCodes?: PromoCode[];
+  supportTickets?: SupportTicket[];
+  supportThreads?: SupportThread[];
+  notifications?: UserNotification[];
+  publicAuditFeed?: AdminAuditFeedItem[];
+  cacheHitsSaved?: number;
 }
 
 export type StorageBackendMode = 'supabase' | 'local_json';
@@ -61,6 +84,19 @@ function ensureLocalDataDirs(): void {
 
 ensureLocalDataDirs();
 
+export function createDefaultPromoCodes(): PromoCode[] {
+  return [
+    {
+      code: 'FOUNDING50',
+      discountPercent: 50,
+      maxUses: 1000,
+      usedCount: 0,
+      active: true,
+      createdAt: '2026-01-01T00:00:00.000Z',
+    },
+  ];
+}
+
 export const defaultDb = (): ClipfyDatabase => ({
   users: [],
   systemConfig: {
@@ -69,6 +105,7 @@ export const defaultDb = (): ClipfyDatabase => ({
     botPool: [],
     researchCooldownSeconds: 15,
     telemetry: { geminiCalls: 0, crayoJobs: 0, cacheHits: 0 },
+    whopWebhookLogs: [],
     featuredCampaigns: [],
     announcement: null,
   },
@@ -78,6 +115,15 @@ export const defaultDb = (): ClipfyDatabase => ({
   creditLedger: [],
   publishedClips: [],
   topVideosBySlug: {},
+  hookStudioCache: {},
+  youtubeTimestampsCache: {},
+  folderInspectCache: {},
+  promoCodes: createDefaultPromoCodes(),
+  supportTickets: [],
+  supportThreads: [],
+  notifications: [],
+  publicAuditFeed: [],
+  cacheHitsSaved: 0,
 });
 
 /**
@@ -235,6 +281,26 @@ export function normalizeLoadedDb(rawInput: unknown): ClipfyDatabase {
       crayoJobs: Number(rawSys?.telemetry?.crayoJobs ?? 0) || 0,
       cacheHits: Number(rawSys?.telemetry?.cacheHits ?? 0) || 0,
     },
+    whopMonthlyCheckoutUrl:
+      typeof rawSys?.whopMonthlyCheckoutUrl === 'string' && rawSys.whopMonthlyCheckoutUrl.trim()
+        ? rawSys.whopMonthlyCheckoutUrl.trim()
+        : undefined,
+    whopYearlyCheckoutUrl:
+      typeof rawSys?.whopYearlyCheckoutUrl === 'string' && rawSys.whopYearlyCheckoutUrl.trim()
+        ? rawSys.whopYearlyCheckoutUrl.trim()
+        : undefined,
+    whopAgencyCheckoutUrl:
+      typeof rawSys?.whopAgencyCheckoutUrl === 'string' && rawSys.whopAgencyCheckoutUrl.trim()
+        ? rawSys.whopAgencyCheckoutUrl.trim()
+        : undefined,
+    whopWebhookLogs: Array.isArray(rawSys?.whopWebhookLogs)
+      ? rawSys.whopWebhookLogs
+          .filter(
+            (l): l is WhopWebhookLogEntry =>
+              Boolean(l && typeof l === 'object' && typeof l.id === 'string' && typeof l.event === 'string')
+          )
+          .slice(0, 15)
+      : [],
     featuredCampaigns: Array.isArray(rawSys?.featuredCampaigns)
       ? rawSys.featuredCampaigns.filter(
           (f): f is NonNullable<SystemConfig['featuredCampaigns']>[number] =>
@@ -256,22 +322,46 @@ export function normalizeLoadedDb(rawInput: unknown): ClipfyDatabase {
       (u): u is User =>
         Boolean(u && typeof u === 'object' && typeof u.id === 'string' && u.id.trim())
     )
-    .map((u) => ({
-      ...u,
-      isModerator: Boolean(u.isModerator),
-      planTier: (u.planTier === 'pro' ? 'pro' : u.is_admin ? 'pro' : 'free') as 'free' | 'pro',
-      suspended: Boolean(u.suspended),
-      campaignsAnalyzedCount:
-        typeof u.campaignsAnalyzedCount === 'number' && Number.isFinite(u.campaignsAnalyzedCount)
-          ? Math.max(0, Math.round(u.campaignsAnalyzedCount))
-          : campaigns.filter((c) => c.userId === u.id).length,
-      channelKits: Array.isArray(u.channelKits) ? u.channelKits : [],
-      remixBlueprints: Array.isArray(u.remixBlueprints) ? u.remixBlueprints : [],
-      totalSpentCredits:
-        typeof u.totalSpentCredits === 'number' && Number.isFinite(u.totalSpentCredits)
-          ? u.totalSpentCredits
-          : 0,
-    }));
+    .map((u) => {
+      const normalizedTier: PlanTier =
+        u.planTier === 'agency' ? 'agency' : u.planTier === 'pro' || u.is_admin ? 'pro' : 'free';
+      const normalizedTeamEmails = Array.isArray(u.agencyTeamEmails)
+        ? Array.from(
+            new Set(
+              u.agencyTeamEmails
+                .map((e) => (typeof e === 'string' ? e.trim().toLowerCase() : ''))
+                .filter((e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) && e !== u.email?.toLowerCase())
+            )
+          ).slice(0, 4)
+        : [];
+      const normalizedWatchedSlugs = Array.isArray(u.watchedCampaignSlugs)
+        ? Array.from(
+            new Set(
+              u.watchedCampaignSlugs
+                .map((s) => (typeof s === 'string' ? normalizeCampaignSlug(s) : ''))
+                .filter(Boolean)
+            )
+          )
+        : [];
+      return {
+        ...u,
+        isModerator: Boolean(u.isModerator),
+        planTier: normalizedTier,
+        agencyTeamEmails: normalizedTeamEmails,
+        watchedCampaignSlugs: normalizedWatchedSlugs,
+        suspended: Boolean(u.suspended),
+        campaignsAnalyzedCount:
+          typeof u.campaignsAnalyzedCount === 'number' && Number.isFinite(u.campaignsAnalyzedCount)
+            ? Math.max(0, Math.round(u.campaignsAnalyzedCount))
+            : campaigns.filter((c) => c.userId === u.id).length,
+        channelKits: Array.isArray(u.channelKits) ? u.channelKits : [],
+        remixBlueprints: Array.isArray(u.remixBlueprints) ? u.remixBlueprints : [],
+        totalSpentCredits:
+          typeof u.totalSpentCredits === 'number' && Number.isFinite(u.totalSpentCredits)
+            ? u.totalSpentCredits
+            : 0,
+      };
+    });
 
   const rawLedger = Array.isArray(parsed.creditLedger)
     ? parsed.creditLedger
@@ -289,6 +379,130 @@ export function normalizeLoadedDb(rawInput: unknown): ClipfyDatabase {
     status: clip.status || ('Posted' as const),
   }));
 
+  const hookStudioCache: Record<string, CachedHookStudioEntry> =
+    parsed.hookStudioCache && typeof parsed.hookStudioCache === 'object'
+      ? parsed.hookStudioCache
+      : {};
+  const youtubeTimestampsCache: Record<string, YouTubeTimestampsResult> =
+    parsed.youtubeTimestampsCache && typeof parsed.youtubeTimestampsCache === 'object'
+      ? parsed.youtubeTimestampsCache
+      : {};
+  const folderInspectCache: Record<string, FolderInspectResult> =
+    parsed.folderInspectCache && typeof parsed.folderInspectCache === 'object'
+      ? parsed.folderInspectCache
+      : {};
+  const promoCodes: PromoCode[] = Array.isArray(parsed.promoCodes)
+    ? parsed.promoCodes
+        .filter(
+          (p): p is PromoCode =>
+            Boolean(p && typeof p === 'object' && typeof p.code === 'string' && p.code.trim())
+        )
+        .map((p) => ({
+          code: p.code.trim().toUpperCase(),
+          discountPercent: Math.max(1, Math.min(95, Math.round(Number(p.discountPercent) || 10))),
+          maxUses: Math.max(1, Math.round(Number(p.maxUses) || 100)),
+          usedCount: Math.max(0, Math.round(Number(p.usedCount) || 0)),
+          active: typeof p.active === 'boolean' ? p.active : true,
+          createdAt:
+            typeof p.createdAt === 'string' && Number.isFinite(Date.parse(p.createdAt))
+              ? p.createdAt
+              : new Date().toISOString(),
+        }))
+    : createDefaultPromoCodes();
+  const supportTickets: SupportTicket[] = Array.isArray(parsed.supportTickets)
+    ? parsed.supportTickets.filter(
+        (t): t is SupportTicket =>
+          Boolean(t && typeof t === 'object' && typeof t.id === 'string' && typeof t.email === 'string')
+      )
+    : [];
+  const supportThreads: SupportThread[] = Array.isArray(parsed.supportThreads)
+    ? parsed.supportThreads
+        .filter(
+          (th): th is SupportThread =>
+            Boolean(
+              th &&
+                typeof th === 'object' &&
+                typeof th.id === 'string' &&
+                typeof th.userEmail === 'string' &&
+                Array.isArray(th.messages)
+            )
+        )
+        .map((th) => ({
+          id: th.id,
+          userEmail: th.userEmail.trim().toLowerCase(),
+          userName: th.userName,
+          category: th.category || 'Feature Request',
+          status: th.status === 'resolved' ? ('resolved' as const) : ('open' as const),
+          unreadByAdmin: Boolean(th.unreadByAdmin),
+          unreadByUser: Boolean(th.unreadByUser),
+          updatedAt:
+            typeof th.updatedAt === 'string' && Number.isFinite(Date.parse(th.updatedAt))
+              ? th.updatedAt
+              : new Date().toISOString(),
+          messages: Array.isArray(th.messages)
+            ? th.messages
+                .filter((m) => Boolean(m && typeof m.id === 'string' && typeof m.text === 'string'))
+                .map((m) => ({
+                  id: m.id,
+                  sender: m.sender === 'admin' ? ('admin' as const) : ('user' as const),
+                  text: String(m.text),
+                  createdAt:
+                    typeof m.createdAt === 'string' && Number.isFinite(Date.parse(m.createdAt))
+                      ? m.createdAt
+                      : new Date().toISOString(),
+                }))
+            : [],
+        }))
+    : [];
+  const notifications: UserNotification[] = Array.isArray(parsed.notifications)
+    ? parsed.notifications.filter(
+        (n): n is UserNotification =>
+          Boolean(n && typeof n === 'object' && typeof n.id === 'string' && typeof n.userId === 'string')
+      )
+    : [];
+  const publicAuditFeed: AdminAuditFeedItem[] = Array.isArray(parsed.publicAuditFeed)
+    ? parsed.publicAuditFeed
+        .filter(
+          (item): item is AdminAuditFeedItem =>
+            Boolean(
+              item &&
+                typeof item === 'object' &&
+                typeof item.id === 'string' &&
+                typeof item.campaignTitle === 'string' &&
+                typeof item.campaignUrl === 'string'
+            )
+        )
+        .map((item) => ({
+          id: item.id,
+          campaignSlug: normalizeCampaignSlug(item.campaignSlug || item.campaignUrl || item.id),
+          campaignTitle: String(item.campaignTitle).trim().slice(0, 140),
+          campaignUrl: String(item.campaignUrl).trim(),
+          cpmRate:
+            typeof item.cpmRate === 'number' && Number.isFinite(item.cpmRate)
+              ? Number(item.cpmRate.toFixed(2))
+              : 1.5,
+          rulesCount:
+            typeof item.rulesCount === 'number' && Number.isFinite(item.rulesCount)
+              ? Math.max(0, Math.round(item.rulesCount))
+              : 0,
+          analyzedAt:
+            typeof item.analyzedAt === 'string' && Number.isFinite(Date.parse(item.analyzedAt))
+              ? item.analyzedAt
+              : new Date().toISOString(),
+          isFeatured: Boolean(item.isFeatured),
+          hidden: Boolean(item.hidden),
+          source:
+            item.source === 'admin_showcase'
+              ? ('admin_showcase' as const)
+              : ('user_audit' as const),
+        }))
+        .slice(0, 30)
+    : [];
+  const cacheHitsSaved = Math.max(
+    Number(parsed.cacheHitsSaved ?? 0) || 0,
+    Number(systemConfig.telemetry?.cacheHits ?? 0) || 0
+  );
+
   return {
     users,
     systemConfig,
@@ -298,6 +512,15 @@ export function normalizeLoadedDb(rawInput: unknown): ClipfyDatabase {
     creditLedger: rawLedger,
     publishedClips: rawTrackedClips,
     topVideosBySlug,
+    hookStudioCache,
+    youtubeTimestampsCache,
+    folderInspectCache,
+    promoCodes,
+    supportTickets,
+    supportThreads,
+    notifications,
+    publicAuditFeed,
+    cacheHitsSaved,
   };
 }
 
@@ -767,10 +990,76 @@ export async function ensureDefaultAdminAccount(): Promise<void> {
   });
 }
 
-export function toPublicUser(user: User): PublicUser {
+export function resolveEffectivePlanTier(
+  db: ClipfyDatabase,
+  user: User,
+  nowMs = Date.now()
+): { planTier: PlanTier; ownPlanTier: PlanTier; agencyOwnerEmail?: string } {
+  const ownPlanTier: PlanTier =
+    user.planTier === 'agency'
+      ? 'agency'
+      : user.planTier === 'pro' || user.is_admin
+      ? 'pro'
+      : 'free';
+
+  if (ownPlanTier === 'agency' || ownPlanTier === 'pro') {
+    return { planTier: ownPlanTier, ownPlanTier };
+  }
+
+  if (user.proTrialExpiresAt) {
+    const trialExpiresMs = Date.parse(user.proTrialExpiresAt);
+    if (Number.isFinite(trialExpiresMs) && trialExpiresMs > nowMs) {
+      return { planTier: 'pro', ownPlanTier: 'free' };
+    }
+  }
+
+  const userEmail = (user.email || '').trim().toLowerCase();
+  if (userEmail) {
+    const owner = (db.users || []).find(
+      (candidate) =>
+        candidate.id !== user.id &&
+        candidate.planTier === 'agency' &&
+        !candidate.suspended &&
+        Array.isArray(candidate.agencyTeamEmails) &&
+        candidate.agencyTeamEmails
+          .slice(0, 4)
+          .some((seat) => seat.trim().toLowerCase() === userEmail)
+    );
+    if (owner) {
+      return {
+        planTier: 'pro',
+        ownPlanTier: 'free',
+        agencyOwnerEmail: owner.email,
+      };
+    }
+  }
+
+  return { planTier: 'free', ownPlanTier: 'free' };
+}
+
+export function touchUserActivity(
+  db: ClipfyDatabase,
+  userId: string,
+  nowIso = new Date().toISOString()
+): void {
+  const target = (db.users || []).find((u) => u.id === userId);
+  if (target) {
+    target.lastActiveAt = nowIso;
+  }
+}
+
+export function hasProOrAgencyAccess(db: ClipfyDatabase, user: User): boolean {
+  const resolved = resolveEffectivePlanTier(db, user);
+  return resolved.planTier === 'pro' || resolved.planTier === 'agency';
+}
+
+export function toPublicUser(user: User, db?: ClipfyDatabase): PublicUser {
   if (!user || typeof user.id !== 'string' || !user.id.trim()) {
     throw new Error('User record is missing a valid id.');
   }
+  const resolvedDb = db ?? getDbSnapshot();
+  const resolvedPlan = resolveEffectivePlanTier(resolvedDb, user);
+
   const {
     passwordHash: _ph,
     personalCrCookiesEncrypted: _cr,
@@ -782,7 +1071,12 @@ export function toPublicUser(user: User): PublicUser {
     credits: typeof rest.credits === 'number' && Number.isFinite(rest.credits) ? rest.credits : 0,
     is_admin: Boolean(rest.is_admin),
     isModerator: Boolean(rest.isModerator),
-    planTier: rest.planTier === 'pro' || rest.is_admin ? 'pro' : 'free',
+    planTier: resolvedPlan.planTier,
+    ownPlanTier: resolvedPlan.ownPlanTier,
+    effectivePlanTier: resolvedPlan.planTier,
+    agencyOwnerEmail: resolvedPlan.agencyOwnerEmail,
+    agencyTeamEmails: Array.isArray(rest.agencyTeamEmails) ? rest.agencyTeamEmails.slice(0, 4) : [],
+    watchedCampaignSlugs: Array.isArray(rest.watchedCampaignSlugs) ? rest.watchedCampaignSlugs : [],
     suspended: Boolean(rest.suspended),
     campaignsAnalyzedCount:
       typeof rest.campaignsAnalyzedCount === 'number' && Number.isFinite(rest.campaignsAnalyzedCount)
@@ -842,6 +1136,191 @@ export function appendCreditLedger(
     db.creditLedger = db.creditLedger.slice(0, 1000);
   }
   return item;
+}
+
+export function appendNotification(
+  db: ClipfyDatabase,
+  entry: Omit<UserNotification, 'id' | 'read' | 'createdAt'> & { read?: boolean }
+): UserNotification | null {
+  if (!Array.isArray(db.notifications)) {
+    db.notifications = [];
+  }
+
+  if (entry.dedupeKey) {
+    const sixHoursAgo = Date.now() - 6 * 60 * 60 * 1000;
+    const duplicate = db.notifications.find(
+      (n) =>
+        n.userId === entry.userId &&
+        n.dedupeKey === entry.dedupeKey &&
+        (!n.read || Date.parse(n.createdAt) > sixHoursAgo)
+    );
+    if (duplicate) {
+      return null;
+    }
+  }
+
+  const notification: UserNotification = {
+    ...entry,
+    id: `notif_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    read: Boolean(entry.read),
+    createdAt: new Date().toISOString(),
+  };
+  db.notifications.unshift(notification);
+
+  if (db.notifications.length > 800) {
+    db.notifications = db.notifications.slice(0, 800);
+  }
+  return notification;
+}
+
+export function notifyWatchersOfLowBudget(
+  db: ClipfyDatabase,
+  campaign: Pick<Campaign, 'id' | 'crCampaignId' | 'campaignSlug' | 'title' | 'url' | 'budgetRemainingPercent'>
+): number {
+  const pct = campaign.budgetRemainingPercent;
+  if (typeof pct !== 'number' || !Number.isFinite(pct) || pct >= 25) {
+    return 0;
+  }
+  const slug = normalizeCampaignSlug(campaign.campaignSlug || campaign.crCampaignId || campaign.id);
+  if (!slug) return 0;
+
+  const roundedPct = Math.max(0, Math.round(pct));
+  let createdCount = 0;
+
+  for (const user of db.users || []) {
+    if (user.suspended) continue;
+    const watched = Array.isArray(user.watchedCampaignSlugs)
+      ? user.watchedCampaignSlugs
+      : [];
+    if (!watched.includes(slug)) continue;
+
+    const created = appendNotification(db, {
+      userId: user.id,
+      type: 'low_budget',
+      title: `Low Budget Alert: ${campaign.title}`,
+      message: `Low Budget Alert: ${campaign.title} only has ${roundedPct}% budget left — submit your clips now.`,
+      campaignId: campaign.id,
+      campaignSlug: slug,
+      campaignUrl: campaign.url,
+      dedupeKey: `low_budget_${slug}`,
+    });
+    if (created) createdCount += 1;
+  }
+
+  return createdCount;
+}
+
+export function appendWhopWebhookLog(
+  db: ClipfyDatabase,
+  entry: Omit<WhopWebhookLogEntry, 'id' | 'timestamp'>
+): WhopWebhookLogEntry {
+  if (!Array.isArray(db.systemConfig.whopWebhookLogs)) {
+    db.systemConfig.whopWebhookLogs = [];
+  }
+  const log: WhopWebhookLogEntry = {
+    ...entry,
+    id: `whop_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    timestamp: new Date().toISOString(),
+  };
+  db.systemConfig.whopWebhookLogs.unshift(log);
+  db.systemConfig.whopWebhookLogs = db.systemConfig.whopWebhookLogs.slice(0, 15);
+  return log;
+}
+
+export function incrementCacheHitSaved(db: ClipfyDatabase, count = 1): number {
+  if (!db.systemConfig.telemetry) {
+    db.systemConfig.telemetry = { geminiCalls: 0, crayoJobs: 0, cacheHits: 0 };
+  }
+  db.systemConfig.telemetry.cacheHits += count;
+  const current = Math.max(
+    Number(db.cacheHitsSaved ?? 0) || 0,
+    Number(db.systemConfig.telemetry.cacheHits) - count
+  );
+  db.cacheHitsSaved = current + count;
+  return db.cacheHitsSaved;
+}
+
+export function sortPublicAuditFeed(items: AdminAuditFeedItem[]): AdminAuditFeedItem[] {
+  return [...items].sort((a, b) => {
+    const featDiff = (b.isFeatured ? 1 : 0) - (a.isFeatured ? 1 : 0);
+    if (featDiff !== 0) return featDiff;
+    return Date.parse(b.analyzedAt) - Date.parse(a.analyzedAt);
+  });
+}
+
+export function toSanitizedPublicAuditItem(item: AdminAuditFeedItem): PublicAuditFeedItem {
+  return {
+    id: item.id,
+    campaignSlug: item.campaignSlug,
+    campaignTitle: item.campaignTitle,
+    campaignUrl: item.campaignUrl,
+    cpmRate: item.cpmRate,
+    rulesCount: item.rulesCount,
+    analyzedAt: item.analyzedAt,
+    isFeatured: item.isFeatured,
+  };
+}
+
+export function upsertPublicAuditFeedEntry(
+  db: ClipfyDatabase,
+  campaign: Pick<Campaign, 'id' | 'crCampaignId' | 'campaignSlug' | 'title' | 'url' | 'cpmRate' | 'rules'>,
+  options: {
+    source?: 'admin_showcase' | 'user_audit';
+    isFeatured?: boolean;
+    hidden?: boolean;
+  } = {}
+): AdminAuditFeedItem {
+  if (!Array.isArray(db.publicAuditFeed)) {
+    db.publicAuditFeed = [];
+  }
+
+  const slug = normalizeCampaignSlug(campaign.campaignSlug || campaign.crCampaignId || campaign.url || campaign.id);
+  const existingIdx = db.publicAuditFeed.findIndex(
+    (entry) =>
+      entry.campaignSlug === slug ||
+      normalizeCampaignSlug(entry.campaignUrl) === slug
+  );
+  const existing = existingIdx >= 0 ? db.publicAuditFeed[existingIdx] : undefined;
+
+  const nowIso = new Date().toISOString();
+  const cpmRate =
+    typeof campaign.cpmRate === 'number' && Number.isFinite(campaign.cpmRate)
+      ? Number(campaign.cpmRate.toFixed(2))
+      : existing?.cpmRate ?? 1.5;
+
+  const nextEntry: AdminAuditFeedItem = {
+    id: existing?.id || `aud_${stableUrlHash(slug || campaign.url)}`,
+    campaignSlug: slug,
+    campaignTitle: (campaign.title || existing?.campaignTitle || 'Content Rewards Campaign')
+      .trim()
+      .slice(0, 140),
+    campaignUrl: campaign.url,
+    cpmRate,
+    rulesCount: computeCampaignRulesCount(campaign),
+    analyzedAt: nowIso,
+    isFeatured:
+      typeof options.isFeatured === 'boolean'
+        ? options.isFeatured
+        : Boolean(existing?.isFeatured),
+    hidden:
+      typeof options.hidden === 'boolean'
+        ? options.hidden
+        : Boolean(existing?.hidden),
+    source:
+      options.source === 'admin_showcase'
+        ? 'admin_showcase'
+        : existing?.source || 'user_audit',
+  };
+
+  if (existingIdx >= 0) {
+    db.publicAuditFeed.splice(existingIdx, 1);
+  }
+  db.publicAuditFeed.unshift(nextEntry);
+
+  // Cap at latest 30 entries while preserving pinned featured showcase entries
+  db.publicAuditFeed = sortPublicAuditFeed(db.publicAuditFeed).slice(0, 30);
+
+  return nextEntry;
 }
 
 export function seedStarterWorkspaceForUser(db: ClipfyDatabase, userId: string): void {

@@ -1,34 +1,58 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   Ban,
   Bot,
+  Check,
   CheckCircle2,
+  Clock,
   Coins,
   Cookie,
+  Copy,
+  CreditCard,
+  Crown,
   Database,
   Download,
+  Eye,
+  EyeOff,
   Flame,
   KeyRound,
   LayoutDashboard,
+  LifeBuoy,
   Loader2,
   Megaphone,
+  MessageSquare,
+  Package,
+  PauseCircle,
+  Pin,
+  PinOff,
+  PlayCircle,
   Plus,
+  Radio,
   RefreshCw,
   RotateCcw,
   Search,
+  Send,
   Shield,
   SlidersHorizontal,
+  Sparkles,
+  Tag,
   Trash2,
+  User,
   Users,
   X,
+  Zap,
 } from 'lucide-react';
 import type {
+  AdminAuditFeedItem,
   AdminOverview,
   CookieHealthCheckResult,
   FeaturedCampaignItem,
+  PlanTier,
+  PromoCode,
   PublicUser,
   RadarCampaign,
+  SupportThread,
 } from '../../shared/types';
 import { api } from '../lib/api';
 import { useToast } from './ui/ToastStack';
@@ -39,6 +63,8 @@ type AdminTab =
   | 'bots'
   | 'integrations'
   | 'campaigns'
+  | 'showcase'
+  | 'support'
   | 'logs';
 
 interface AdminPanelModalProps {
@@ -73,6 +99,20 @@ function formatUptime(seconds: number | undefined): string {
   if (hrs > 0) return `${hrs}h ${mins}m`;
   if (mins > 0) return `${mins}m ${secs}s`;
   return `${secs}s`;
+}
+
+function formatRelativeTime(iso: string | undefined): string {
+  if (!iso) return 'Just now';
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return 'Just now';
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return 'Just now';
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  return `${days}d ago`;
 }
 
 export function AdminPanelModal({
@@ -117,6 +157,11 @@ export function AdminPanelModal({
   const [geminiKeyInput, setGeminiKeyInput] = useState('');
   const [apifyActorInput, setApifyActorInput] = useState('');
   const [cooldownInput, setCooldownInput] = useState('15');
+  const [whopMonthlyUrlInput, setWhopMonthlyUrlInput] = useState('');
+  const [whopYearlyUrlInput, setWhopYearlyUrlInput] = useState('');
+  const [whopAgencyUrlInput, setWhopAgencyUrlInput] = useState('');
+  const [whopWebhookSecretInput, setWhopWebhookSecretInput] = useState('');
+  const [copiedWebhookUrl, setCopiedWebhookUrl] = useState(false);
   const [savingIntegrations, setSavingIntegrations] = useState(false);
   const [clearingCache, setClearingCache] = useState(false);
   const [confirmPurgeAllCache, setConfirmPurgeAllCache] = useState(false);
@@ -154,7 +199,44 @@ export function AdminPanelModal({
   const [featuredTag, setFeaturedTag] = useState('');
   const [savingFeatured, setSavingFeatured] = useState(false);
 
+  // Live Feed & Showcase state
+  const [showcaseUrl, setShowcaseUrl] = useState('');
+  const [showcasePinToTop, setShowcasePinToTop] = useState(true);
+  const [showcaseForceRefresh, setShowcaseForceRefresh] = useState(false);
+  const [publishingShowcase, setPublishingShowcase] = useState(false);
+  const [busyFeedId, setBusyFeedId] = useState<string | null>(null);
+
+  // High-Intent Trial & Promo Manager state
+  const [grantingTrialId, setGrantingTrialId] = useState<string | null>(null);
+  const [promoCodeDraft, setPromoCodeDraft] = useState('');
+  const [promoDiscountDraft, setPromoDiscountDraft] = useState('50');
+  const [promoMaxUsesDraft, setPromoMaxUsesDraft] = useState('100');
+  const [creatingPromo, setCreatingPromo] = useState(false);
+  const [busyPromoCode, setBusyPromoCode] = useState<string | null>(null);
+
+  // Live Support Chat Inbox state
+  const [supportThreads, setSupportThreads] = useState<SupportThread[]>([]);
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [threadReplyText, setThreadReplyText] = useState('');
+  const [sendingReply, setSendingReply] = useState(false);
+  const [updatingThreadId, setUpdatingThreadId] = useState<string | null>(null);
+  const [supportSearch, setSupportSearch] = useState('');
+  const [supportStatusFilter, setSupportStatusFilter] = useState<'all' | 'open' | 'resolved'>('all');
+
+  const liveSupportChatEndRef = useRef<HTMLDivElement>(null);
+
   const isFullAdmin = Boolean(currentUser.is_admin);
+
+  const fetchSupportThreads = useCallback(async () => {
+    try {
+      const res = await api.adminGetSupportThreads();
+      if (Array.isArray(res?.threads)) {
+        setSupportThreads(res.threads);
+      }
+    } catch {
+      // background polling
+    }
+  }, []);
 
   const loadOverview = useCallback(async () => {
     setLoading(true);
@@ -162,8 +244,14 @@ export function AdminPanelModal({
     try {
       const data = await api.adminOverview();
       setOverview(data);
+      if (Array.isArray(data.supportThreads)) {
+        setSupportThreads(data.supportThreads);
+      }
       setApifyActorInput(data.systemStatus.apifyMp4ActorId || 'apify~social-media-video-downloader');
       setCooldownInput(String(data.systemStatus.researchCooldownSeconds ?? 15));
+      setWhopMonthlyUrlInput(data.systemStatus.whopMonthlyCheckoutUrl || '');
+      setWhopYearlyUrlInput(data.systemStatus.whopYearlyCheckoutUrl || '');
+      setWhopAgencyUrlInput(data.systemStatus.whopAgencyCheckoutUrl || '');
       setAnnouncementDraft(data.announcement?.message || '');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load admin overview.');
@@ -171,6 +259,127 @@ export function AdminPanelModal({
       setLoading(false);
     }
   }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    void fetchSupportThreads();
+    const interval = window.setInterval(fetchSupportThreads, 4000);
+    return () => window.clearInterval(interval);
+  }, [open, fetchSupportThreads]);
+
+  const unreadThreadsCount = useMemo(() => {
+    return supportThreads.filter((t) => t.unreadByAdmin).length;
+  }, [supportThreads]);
+
+  const filteredSupportThreads = useMemo(() => {
+    return supportThreads.filter((t) => {
+      if (supportStatusFilter === 'open' && t.status !== 'open') return false;
+      if (supportStatusFilter === 'resolved' && t.status !== 'resolved') return false;
+      if (supportSearch.trim()) {
+        const q = supportSearch.trim().toLowerCase();
+        return (
+          t.userEmail.toLowerCase().includes(q) ||
+          (t.userName && t.userName.toLowerCase().includes(q)) ||
+          t.category.toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [supportThreads, supportStatusFilter, supportSearch]);
+
+  const activeThread = useMemo(() => {
+    if (activeThreadId) {
+      const found = supportThreads.find((t) => t.id === activeThreadId);
+      if (found) return found;
+    }
+    return filteredSupportThreads[0] || supportThreads[0] || null;
+  }, [supportThreads, filteredSupportThreads, activeThreadId]);
+
+  useEffect(() => {
+    if (activeTab === 'support' && activeThread?.unreadByAdmin) {
+      void api.adminUpdateSupportThreadStatus(activeThread.id, { markRead: true }).then((res) => {
+        if (res?.threads) setSupportThreads(res.threads);
+      });
+    }
+    liveSupportChatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [activeTab, activeThread?.id, activeThread?.messages?.length]);
+
+  async function handleAdminReply(e?: React.FormEvent) {
+    if (e) e.preventDefault();
+    if (!activeThread || !threadReplyText.trim() || sendingReply) return;
+    const clean = threadReplyText.trim();
+    setSendingReply(true);
+    try {
+      const res = await api.adminReplySupportThread(activeThread.id, clean);
+      if (res?.threads) setSupportThreads(res.threads);
+      setThreadReplyText('');
+      pushToast({
+        kind: 'success',
+        title: 'Reply Sent',
+        detail: `Sent reply to ${activeThread.userEmail}`,
+      });
+      setTimeout(() => {
+        liveSupportChatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+      }, 50);
+    } catch (err) {
+      pushToast({
+        kind: 'error',
+        title: 'Reply Failed',
+        detail: err instanceof Error ? err.message : 'Unable to send reply.',
+      });
+    } finally {
+      setSendingReply(false);
+    }
+  }
+
+  async function handleToggleThreadStatus(threadId: string, currentStatus: 'open' | 'resolved') {
+    setUpdatingThreadId(threadId);
+    try {
+      const nextStatus = currentStatus === 'open' ? 'resolved' : 'open';
+      const res = await api.adminUpdateSupportThreadStatus(threadId, { status: nextStatus });
+      if (res?.threads) setSupportThreads(res.threads);
+      pushToast({
+        kind: 'info',
+        title: nextStatus === 'resolved' ? 'Thread Resolved' : 'Thread Reopened',
+        detail: `Status updated for support thread.`,
+      });
+    } catch (err) {
+      pushToast({
+        kind: 'error',
+        title: 'Update Failed',
+        detail: err instanceof Error ? err.message : 'Unable to update status.',
+      });
+    } finally {
+      setUpdatingThreadId(null);
+    }
+  }
+
+  async function handleDeleteThread(threadId: string) {
+    if (!confirm('Are you sure you want to permanently delete this support thread?')) return;
+    setUpdatingThreadId(threadId);
+    try {
+      const res = await api.adminDeleteSupportThread(threadId);
+      if (res?.threads) {
+        setSupportThreads(res.threads);
+        if (activeThreadId === threadId) {
+          setActiveThreadId(res.threads[0]?.id || null);
+        }
+      }
+      pushToast({
+        kind: 'info',
+        title: 'Thread Deleted',
+        detail: 'Support thread removed.',
+      });
+    } catch (err) {
+      pushToast({
+        kind: 'error',
+        title: 'Delete Failed',
+        detail: err instanceof Error ? err.message : 'Unable to delete thread.',
+      });
+    } finally {
+      setUpdatingThreadId(null);
+    }
+  }
 
   useEffect(() => {
     if (open) {
@@ -485,14 +694,19 @@ export function AdminPanelModal({
         geminiApiKey: geminiKeyInput.trim() || undefined,
         apifyMp4ActorId: apifyActorInput.trim() || undefined,
         researchCooldownSeconds: Number.isFinite(cooldown) ? cooldown : undefined,
+        whopMonthlyCheckoutUrl: whopMonthlyUrlInput.trim(),
+        whopYearlyCheckoutUrl: whopYearlyUrlInput.trim(),
+        whopAgencyCheckoutUrl: whopAgencyUrlInput.trim(),
+        whopWebhookSecret: whopWebhookSecretInput.trim() || undefined,
       });
       setYtKeyInput('');
       setApifyTokenInput('');
       setGeminiKeyInput('');
+      setWhopWebhookSecretInput('');
       pushToast({
         kind: 'success',
         title: 'System Config Saved',
-        detail: 'Encrypted integration keys and cooldown updated.',
+        detail: 'Encrypted integration keys, Whop billing URLs, and cooldown updated.',
       });
       await loadOverview();
     } catch (err) {
@@ -506,7 +720,7 @@ export function AdminPanelModal({
     }
   }
 
-  async function handleClearIntegrationKey(provider: 'youtube' | 'apify' | 'gemini') {
+  async function handleClearIntegrationKey(provider: 'youtube' | 'apify' | 'gemini' | 'whop') {
     try {
       await api.adminClearIntegrationKey(provider);
       pushToast({
@@ -627,7 +841,7 @@ export function AdminPanelModal({
 
   async function handleManageUser(
     userId: string,
-    payload: { planTier?: 'free' | 'pro'; suspended?: boolean; resetUsage?: boolean }
+    payload: { planTier?: PlanTier; suspended?: boolean; resetUsage?: boolean }
   ) {
     setBusyUserId(userId);
     try {
@@ -635,10 +849,16 @@ export function AdminPanelModal({
       if (res.user.id === currentUser.id) {
         onCurrentUserUpdated(res.user);
       }
+      const tierLabel =
+        res.user.planTier === 'agency'
+          ? 'Agency (5 Seats)'
+          : res.user.planTier === 'pro'
+          ? 'Pro'
+          : 'Free';
       pushToast({
         kind: 'success',
         title: 'Account Updated',
-        detail: `${res.user.email} updated (${res.user.planTier === 'pro' ? 'Pro' : 'Free'}${res.user.suspended ? ', Suspended' : ''}).`,
+        detail: `${res.user.email} updated (${tierLabel}${res.user.suspended ? ', Suspended' : ''}).`,
       });
       await loadOverview();
     } catch (err) {
@@ -798,12 +1018,204 @@ export function AdminPanelModal({
     }
   }
 
+  async function handlePublishShowcase(e: React.FormEvent) {
+    e.preventDefault();
+    const trimmed = showcaseUrl.trim();
+    if (!trimmed) return;
+    setPublishingShowcase(true);
+    try {
+      const res = await api.adminShowcaseAnalyze({
+        url: trimmed,
+        pinToTop: showcasePinToTop,
+        forceRefresh: showcaseForceRefresh,
+      });
+      setShowcaseUrl('');
+      setOverview((prev) =>
+        prev ? { ...prev, publicAuditFeed: res.feed } : prev
+      );
+      pushToast({
+        kind: 'success',
+        title: 'Published to Landing Feed',
+        detail: `${res.campaign.title} (${res.cached ? '6h cache hit' : 'live audit'}) is live.`,
+      });
+      await loadOverview();
+      onCampaignsMutated?.();
+    } catch (err) {
+      pushToast({
+        kind: 'error',
+        title: 'Showcase Publish Failed',
+        detail: err instanceof Error ? err.message : 'Unable to analyze showcase campaign.',
+      });
+    } finally {
+      setPublishingShowcase(false);
+    }
+  }
+
+  async function handleToggleFeedItem(
+    item: AdminAuditFeedItem,
+    patch: { hidden?: boolean; isFeatured?: boolean }
+  ) {
+    setBusyFeedId(item.id);
+    try {
+      const res = await api.adminUpdateAuditFeedItem(item.id, patch);
+      setOverview((prev) =>
+        prev ? { ...prev, publicAuditFeed: res.feed } : prev
+      );
+      pushToast({
+        kind: 'info',
+        title: 'Live Feed Updated',
+        detail: `${item.campaignTitle} updated.`,
+      });
+    } catch (err) {
+      pushToast({
+        kind: 'error',
+        title: 'Update Failed',
+        detail: err instanceof Error ? err.message : 'Unable to update feed item.',
+      });
+    } finally {
+      setBusyFeedId(null);
+    }
+  }
+
+  async function handleDeleteFeedItem(item: AdminAuditFeedItem) {
+    setBusyFeedId(item.id);
+    try {
+      const res = await api.adminDeleteAuditFeedItem(item.id);
+      setOverview((prev) =>
+        prev ? { ...prev, publicAuditFeed: res.feed } : prev
+      );
+      pushToast({
+        kind: 'info',
+        title: 'Removed From Live Feed',
+        detail: `${item.campaignTitle} removed from landing feed.`,
+      });
+    } catch (err) {
+      pushToast({
+        kind: 'error',
+        title: 'Delete Failed',
+        detail: err instanceof Error ? err.message : 'Unable to delete feed item.',
+      });
+    } finally {
+      setBusyFeedId(null);
+    }
+  }
+
+  async function handleGrantTrial(userId: string, email: string) {
+    setGrantingTrialId(userId);
+    try {
+      const res = await api.adminGrantTrial(userId);
+      setOverview((prev) =>
+        prev
+          ? {
+              ...prev,
+              highIntentFreeUsers: res.highIntentFreeUsers,
+              users: prev.users.map((u) =>
+                u.id === userId ? { ...u, ...res.user } : u
+              ),
+            }
+          : prev
+      );
+      pushToast({
+        kind: 'success',
+        title: '7-Day Pro Trial Granted',
+        detail: `${email} now has 7-day Pro access and was notified.`,
+      });
+    } catch (err) {
+      pushToast({
+        kind: 'error',
+        title: 'Trial Grant Failed',
+        detail: err instanceof Error ? err.message : 'Unable to grant Pro trial.',
+      });
+    } finally {
+      setGrantingTrialId(null);
+    }
+  }
+
+  async function handleCreatePromo(e: React.FormEvent) {
+    e.preventDefault();
+    const cleaned = promoCodeDraft.trim().toUpperCase();
+    if (!cleaned) return;
+    setCreatingPromo(true);
+    try {
+      const res = await api.adminCreatePromo({
+        code: cleaned,
+        discountPercent: Math.max(1, Math.min(100, Math.round(Number(promoDiscountDraft) || 50))),
+        maxUses: Math.max(1, Math.round(Number(promoMaxUsesDraft) || 100)),
+      });
+      setPromoCodeDraft('');
+      setOverview((prev) =>
+        prev ? { ...prev, promoCodes: res.promoCodes } : prev
+      );
+      pushToast({
+        kind: 'success',
+        title: `Created Promo ${res.promoCode.code}`,
+        detail: `${res.promoCode.discountPercent}% off · ${res.promoCode.maxUses} max uses.`,
+      });
+    } catch (err) {
+      pushToast({
+        kind: 'error',
+        title: 'Create Promo Failed',
+        detail: err instanceof Error ? err.message : 'Unable to create promo code.',
+      });
+    } finally {
+      setCreatingPromo(false);
+    }
+  }
+
+  async function handleTogglePromo(promo: PromoCode) {
+    setBusyPromoCode(promo.code);
+    try {
+      const res = await api.adminTogglePromo(promo.code, { active: !promo.active });
+      setOverview((prev) =>
+        prev ? { ...prev, promoCodes: res.promoCodes } : prev
+      );
+      pushToast({
+        kind: 'info',
+        title: `${res.promoCode.code} ${res.promoCode.active ? 'Activated' : 'Paused'}`,
+        detail: `${res.promoCode.usedCount}/${res.promoCode.maxUses} redemptions used.`,
+      });
+    } catch (err) {
+      pushToast({
+        kind: 'error',
+        title: 'Update Failed',
+        detail: err instanceof Error ? err.message : 'Unable to update promo code.',
+      });
+    } finally {
+      setBusyPromoCode(null);
+    }
+  }
+
+  async function handleDeletePromo(code: string) {
+    setBusyPromoCode(code);
+    try {
+      const res = await api.adminDeletePromo(code);
+      setOverview((prev) =>
+        prev ? { ...prev, promoCodes: res.promoCodes } : prev
+      );
+      pushToast({
+        kind: 'info',
+        title: `Deleted Promo ${code}`,
+        detail: 'Promo code removed from checkout validation.',
+      });
+    } catch (err) {
+      pushToast({
+        kind: 'error',
+        title: 'Delete Failed',
+        detail: err instanceof Error ? err.message : 'Unable to delete promo code.',
+      });
+    } finally {
+      setBusyPromoCode(null);
+    }
+  }
+
   const navItems: { id: AdminTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
     { id: 'users', label: 'Users & Credits', icon: Users },
     { id: 'bots', label: 'Bot Pool & Cookies', icon: Bot },
     { id: 'integrations', label: 'API Keys & Cache', icon: KeyRound },
     { id: 'campaigns', label: 'Campaigns', icon: SlidersHorizontal },
+    { id: 'showcase', label: 'Live Feed & Showcase', icon: Radio },
+    { id: 'support', label: 'Live Support', icon: LifeBuoy },
     { id: 'logs', label: 'Audit & Ledger', icon: Activity },
   ];
 
@@ -811,7 +1223,7 @@ export function AdminPanelModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#0B1020]/85 backdrop-blur-md flex items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-0 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="admin-console-title"
@@ -819,53 +1231,56 @@ export function AdminPanelModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full h-full sm:h-[90vh] sm:max-w-7xl bg-[#0B1020] border-2 border-white/15 sm:rounded-3xl flex flex-col overflow-hidden shadow-[0_28px_90px_rgba(0,0,0,0.9)] animate-pop"
+        className="w-full h-full sm:h-[90vh] sm:max-w-7xl bg-[#09090B] border border-white/[0.08] sm:rounded-xl flex flex-col overflow-hidden shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06),0_28px_90px_rgba(0,0,0,0.92)] animate-studio-modal"
       >
         {/* Top Bar */}
-        <header className="h-16 px-4 sm:px-6 border-b border-white/10 bg-[#131B31] flex items-center justify-between gap-4 shrink-0">
+        <header className="h-14 px-4 sm:px-6 border-b border-zinc-800/80 bg-[#111113] flex items-center justify-between gap-4 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-2xl bg-[#22D3EE]/15 border-2 border-[#22D3EE]/35 flex items-center justify-center text-[#22D3EE] shrink-0">
-              <Shield className="w-5 h-5" />
+            <div className="w-8 h-8 rounded-lg bg-zinc-900 border border-white/[0.08] flex items-center justify-center text-indigo-400 shrink-0">
+              <Shield className="w-4 h-4" strokeWidth={1.75} />
             </div>
             <div className="min-w-0">
               <h2
                 id="admin-console-title"
-                className="font-display text-sm sm:text-base font-extrabold text-[#FAFAFA] truncate"
+                className="text-sm sm:text-base font-semibold tracking-tight text-zinc-100 truncate"
               >
-                Clipfy Admin Console 🛡️
+                Clipfy Admin Console
               </h2>
-              <p className="text-[11px] text-[#A1A1AA] truncate font-mono-num">
+              <p className="text-[11px] text-zinc-500 truncate">
                 {currentUser.email} · {isFullAdmin ? 'Full Admin' : 'Moderator'}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={handleExportAuditJson}
               disabled={!overview}
-              className="hidden sm:inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-1.5 rounded-2xl btn-3d-surface text-xs font-bold text-[#FAFAFA] disabled:opacity-50 cursor-pointer"
+              className="hidden sm:inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-zinc-200 disabled:opacity-40 cursor-pointer transition-colors"
             >
-              <Download className="w-3.5 h-3.5 text-[#22D3EE]" />
+              <Download className="w-3.5 h-3.5 text-zinc-400" strokeWidth={1.75} />
               Export Audit
             </button>
             <button
               type="button"
               onClick={loadOverview}
               disabled={loading}
-              className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-1.5 rounded-2xl btn-3d-surface text-xs font-bold text-[#FAFAFA] disabled:opacity-50 cursor-pointer"
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-zinc-200 disabled:opacity-40 cursor-pointer transition-colors"
             >
-              <RefreshCw className={`w-3.5 h-3.5 text-[#34D399] ${loading ? 'animate-spin' : ''}`} />
+              <RefreshCw
+                className={`w-3.5 h-3.5 text-emerald-400 ${loading ? 'animate-spin' : ''}`}
+                strokeWidth={1.75}
+              />
               <span className="hidden sm:inline">Refresh</span>
             </button>
             <button
               type="button"
               onClick={onClose}
               aria-label="Close Admin Panel"
-              className="w-9 h-9 rounded-xl text-[#A1A1AA] hover:text-[#FAFAFA] hover:bg-white/10 flex items-center justify-center cursor-pointer transition-colors"
+              className="w-8 h-8 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/80 flex items-center justify-center cursor-pointer transition-colors"
             >
-              <X className="w-4 h-4" />
+              <X className="w-4 h-4" strokeWidth={1.75} />
             </button>
           </div>
         </header>
@@ -875,7 +1290,7 @@ export function AdminPanelModal({
           {/* Navigation Sidebar / Mobile Bar */}
           <nav
             aria-label="Admin Console Sections"
-            className="w-full md:w-60 shrink-0 border-b md:border-b-0 md:border-r border-white/10 bg-[#131B31]/65 p-2.5 md:p-3.5 flex md:flex-col gap-1.5 overflow-x-auto"
+            className="w-full md:w-56 shrink-0 border-b md:border-b-0 md:border-r border-zinc-800/80 bg-[#111113] p-2.5 md:p-3 flex md:flex-col gap-1 overflow-x-auto"
           >
             {navItems.map((item) => {
               const Icon = item.icon;
@@ -885,31 +1300,38 @@ export function AdminPanelModal({
                   key={item.id}
                   type="button"
                   onClick={() => setActiveTab(item.id)}
-                  className={`flex items-center gap-2.5 min-h-[42px] px-3.5 py-2 rounded-2xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
+                  className={`flex items-center gap-2.5 h-9 px-3 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
                     active
-                      ? 'bg-[#22D3EE]/15 text-[#22D3EE] border-2 border-[#22D3EE]/40 shadow-[0_6px_18px_rgba(34,211,238,0.12)]'
-                      : 'text-[#A1A1AA] hover:text-[#FAFAFA] hover:bg-white/[0.05] border-2 border-transparent'
+                      ? 'bg-zinc-800/90 text-zinc-100 border border-white/[0.08] shadow-sm'
+                      : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900 border border-transparent'
                   }`}
                 >
-                  <Icon className="w-4 h-4 shrink-0" />
+                  <Icon
+                    className={`w-4 h-4 shrink-0 ${active ? 'text-indigo-400' : 'text-zinc-500'}`}
+                  />
                   <span>{item.label}</span>
+                  {item.id === 'support' && unreadThreadsCount > 0 && (
+                    <span className="ml-auto px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 text-[10px] font-mono-num font-semibold">
+                      {unreadThreadsCount}
+                    </span>
+                  )}
                 </button>
               );
             })}
           </nav>
 
           {/* Main Tab Content */}
-          <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6">
+          <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5">
             {error && (
               <div
                 role="alert"
-                className="p-3.5 rounded-lg bg-[#F43F5E]/10 border border-[#F43F5E]/30 text-xs text-[#F43F5E] flex items-center justify-between gap-3"
+                className="p-3.5 rounded-lg bg-rose-500/10 border border-rose-500/20 text-xs text-rose-400 flex items-center justify-between gap-3"
               >
                 <span>{error}</span>
                 <button
                   type="button"
                   onClick={loadOverview}
-                  className="underline font-semibold cursor-pointer"
+                  className="underline font-medium cursor-pointer hover:text-rose-300"
                 >
                   Retry
                 </button>
@@ -917,73 +1339,88 @@ export function AdminPanelModal({
             )}
 
             {loading && !overview ? (
-              <div className="py-20 flex items-center justify-center gap-2 text-sm text-[#A1A1AA]">
-                <Loader2 className="w-4 h-4 animate-spin text-[#06B6D4]" />
+              <div className="py-20 flex items-center justify-center gap-2 text-sm text-zinc-400">
+                <Loader2 className="w-4 h-4 animate-spin text-indigo-400" strokeWidth={1.75} />
                 <span>Loading system telemetry...</span>
               </div>
             ) : overview ? (
               <>
                 {/* OVERVIEW TAB */}
                 {activeTab === 'overview' && (
-                  <div className="space-y-6">
-                    <div className="grid grid-cols-2 lg:grid-cols-5 gap-3.5">
-                      <div className="p-4 sm:p-5 rounded-3xl bg-[#131B31] border-2 border-white/15 space-y-1">
-                        <div className="text-[11px] font-bold uppercase tracking-wider text-[#A1A1AA]">
-                          👥 Registered Users
+                  <div className="space-y-5 animate-studio-enter">
+                    <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+                      <div className="p-4 rounded-xl studio-card space-y-1.5">
+                        <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-500 flex items-center gap-1.5">
+                          <Users className="w-3.5 h-3.5 text-zinc-400" strokeWidth={1.75} />
+                          Registered Users
                         </div>
-                        <div className="text-2xl font-extrabold font-mono-num text-[#FAFAFA]">
+                        <div className="text-2xl font-semibold tracking-tight font-mono-num text-zinc-100">
                           {formatNumber(overview.users.length)}
                         </div>
-                        <div className="text-xs text-[#A1A1AA] font-mono-num">
+                        <div className="text-xs text-zinc-500 font-mono-num">
                           {overview.users.filter((u) => u.is_admin).length} admins
                         </div>
                       </div>
 
-                      <div className="p-4 sm:p-5 rounded-3xl bg-[#131B31] border-2 border-white/15 space-y-1">
-                        <div className="text-[11px] font-bold uppercase tracking-wider text-[#A1A1AA]">
-                          👑 Pro Subscribers
+                      <div className="p-4 rounded-xl studio-card space-y-1.5">
+                        <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-500 flex items-center gap-1.5">
+                          <Crown className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} />
+                          Paid Subscribers
                         </div>
-                        <div className="text-2xl font-extrabold font-mono-num text-[#34D399]">
-                          {formatNumber(overview.users.filter((u) => u.planTier === 'pro').length)}
+                        <div className="text-2xl font-semibold tracking-tight font-mono-num text-emerald-400">
+                          {formatNumber(
+                            overview.users.filter(
+                              (u) =>
+                                (u.ownPlanTier || u.planTier) === 'pro' ||
+                                (u.ownPlanTier || u.planTier) === 'agency'
+                            ).length
+                          )}
                         </div>
-                        <div className="text-xs text-[#34D399] font-mono-num">
-                          Est. MRR: ${overview.users.filter((u) => u.planTier === 'pro').length * 9}/mo
+                        <div className="text-xs text-emerald-400/90 font-mono-num">
+                          Est. MRR: $
+                          {overview.users.reduce((sum, u) => {
+                            const own = u.ownPlanTier || u.planTier;
+                            return sum + (own === 'agency' ? 29 : own === 'pro' ? 9 : 0);
+                          }, 0)}
+                          /mo
                         </div>
                       </div>
 
-                      <div className="p-4 sm:p-5 rounded-3xl bg-[#131B31] border-2 border-white/15 space-y-1">
-                        <div className="text-[11px] font-bold uppercase tracking-wider text-[#A1A1AA]">
-                          📦 Cached Campaigns
+                      <div className="p-4 rounded-xl studio-card space-y-1.5">
+                        <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-500 flex items-center gap-1.5">
+                          <Package className="w-3.5 h-3.5 text-zinc-400" strokeWidth={1.75} />
+                          Cached Campaigns
                         </div>
-                        <div className="text-2xl font-extrabold font-mono-num text-[#FAFAFA]">
+                        <div className="text-2xl font-semibold tracking-tight font-mono-num text-zinc-100">
                           {formatNumber(overview.cachedCampaigns.length)}
                         </div>
-                        <div className="text-xs text-[#A1A1AA] font-mono-num">
+                        <div className="text-xs text-zinc-500 font-mono-num">
                           {formatNumber(overview.systemStatus.topVideoCacheBuckets)} video buckets
                         </div>
                       </div>
 
-                      <div className="p-4 sm:p-5 rounded-3xl bg-[#131B31] border-2 border-white/15 space-y-1">
-                        <div className="text-[11px] font-bold uppercase tracking-wider text-[#A1A1AA]">
-                          🤖 Bot Pool Health
+                      <div className="p-4 rounded-xl studio-card space-y-1.5">
+                        <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-500 flex items-center gap-1.5">
+                          <Bot className="w-3.5 h-3.5 text-zinc-400" strokeWidth={1.75} />
+                          Bot Pool Health
                         </div>
-                        <div className="text-2xl font-extrabold font-mono-num text-[#FAFAFA]">
+                        <div className="text-2xl font-semibold tracking-tight font-mono-num text-zinc-100">
                           {activeBotsCount}/{overview.botPool.length}
                         </div>
                         <div
-                          className={`text-xs font-bold inline-flex items-center gap-1.5 ${
+                          className={`text-xs font-medium inline-flex items-center gap-1.5 ${
                             overview.systemStatus.botStatus === 'active' ||
                             overview.systemStatus.hasEnvContentRewardsCookie
-                              ? 'text-[#34D399]'
-                              : 'text-[#FBBF24]'
+                              ? 'text-emerald-400'
+                              : 'text-amber-400'
                           }`}
                         >
                           <span
-                            className={`inline-block w-2 h-2 rounded-full ${
+                            className={`inline-block w-1.5 h-1.5 rounded-full ${
                               overview.systemStatus.botStatus === 'active' ||
                               overview.systemStatus.hasEnvContentRewardsCookie
-                                ? 'bg-[#34D399]'
-                                : 'bg-[#FBBF24]'
+                                ? 'bg-emerald-400'
+                                : 'bg-amber-400'
                             }`}
                           />
                           {overview.systemStatus.hasEnvContentRewardsCookie
@@ -994,14 +1431,18 @@ export function AdminPanelModal({
                         </div>
                       </div>
 
-                      <div className="p-4 sm:p-5 rounded-3xl bg-[#131B31] border-2 border-white/15 space-y-1">
-                        <div className="text-[11px] font-bold uppercase tracking-wider text-[#A1A1AA]">
-                          ⚡ Cache Hits &amp; AI Calls
+                      <div className="p-4 rounded-xl studio-card space-y-1.5">
+                        <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-500 flex items-center gap-1.5">
+                          <Zap className="w-3.5 h-3.5 text-indigo-400" strokeWidth={1.75} />
+                          API Calls Saved (6h)
                         </div>
-                        <div className="text-2xl font-extrabold font-mono-num text-[#22D3EE]">
-                          {formatNumber(overview.systemStatus.telemetry.cacheHits)}
+                        <div className="text-2xl font-semibold tracking-tight font-mono-num text-indigo-400">
+                          {formatNumber(
+                            overview.systemStatus.cacheHitsSaved ??
+                              overview.systemStatus.telemetry.cacheHits
+                          )}
                         </div>
-                        <div className="text-xs text-[#A1A1AA] font-mono-num">
+                        <div className="text-xs text-zinc-500 font-mono-num">
                           {formatNumber(overview.systemStatus.telemetry.geminiCalls)} Gemini ·{' '}
                           {formatNumber(overview.totalRemixJobs)} jobs
                         </div>
@@ -1010,33 +1451,33 @@ export function AdminPanelModal({
 
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                       {/* System Health & Storage */}
-                      <section className="rounded-3xl bg-[#131B31] border-2 border-white/15 p-5 space-y-4">
+                      <section className="rounded-xl studio-card p-5 space-y-4">
                         <div className="flex items-center justify-between">
-                          <h3 className="font-display text-sm font-extrabold text-[#FAFAFA] flex items-center gap-2">
-                            <Database className="w-4 h-4 text-[#22D3EE]" />
+                          <h3 className="text-sm font-semibold tracking-tight text-zinc-100 flex items-center gap-2">
+                            <Database className="w-4 h-4 text-indigo-400" strokeWidth={1.75} />
                             Infrastructure &amp; Keys
                           </h3>
-                          <span className="px-2.5 py-0.5 rounded-xl bg-[#080D1A] border border-white/10 text-xs font-mono-num text-[#CBD5E1]">
+                          <span className="px-2 py-0.5 rounded-md bg-[#09090B] border border-zinc-800 text-[11px] font-mono-num text-zinc-400">
                             Uptime {formatUptime(overview.systemStatus.uptimeSeconds)}
                           </span>
                         </div>
 
-                        <dl className="divide-y divide-white/10 text-xs">
+                        <dl className="divide-y divide-zinc-800/70 text-xs">
                           <div className="py-2.5 flex items-center justify-between gap-4">
-                            <dt className="text-[#A1A1AA]">Database Engine</dt>
-                            <dd className="font-mono-num font-semibold text-[#FAFAFA]">
+                            <dt className="text-zinc-400">Database Engine</dt>
+                            <dd className="font-code text-[11px] font-medium text-zinc-100">
                               {overview.systemStatus.storageMode === 'supabase'
                                 ? 'Supabase Postgres (clipfy_state)'
                                 : 'Local JSON (/data/clipfy-db.json)'}
                             </dd>
                           </div>
                           <div className="py-2.5 flex items-center justify-between gap-4">
-                            <dt className="text-[#A1A1AA]">YouTube Data API</dt>
+                            <dt className="text-zinc-400">YouTube Data API</dt>
                             <dd
-                              className={`font-mono-num font-semibold ${
+                              className={`font-code text-[11px] font-medium ${
                                 overview.systemStatus.hasYoutubeKey
-                                  ? 'text-[#34D399]'
-                                  : 'text-[#71717A]'
+                                  ? 'text-emerald-400'
+                                  : 'text-zinc-500'
                               }`}
                             >
                               {overview.systemStatus.hasYoutubeKey
@@ -1045,12 +1486,12 @@ export function AdminPanelModal({
                             </dd>
                           </div>
                           <div className="py-2.5 flex items-center justify-between gap-4">
-                            <dt className="text-[#A1A1AA]">Apify Token (TikTok/Reels)</dt>
+                            <dt className="text-zinc-400">Apify Token (TikTok/Reels)</dt>
                             <dd
-                              className={`font-mono-num font-semibold ${
+                              className={`font-code text-[11px] font-medium ${
                                 overview.systemStatus.hasApifyToken
-                                  ? 'text-[#34D399]'
-                                  : 'text-[#71717A]'
+                                  ? 'text-emerald-400'
+                                  : 'text-zinc-500'
                               }`}
                             >
                               {overview.systemStatus.hasApifyToken
@@ -1059,12 +1500,12 @@ export function AdminPanelModal({
                             </dd>
                           </div>
                           <div className="py-2.5 flex items-center justify-between gap-4">
-                            <dt className="text-[#A1A1AA]">Gemini AI (gemini-3.5-flash-lite)</dt>
+                            <dt className="text-zinc-400">Gemini AI (gemini-3.5-flash-lite)</dt>
                             <dd
-                              className={`font-mono-num font-semibold ${
+                              className={`font-code text-[11px] font-medium ${
                                 overview.systemStatus.hasGeminiKey
-                                  ? 'text-[#34D399]'
-                                  : 'text-[#71717A]'
+                                  ? 'text-emerald-400'
+                                  : 'text-zinc-500'
                               }`}
                             >
                               {overview.systemStatus.hasGeminiKey
@@ -1073,8 +1514,8 @@ export function AdminPanelModal({
                             </dd>
                           </div>
                           <div className="py-2.5 flex items-center justify-between gap-4">
-                            <dt className="text-[#A1A1AA]">Research Cooldown</dt>
-                            <dd className="font-mono-num font-semibold text-[#FAFAFA]">
+                            <dt className="text-zinc-400">Research Cooldown</dt>
+                            <dd className="font-mono-num font-medium text-zinc-100">
                               {overview.systemStatus.researchCooldownSeconds}s
                             </dd>
                           </div>
@@ -1082,11 +1523,12 @@ export function AdminPanelModal({
                       </section>
 
                       {/* Quick Maintenance Actions */}
-                      <section className="rounded-3xl bg-[#131B31] border-2 border-white/15 p-5 space-y-4">
-                        <h3 className="font-display text-sm font-extrabold text-[#FAFAFA]">
-                          Quick Operations ⚡
+                      <section className="rounded-xl studio-card p-5 space-y-4">
+                        <h3 className="text-sm font-semibold tracking-tight text-zinc-100 flex items-center gap-2">
+                          <Zap className="w-4 h-4 text-indigo-400" strokeWidth={1.75} />
+                          Quick Operations
                         </h3>
-                        <p className="text-xs text-[#A1A1AA]">
+                        <p className="text-xs text-zinc-400 leading-relaxed">
                           Run session verification, refresh cached discovery buckets, or jump directly to user and campaign moderation.
                         </p>
 
@@ -1095,12 +1537,12 @@ export function AdminPanelModal({
                             type="button"
                             onClick={handleHealthCheckBots}
                             disabled={checkingBots || !isFullAdmin}
-                            className="min-h-[44px] px-3.5 py-2.5 rounded-2xl btn-3d-surface text-xs font-bold text-[#FAFAFA] flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                            className="h-10 px-3.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-zinc-200 flex items-center justify-center gap-2 disabled:opacity-40 cursor-pointer transition-colors"
                           >
                             {checkingBots ? (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.75} />
                             ) : (
-                              <Bot className="w-3.5 h-3.5 text-[#22D3EE]" />
+                              <Bot className="w-3.5 h-3.5 text-indigo-400" strokeWidth={1.75} />
                             )}
                             Verify All Bot Cookies
                           </button>
@@ -1109,12 +1551,12 @@ export function AdminPanelModal({
                             type="button"
                             onClick={() => handleClearCache('videos_only')}
                             disabled={clearingCache || !isFullAdmin}
-                            className="min-h-[44px] px-3.5 py-2.5 rounded-2xl btn-3d-surface text-xs font-bold text-[#FAFAFA] flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                            className="h-10 px-3.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-zinc-200 flex items-center justify-center gap-2 disabled:opacity-40 cursor-pointer transition-colors"
                           >
                             {clearingCache ? (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.75} />
                             ) : (
-                              <RefreshCw className="w-3.5 h-3.5 text-[#FBBF24]" />
+                              <RefreshCw className="w-3.5 h-3.5 text-amber-400" strokeWidth={1.75} />
                             )}
                             Expire Video Cache
                           </button>
@@ -1126,26 +1568,26 @@ export function AdminPanelModal({
                               setShowCreateUser(true);
                             }}
                             disabled={!isFullAdmin}
-                            className="min-h-[44px] px-3.5 py-2.5 rounded-2xl btn-3d-cyan text-xs font-extrabold flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                            className="h-10 px-3.5 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-medium shadow-sm flex items-center justify-center gap-2 disabled:opacity-40 cursor-pointer transition-colors"
                           >
-                            <Plus className="w-3.5 h-3.5" />
+                            <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
                             Create User Account
                           </button>
 
                           <button
                             type="button"
                             onClick={() => setActiveTab('campaigns')}
-                            className="min-h-[44px] px-3.5 py-2.5 rounded-2xl btn-3d-surface text-xs font-bold text-[#FAFAFA] flex items-center justify-center gap-2 cursor-pointer"
+                            className="h-10 px-3.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-zinc-200 flex items-center justify-center gap-2 cursor-pointer transition-colors"
                           >
-                            <SlidersHorizontal className="w-3.5 h-3.5 text-[#A78BFA]" />
+                            <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-400" strokeWidth={1.75} />
                             Inspect Campaigns ({overview.cachedCampaigns.length})
                           </button>
                         </div>
 
                         {overview.systemStatus.trackedClipsSummary && (
-                          <div className="pt-2.5 border-t border-white/10 flex items-center justify-between text-xs text-[#A1A1AA]">
+                          <div className="pt-3 border-t border-zinc-800/80 flex items-center justify-between text-xs text-zinc-400">
                             <span>Tracked Clips Across Creators</span>
-                            <span className="font-mono-num font-bold text-[#FAFAFA]">
+                            <span className="font-mono-num font-medium text-zinc-100">
                               {overview.systemStatus.trackedClipsSummary.totalClips} clips ·{' '}
                               {formatNumber(overview.systemStatus.trackedClipsSummary.totalViews)} views
                             </span>
@@ -1157,29 +1599,29 @@ export function AdminPanelModal({
                     {/* Live Cookie Health Diagnostics & Global Announcement */}
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                       {/* Live ContentRewards Session Diagnostics */}
-                      <section className="rounded-3xl bg-[#131B31] border-2 border-white/15 p-5 space-y-3.5">
+                      <section className="rounded-xl studio-card p-5 space-y-3.5">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <h3 className="font-display text-sm font-extrabold text-[#FAFAFA] flex items-center gap-2">
-                            <Cookie className="w-4 h-4 text-[#22D3EE]" />
+                          <h3 className="text-sm font-semibold tracking-tight text-zinc-100 flex items-center gap-2">
+                            <Cookie className="w-4 h-4 text-indigo-400" strokeWidth={1.75} />
                             Live ContentRewards Cookie Health
                           </h3>
                           {cookieHealth && (
                             <span
-                              className={`px-2.5 py-0.5 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1.5 ${
+                              className={`px-2 py-0.5 rounded-md border text-[11px] font-medium inline-flex items-center gap-1.5 ${
                                 cookieHealth.status === 'healthy'
-                                  ? 'bg-[#34D399]/15 border-[#34D399]/40 text-[#34D399]'
+                                  ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400'
                                   : cookieHealth.status === 'expiring_blocked'
-                                  ? 'bg-[#FBBF24]/15 border-[#FBBF24]/40 text-[#FBBF24]'
-                                  : 'bg-[#F43F5E]/15 border-[#F43F5E]/40 text-[#F43F5E]'
+                                  ? 'bg-amber-500/10 border-amber-500/20 text-amber-400'
+                                  : 'bg-rose-500/10 border-rose-500/20 text-rose-400'
                               }`}
                             >
                               <span
-                                className={`inline-block w-2 h-2 rounded-full ${
+                                className={`inline-block w-1.5 h-1.5 rounded-full ${
                                   cookieHealth.status === 'healthy'
-                                    ? 'bg-[#34D399]'
+                                    ? 'bg-emerald-400'
                                     : cookieHealth.status === 'expiring_blocked'
-                                    ? 'bg-[#FBBF24]'
-                                    : 'bg-[#F43F5E]'
+                                    ? 'bg-amber-400'
+                                    : 'bg-rose-400'
                                 }`}
                               />
                               {cookieHealth.status === 'healthy'
@@ -1192,7 +1634,7 @@ export function AdminPanelModal({
                         </div>
 
                         <div className="flex items-center justify-between gap-3">
-                          <p className="text-xs text-[#A1A1AA]">
+                          <p className="text-xs text-zinc-400 leading-relaxed">
                             {cookieHealth
                               ? `${cookieHealth.message} (source: ${cookieHealth.source})`
                               : 'Test live reachability of contentrewards.com with active session cookies.'}
@@ -1201,12 +1643,14 @@ export function AdminPanelModal({
                             type="button"
                             onClick={handleTestCookieHealth}
                             disabled={testingCookieHealth || !isFullAdmin}
-                            className="min-h-[40px] px-3.5 py-2 rounded-2xl btn-3d-cyan text-xs font-extrabold flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                            className="h-9 px-3.5 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-medium shadow-sm flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-40 whitespace-nowrap transition-colors"
                           >
-                            {testingCookieHealth && (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            {testingCookieHealth ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.75} />
+                            ) : (
+                              <Search className="w-3.5 h-3.5" strokeWidth={1.75} />
                             )}
-                            <span>Test Cookie Health 🔍</span>
+                            <span>Test Cookie Health</span>
                           </button>
                         </div>
 
@@ -1218,12 +1662,12 @@ export function AdminPanelModal({
                               onChange={(e) => setQuickCookieInput(e.target.value)}
                               placeholder="Quick override: paste Cookie header or JSON..."
                               aria-label="Quick update ContentRewards cookie"
-                              className="flex-1 min-h-[44px] px-3.5 py-2 rounded-2xl bg-[#080D1A] border-2 border-white/15 focus:border-[#22D3EE] focus:outline-none text-xs font-mono-num text-[#FAFAFA]"
+                              className="flex-1 h-9 px-3 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs font-code text-zinc-100 placeholder:text-zinc-600 transition-colors"
                             />
                             <button
                               type="submit"
                               disabled={updatingQuickCookie || !quickCookieInput.trim()}
-                              className="min-h-[44px] px-4 py-2 rounded-2xl btn-3d-emerald disabled:opacity-50 text-xs font-extrabold shrink-0 cursor-pointer whitespace-nowrap"
+                              className="h-9 px-3.5 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white disabled:opacity-40 text-xs font-medium shrink-0 cursor-pointer whitespace-nowrap transition-colors"
                             >
                               {updatingQuickCookie ? 'Saving...' : 'Update Cookie'}
                             </button>
@@ -1232,20 +1676,20 @@ export function AdminPanelModal({
                       </section>
 
                       {/* Global Announcement Banner Control */}
-                      <section className="rounded-3xl bg-[#131B31] border-2 border-white/15 p-5 space-y-3.5">
+                      <section className="rounded-xl studio-card p-5 space-y-3.5">
                         <div className="flex items-center justify-between gap-2">
-                          <h3 className="font-display text-sm font-extrabold text-[#FAFAFA] flex items-center gap-2">
-                            <Megaphone className="w-4 h-4 text-[#22D3EE]" />
+                          <h3 className="text-sm font-semibold tracking-tight text-zinc-100 flex items-center gap-2">
+                            <Megaphone className="w-4 h-4 text-indigo-400" strokeWidth={1.75} />
                             Global Announcement Banner
                           </h3>
                           {overview.announcement?.message && (
-                            <span className="px-2.5 py-0.5 rounded-xl bg-[#34D399]/15 border border-[#34D399]/35 text-[11px] font-mono-num font-bold text-[#34D399] inline-flex items-center gap-1.5">
-                              <span className="inline-block w-2 h-2 rounded-full bg-[#34D399]" />
+                            <span className="px-2 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/20 text-[11px] font-medium text-emerald-400 inline-flex items-center gap-1.5">
+                              <span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-400" />
                               Live
                             </span>
                           )}
                         </div>
-                        <p className="text-xs text-[#A1A1AA]">
+                        <p className="text-xs text-zinc-400 leading-relaxed">
                           Broadcast a dismissible notice across every clipper&apos;s workspace (e.g., new high-CPM drop or maintenance alert).
                         </p>
 
@@ -1257,7 +1701,7 @@ export function AdminPanelModal({
                             onChange={(e) => setAnnouncementDraft(e.target.value)}
                             placeholder="e.g. New $2.00 CPM campaign added in Hot Campaigns!"
                             aria-label="Global announcement message"
-                            className="flex-1 min-h-[44px] px-3.5 py-2 rounded-2xl bg-[#080D1A] border-2 border-white/15 focus:border-[#22D3EE] focus:outline-none text-xs text-[#FAFAFA]"
+                            className="flex-1 h-9 px-3 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs text-zinc-100 placeholder:text-zinc-600 transition-colors"
                           />
                           {isFullAdmin && (
                             <div className="flex items-center gap-2 shrink-0">
@@ -1265,16 +1709,17 @@ export function AdminPanelModal({
                                 type="button"
                                 disabled={savingAnnouncement || !announcementDraft.trim()}
                                 onClick={() => handleSaveAnnouncement(announcementDraft.trim())}
-                                className="min-h-[44px] px-4 py-2 rounded-2xl btn-3d-cyan disabled:opacity-50 text-xs font-extrabold cursor-pointer whitespace-nowrap"
+                                className="h-9 px-3.5 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 disabled:opacity-40 text-xs font-medium shadow-sm flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
                               >
-                                {savingAnnouncement ? 'Saving...' : 'Broadcast Banner 📢'}
+                                <Megaphone className="w-3.5 h-3.5" strokeWidth={1.75} />
+                                {savingAnnouncement ? 'Saving...' : 'Broadcast Banner'}
                               </button>
                               {overview.announcement?.message && (
                                 <button
                                   type="button"
                                   disabled={savingAnnouncement}
                                   onClick={() => handleSaveAnnouncement('')}
-                                  className="min-h-[44px] px-3.5 py-2 rounded-2xl btn-3d-surface text-xs font-bold text-[#F43F5E] cursor-pointer whitespace-nowrap"
+                                  className="h-9 px-3 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-rose-400 cursor-pointer whitespace-nowrap transition-colors"
                                 >
                                   Clear
                                 </button>
@@ -1284,23 +1729,254 @@ export function AdminPanelModal({
                         </div>
                       </section>
                     </div>
+
+                    {/* Revenue Operations: High-Intent Free Users & Promo Code Manager */}
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                      {/* High-Intent Free Users (Conversion Radar) */}
+                      <section className="rounded-xl studio-card p-5 space-y-3.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <h3 className="text-sm font-semibold tracking-tight text-zinc-100 flex items-center gap-2">
+                            <Flame className="w-4 h-4 text-amber-400" strokeWidth={1.75} />
+                            High-Intent Free Users
+                          </h3>
+                          <span className="px-2 py-0.5 rounded-md bg-[#09090B] border border-zinc-800 text-[11px] font-mono-num text-zinc-400">
+                            {(overview.highIntentFreeUsers || []).length} leads
+                          </span>
+                        </div>
+                        <p className="text-xs text-zinc-400 leading-relaxed">
+                          Free-tier accounts with 2+ analyzed campaigns or daily quota reached. Grant a 7-day Pro trial to convert active clippers.
+                        </p>
+
+                        {(overview.highIntentFreeUsers || []).length === 0 ? (
+                          <div className="rounded-lg bg-[#09090B] border border-zinc-800/80 p-5 text-center text-xs text-zinc-500">
+                            No high-intent Free leads queued right now. Accounts appear here after analyzing 2+ campaigns.
+                          </div>
+                        ) : (
+                          <div className="divide-y divide-zinc-800/70 rounded-lg bg-[#09090B] border border-zinc-800/80 overflow-hidden max-h-72 overflow-y-auto">
+                            {(overview.highIntentFreeUsers || []).map((lead) => {
+                              const trialActive =
+                                Boolean(lead.proTrialExpiresAt) &&
+                                Date.parse(lead.proTrialExpiresAt!) > Date.now();
+                              const isGranting = grantingTrialId === lead.id;
+                              return (
+                                <div
+                                  key={lead.id}
+                                  className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                                >
+                                  <div className="min-w-0 space-y-0.5">
+                                    <div className="flex items-center gap-2">
+                                      <span className="text-xs font-medium text-zinc-100 truncate">
+                                        {lead.email}
+                                      </span>
+                                      {lead.hitDailyQuota && (
+                                        <span className="px-1.5 py-0.5 rounded bg-amber-500/10 border border-amber-500/20 text-[10px] font-medium text-amber-400 shrink-0">
+                                          Active Funnel
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="text-[11px] font-mono-num text-zinc-500 flex flex-wrap items-center gap-2">
+                                      <span>{lead.campaignsAnalyzedCount} campaigns</span>
+                                      <span>&middot;</span>
+                                      <span className="inline-flex items-center gap-1">
+                                        <Clock className="w-3 h-3" strokeWidth={1.75} />
+                                        {formatRelativeTime(lead.lastActiveAt)}
+                                      </span>
+                                    </div>
+                                  </div>
+
+                                  {trialActive ? (
+                                    <span className="px-2.5 py-1 rounded-md bg-emerald-500/10 border border-emerald-500/25 text-[11px] font-medium text-emerald-400 shrink-0 self-start sm:self-auto">
+                                      Trial Active ({lead.proTrialExpiresAt!.slice(0, 10)})
+                                    </span>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      disabled={!isFullAdmin || isGranting}
+                                      onClick={() => void handleGrantTrial(lead.id, lead.email)}
+                                      className="h-8 px-3 rounded-lg bg-zinc-100 text-zinc-950 hover:bg-white disabled:opacity-40 text-xs font-medium inline-flex items-center gap-1.5 shadow-sm cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                                    >
+                                      {isGranting ? (
+                                        <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.75} />
+                                      ) : (
+                                        <Crown className="w-3.5 h-3.5" strokeWidth={1.75} />
+                                      )}
+                                      <span>Grant 7-Day Pro Trial</span>
+                                    </button>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </section>
+
+                      {/* Promo Code Manager */}
+                      <section className="rounded-xl studio-card p-5 space-y-3.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <h3 className="text-sm font-semibold tracking-tight text-zinc-100 flex items-center gap-2">
+                            <Tag className="w-4 h-4 text-emerald-400" strokeWidth={1.75} />
+                            Promo Code Manager
+                          </h3>
+                          <span className="px-2 py-0.5 rounded-md bg-[#09090B] border border-zinc-800 text-[11px] font-mono-num text-zinc-400">
+                            {(overview.promoCodes || []).length} codes
+                          </span>
+                        </div>
+                        <p className="text-xs text-zinc-400 leading-relaxed">
+                          Create, pause, or delete checkout discount codes with automatic redemption limits.
+                        </p>
+
+                        {isFullAdmin && (
+                          <form
+                            onSubmit={handleCreatePromo}
+                            className="grid grid-cols-12 gap-2 items-end"
+                          >
+                            <div className="col-span-5 space-y-1">
+                              <label htmlFor="promo-new-code" className="block text-[10px] font-medium text-zinc-500">
+                                Code
+                              </label>
+                              <input
+                                id="promo-new-code"
+                                type="text"
+                                required
+                                value={promoCodeDraft}
+                                onChange={(e) => setPromoCodeDraft(e.target.value.toUpperCase())}
+                                placeholder="CLIPPER25"
+                                className="w-full h-9 px-2.5 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs font-code text-zinc-100 uppercase"
+                              />
+                            </div>
+                            <div className="col-span-2 space-y-1">
+                              <label htmlFor="promo-new-pct" className="block text-[10px] font-medium text-zinc-500">
+                                % Off
+                              </label>
+                              <input
+                                id="promo-new-pct"
+                                type="number"
+                                min={1}
+                                max={100}
+                                required
+                                value={promoDiscountDraft}
+                                onChange={(e) => setPromoDiscountDraft(e.target.value)}
+                                className="w-full h-9 px-2 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs font-mono-num text-zinc-100"
+                              />
+                            </div>
+                            <div className="col-span-2 space-y-1">
+                              <label htmlFor="promo-new-max" className="block text-[10px] font-medium text-zinc-500">
+                                Max
+                              </label>
+                              <input
+                                id="promo-new-max"
+                                type="number"
+                                min={1}
+                                required
+                                value={promoMaxUsesDraft}
+                                onChange={(e) => setPromoMaxUsesDraft(e.target.value)}
+                                className="w-full h-9 px-2 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs font-mono-num text-zinc-100"
+                              />
+                            </div>
+                            <div className="col-span-3">
+                              <button
+                                type="submit"
+                                disabled={creatingPromo || !promoCodeDraft.trim()}
+                                className="w-full h-9 px-3 rounded-lg bg-zinc-100 text-zinc-950 hover:bg-white disabled:opacity-40 text-xs font-medium shadow-sm inline-flex items-center justify-center gap-1 cursor-pointer transition-colors"
+                              >
+                                <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
+                                <span>{creatingPromo ? 'Adding...' : 'Create'}</span>
+                              </button>
+                            </div>
+                          </form>
+                        )}
+
+                        <div className="divide-y divide-zinc-800/70 rounded-lg bg-[#09090B] border border-zinc-800/80 overflow-hidden max-h-60 overflow-y-auto">
+                          {(overview.promoCodes || []).length === 0 ? (
+                            <div className="p-5 text-center text-xs text-zinc-500">
+                              No promo codes configured.
+                            </div>
+                          ) : (
+                            (overview.promoCodes || []).map((promo) => {
+                              const isBusy = busyPromoCode === promo.code;
+                              return (
+                                <div
+                                  key={promo.code}
+                                  className="px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs"
+                                >
+                                  <div className="min-w-0 space-y-0.5">
+                                    <div className="flex items-center gap-2">
+                                      <span className="font-code font-semibold text-zinc-100">
+                                        {promo.code}
+                                      </span>
+                                      <span className="px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/20 font-mono-num text-[10px] text-emerald-400">
+                                        {promo.discountPercent}% OFF
+                                      </span>
+                                      <span
+                                        className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${
+                                          promo.active
+                                            ? 'bg-indigo-500/10 text-indigo-300 border border-indigo-500/20'
+                                            : 'bg-zinc-800 text-zinc-400 border border-zinc-700'
+                                        }`}
+                                      >
+                                        {promo.active ? 'Active' : 'Paused'}
+                                      </span>
+                                    </div>
+                                    <div className="text-[11px] font-mono-num text-zinc-500">
+                                      Used {promo.usedCount} / {promo.maxUses}
+                                    </div>
+                                  </div>
+
+                                  {isFullAdmin && (
+                                    <div className="flex items-center gap-1.5 shrink-0">
+                                      <button
+                                        type="button"
+                                        disabled={isBusy}
+                                        onClick={() => void handleTogglePromo(promo)}
+                                        className="h-7 px-2.5 rounded-md bg-[#111113] border border-zinc-800 hover:border-zinc-700 text-[11px] font-medium text-zinc-200 inline-flex items-center gap-1 cursor-pointer transition-colors"
+                                      >
+                                        {promo.active ? (
+                                          <>
+                                            <PauseCircle className="w-3 h-3 text-amber-400" strokeWidth={1.75} />
+                                            <span>Pause</span>
+                                          </>
+                                        ) : (
+                                          <>
+                                            <PlayCircle className="w-3 h-3 text-emerald-400" strokeWidth={1.75} />
+                                            <span>Resume</span>
+                                          </>
+                                        )}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={isBusy}
+                                        onClick={() => void handleDeletePromo(promo.code)}
+                                        aria-label={`Delete promo code ${promo.code}`}
+                                        className="h-7 px-2 rounded-md bg-[#111113] border border-zinc-800 hover:border-rose-500/30 hover:bg-rose-500/10 text-zinc-400 hover:text-rose-400 cursor-pointer transition-colors"
+                                      >
+                                        <Trash2 className="w-3 h-3" strokeWidth={1.75} />
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })
+                          )}
+                        </div>
+                      </section>
+                    </div>
                   </div>
                 )}
 
                 {/* USERS & CREDITS TAB */}
                 {activeTab === 'users' && (
-                  <div className="space-y-5">
+                  <div className="space-y-4 animate-studio-enter">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div className="flex flex-1 items-center gap-2">
                         <div className="relative flex-1 max-w-sm">
-                          <Search className="w-3.5 h-3.5 text-[#71717A] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                          <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" strokeWidth={1.75} />
                           <input
                             type="text"
                             value={userSearch}
                             onChange={(e) => setUserSearch(e.target.value)}
                             placeholder="Search name or email..."
                             aria-label="Search users"
-                            className="w-full min-h-[42px] pl-9 pr-3 py-2 rounded-2xl bg-[#131B31] border-2 border-white/15 focus:border-[#22D3EE] focus:outline-none text-xs text-[#FAFAFA]"
+                            className="w-full h-9 pl-8.5 pr-3 rounded-lg bg-[#111113] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs text-zinc-100 placeholder:text-zinc-600 transition-colors"
                           />
                         </div>
                         <select
@@ -1311,7 +1987,7 @@ export function AdminPanelModal({
                             )
                           }
                           aria-label="Filter users by role"
-                          className="min-h-[42px] px-3 py-2 rounded-2xl bg-[#131B31] border-2 border-white/15 text-xs text-[#FAFAFA] focus:outline-none focus:border-[#22D3EE]"
+                          className="h-9 px-3 rounded-lg bg-[#111113] border border-zinc-800 text-xs text-zinc-200 focus:outline-none focus:border-zinc-500"
                         >
                           <option value="all">All Roles</option>
                           <option value="admin">Admins</option>
@@ -1324,9 +2000,9 @@ export function AdminPanelModal({
                         <button
                           type="button"
                           onClick={() => setShowCreateUser((v) => !v)}
-                          className="min-h-[42px] px-4 py-2 rounded-2xl btn-3d-cyan text-xs font-extrabold flex items-center gap-1.5 cursor-pointer self-start sm:self-auto"
+                          className="h-9 px-3.5 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-medium shadow-sm flex items-center gap-1.5 cursor-pointer self-start sm:self-auto transition-colors"
                         >
-                          <Plus className="w-3.5 h-3.5" />
+                          <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
                           {showCreateUser ? 'Close Form' : 'New User'}
                         </button>
                       )}
@@ -1335,10 +2011,10 @@ export function AdminPanelModal({
                     {showCreateUser && isFullAdmin && (
                       <form
                         onSubmit={handleCreateUser}
-                        className="rounded-3xl bg-[#131B31] border-2 border-[#22D3EE]/35 p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end animate-pop"
+                        className="rounded-xl studio-card border-indigo-500/30 p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end animate-studio-enter"
                       >
                         <div className="space-y-1">
-                          <label htmlFor="new-user-name" className="block text-[11px] font-bold text-[#A1A1AA]">
+                          <label htmlFor="new-user-name" className="block text-[11px] font-medium text-zinc-400">
                             Full Name
                           </label>
                           <input
@@ -1348,11 +2024,11 @@ export function AdminPanelModal({
                             value={newUserName}
                             onChange={(e) => setNewUserName(e.target.value)}
                             placeholder="Alex Creator"
-                            className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-[#080D1A] border-2 border-white/10 text-xs text-[#FAFAFA]"
+                            className="w-full h-9 px-3 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs text-zinc-100 placeholder:text-zinc-600"
                           />
                         </div>
                         <div className="space-y-1">
-                          <label htmlFor="new-user-email" className="block text-[11px] font-bold text-[#A1A1AA]">
+                          <label htmlFor="new-user-email" className="block text-[11px] font-medium text-zinc-400">
                             Email
                           </label>
                           <input
@@ -1362,11 +2038,11 @@ export function AdminPanelModal({
                             value={newUserEmail}
                             onChange={(e) => setNewUserEmail(e.target.value)}
                             placeholder="creator@domain.com"
-                            className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-[#080D1A] border-2 border-white/10 text-xs text-[#FAFAFA]"
+                            className="w-full h-9 px-3 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs text-zinc-100 placeholder:text-zinc-600"
                           />
                         </div>
                         <div className="space-y-1">
-                          <label htmlFor="new-user-pw" className="block text-[11px] font-bold text-[#A1A1AA]">
+                          <label htmlFor="new-user-pw" className="block text-[11px] font-medium text-zinc-400">
                             Initial Password
                           </label>
                           <input
@@ -1377,11 +2053,11 @@ export function AdminPanelModal({
                             value={newUserPassword}
                             onChange={(e) => setNewUserPassword(e.target.value)}
                             placeholder="Min 6 chars"
-                            className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-[#080D1A] border-2 border-white/10 text-xs text-[#FAFAFA]"
+                            className="w-full h-9 px-3 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs text-zinc-100 placeholder:text-zinc-600"
                           />
                         </div>
                         <div className="space-y-1">
-                          <label htmlFor="new-user-credits" className="block text-[11px] font-bold text-[#A1A1AA]">
+                          <label htmlFor="new-user-credits" className="block text-[11px] font-medium text-zinc-400">
                             Credits
                           </label>
                           <input
@@ -1389,11 +2065,11 @@ export function AdminPanelModal({
                             type="number"
                             value={newUserCredits}
                             onChange={(e) => setNewUserCredits(e.target.value)}
-                            className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-[#080D1A] border-2 border-white/10 text-xs font-mono-num text-[#FAFAFA]"
+                            className="w-full h-9 px-3 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs font-mono-num text-zinc-100"
                           />
                         </div>
                         <div className="space-y-1">
-                          <label htmlFor="new-user-role" className="block text-[11px] font-bold text-[#A1A1AA]">
+                          <label htmlFor="new-user-role" className="block text-[11px] font-medium text-zinc-400">
                             Role
                           </label>
                           <select
@@ -1404,7 +2080,7 @@ export function AdminPanelModal({
                                 e.target.value as 'creator' | 'moderator' | 'admin'
                               )
                             }
-                            className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-[#080D1A] border-2 border-white/10 text-xs text-[#FAFAFA]"
+                            className="w-full h-9 px-3 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs text-zinc-100"
                           >
                             <option value="creator">Creator</option>
                             <option value="moderator">Moderator</option>
@@ -1414,26 +2090,26 @@ export function AdminPanelModal({
                         <button
                           type="submit"
                           disabled={creatingUser}
-                          className="min-h-[42px] px-4 py-2 rounded-xl btn-3d-cyan disabled:opacity-50 text-xs font-extrabold cursor-pointer"
+                          className="h-9 px-4 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 disabled:opacity-40 text-xs font-medium shadow-sm cursor-pointer transition-colors"
                         >
                           {creatingUser ? 'Creating...' : 'Create Account'}
                         </button>
                       </form>
                     )}
 
-                    <div className="rounded-3xl bg-[#131B31] border-2 border-white/15 overflow-hidden">
+                    <div className="rounded-xl studio-card overflow-hidden">
                       <div className="overflow-x-auto">
                         <table className="w-full text-left border-collapse text-xs">
                           <thead>
-                            <tr className="border-b border-white/10 text-[11px] uppercase tracking-wider text-[#A1A1AA] bg-[#080D1A]/80">
-                              <th className="py-3 px-4 font-bold">Account</th>
-                              <th className="py-3 px-4 font-bold">Role &amp; Plan</th>
-                              <th className="py-3 px-4 font-bold">Credits &amp; Usage</th>
-                              <th className="py-3 px-4 font-bold">Status &amp; Session</th>
-                              <th className="py-3 px-4 font-bold">Actions</th>
+                            <tr className="border-b border-zinc-800/80 text-[11px] uppercase tracking-wider text-zinc-500 bg-[#09090B]">
+                              <th className="py-2.5 px-4 font-medium">Account</th>
+                              <th className="py-2.5 px-4 font-medium">Role &amp; Plan</th>
+                              <th className="py-2.5 px-4 font-medium">Credits &amp; Usage</th>
+                              <th className="py-2.5 px-4 font-medium">Status &amp; Session</th>
+                              <th className="py-2.5 px-4 font-medium">Actions</th>
                             </tr>
                           </thead>
-                          <tbody className="divide-y divide-white/10">
+                          <tbody className="divide-y divide-zinc-800/70">
                             {filteredUsers.map((u) => {
                               const roleValue = u.is_admin
                                 ? 'admin'
@@ -1443,19 +2119,29 @@ export function AdminPanelModal({
                               const draft = creditDrafts[u.id] || { delta: '25', note: '' };
                               const isSelf = u.id === currentUser.id;
                               const isBusy = busyUserId === u.id;
-                              const planTier = u.planTier === 'pro' ? 'pro' : 'free';
+                              const ownTier: PlanTier =
+                                u.ownPlanTier === 'agency' || u.planTier === 'agency'
+                                  ? 'agency'
+                                  : u.ownPlanTier === 'pro' || u.planTier === 'pro'
+                                  ? 'pro'
+                                  : 'free';
 
                               return (
-                                <tr key={u.id} className="hover:bg-white/[0.02]">
-                                  <td className="py-3.5 px-4 align-top">
-                                    <div className="font-semibold text-[#FAFAFA]">{u.name}</div>
-                                    <div className="text-[#A1A1AA] font-mono-num">{u.email}</div>
-                                    <div className="text-[11px] text-[#71717A] font-mono-num mt-0.5">
+                                <tr key={u.id} className="hover:bg-zinc-900/40 transition-colors">
+                                  <td className="py-3 px-4 align-top">
+                                    <div className="font-medium text-zinc-100">{u.name}</div>
+                                    <div className="text-zinc-400 text-[11px]">{u.email}</div>
+                                    <div className="text-[11px] text-zinc-500 font-mono-num mt-0.5">
                                       Joined {formatDateTime(u.createdAt)} · Spent{' '}
                                       {formatNumber(u.totalSpentCredits)}
                                     </div>
+                                    {u.agencyOwnerEmail && (
+                                      <div className="text-[10px] font-medium text-indigo-400 mt-0.5">
+                                        Team Seat via {u.agencyOwnerEmail}
+                                      </div>
+                                    )}
                                   </td>
-                                  <td className="py-3.5 px-4 align-top space-y-2">
+                                  <td className="py-3 px-4 align-top space-y-1.5">
                                     {isFullAdmin ? (
                                       <select
                                         value={roleValue}
@@ -1467,48 +2153,52 @@ export function AdminPanelModal({
                                             e.target.value as 'admin' | 'moderator' | 'creator'
                                           )
                                         }
-                                        className="px-2.5 py-1.5 rounded-lg bg-[#09090B] border border-white/10 text-xs text-[#FAFAFA]"
+                                        className="px-2 py-1 rounded-md bg-[#09090B] border border-zinc-800 text-xs text-zinc-200 focus:border-zinc-500 focus:outline-none"
                                       >
                                         <option value="creator">Creator</option>
                                         <option value="moderator">Moderator</option>
                                         <option value="admin">Admin</option>
                                       </select>
                                     ) : (
-                                      <span className="capitalize text-[#FAFAFA]">{roleValue}</span>
+                                      <span className="capitalize text-zinc-200">{roleValue}</span>
                                     )}
 
                                     <div>
                                       {isFullAdmin ? (
-                                        <button
-                                          type="button"
+                                        <select
+                                          value={ownTier}
                                           disabled={isBusy}
-                                          onClick={() =>
+                                          aria-label={`Plan tier for ${u.email}`}
+                                          onChange={(e) =>
                                             handleManageUser(u.id, {
-                                              planTier: planTier === 'pro' ? 'free' : 'pro',
+                                              planTier: e.target.value as PlanTier,
                                             })
                                           }
-                                          className={`px-2 py-0.5 rounded border text-[11px] font-mono-num uppercase cursor-pointer ${
-                                            planTier === 'pro'
-                                              ? 'bg-[#06B6D4]/15 border-[#06B6D4]/40 text-[#06B6D4]'
-                                              : 'bg-white/[0.04] border-white/10 text-[#A1A1AA]'
+                                          className={`px-2 py-1 rounded-md border text-[11px] font-medium uppercase cursor-pointer bg-[#09090B] ${
+                                            ownTier === 'agency'
+                                              ? 'border-indigo-500/40 text-indigo-400'
+                                              : ownTier === 'pro'
+                                              ? 'border-emerald-500/30 text-emerald-400'
+                                              : 'border-zinc-800 text-zinc-400'
                                           }`}
-                                          title="Click to toggle Free / Pro tier"
                                         >
-                                          Plan: {planTier}
-                                        </button>
+                                          <option value="free">Plan: Free</option>
+                                          <option value="pro">Plan: Pro ($9)</option>
+                                          <option value="agency">Plan: Agency (5 Seats)</option>
+                                        </select>
                                       ) : (
-                                        <span className="text-[11px] font-mono-num uppercase text-[#A1A1AA]">
-                                          {planTier}
+                                        <span className="text-[11px] uppercase text-zinc-400">
+                                          {ownTier}
                                         </span>
                                       )}
                                     </div>
                                   </td>
-                                  <td className="py-3.5 px-4 align-top space-y-2">
-                                    <div className="font-mono-num font-semibold text-sm text-[#FAFAFA] flex items-center gap-1.5">
-                                      <Coins className="w-3.5 h-3.5 text-[#06B6D4]" />
+                                  <td className="py-3 px-4 align-top space-y-1.5">
+                                    <div className="font-mono-num font-semibold text-sm text-zinc-100 flex items-center gap-1.5">
+                                      <Coins className="w-3.5 h-3.5 text-indigo-400" strokeWidth={1.75} />
                                       {formatNumber(u.credits)}
                                     </div>
-                                    <div className="text-[11px] font-mono-num text-[#A1A1AA]">
+                                    <div className="text-[11px] font-mono-num text-zinc-500">
                                       {u.campaignsAnalyzedCount ?? 0} analyzed · {u.savedClipsCount ?? 0} clips
                                     </div>
                                     {isFullAdmin && (
@@ -1523,13 +2213,13 @@ export function AdminPanelModal({
                                             }))
                                           }
                                           aria-label={`Credit delta for ${u.email}`}
-                                          className="w-16 px-2 py-1 rounded bg-[#09090B] border border-white/10 text-xs font-mono-num text-[#FAFAFA]"
+                                          className="w-16 px-2 py-1 rounded-md bg-[#09090B] border border-zinc-800 text-xs font-mono-num text-zinc-100"
                                         />
                                         <button
                                           type="button"
                                           disabled={isBusy}
                                           onClick={() => handleAdjustCredits(u.id)}
-                                          className="px-2 py-1 rounded bg-[#06B6D4]/15 hover:bg-[#06B6D4]/25 text-[#06B6D4] font-medium cursor-pointer"
+                                          className="px-2 py-1 rounded-md bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/25 text-indigo-300 font-medium cursor-pointer transition-colors"
                                         >
                                           Apply
                                         </button>
@@ -1537,20 +2227,20 @@ export function AdminPanelModal({
                                           type="button"
                                           disabled={isBusy}
                                           onClick={() => handleAdjustCredits(u.id, 50)}
-                                          className="px-2 py-1 rounded bg-white/[0.05] hover:bg-white/[0.1] text-[#FAFAFA] font-mono-num cursor-pointer"
+                                          className="px-2 py-1 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-200 font-mono-num cursor-pointer transition-colors"
                                         >
                                           +50
                                         </button>
                                       </div>
                                     )}
                                   </td>
-                                  <td className="py-3.5 px-4 align-top space-y-1.5">
+                                  <td className="py-3 px-4 align-top space-y-1.5">
                                     <div>
                                       <span
-                                        className={`px-2 py-0.5 rounded border text-[11px] font-semibold ${
+                                        className={`px-2 py-0.5 rounded-md border text-[11px] font-medium ${
                                           u.suspended
-                                            ? 'bg-[#F43F5E]/15 border-[#F43F5E]/35 text-[#F43F5E]'
-                                            : 'bg-[#10B981]/12 border-[#10B981]/30 text-[#10B981]'
+                                            ? 'bg-rose-500/10 border-rose-500/20 text-rose-400'
+                                            : 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400'
                                         }`}
                                       >
                                         {u.suspended ? 'Suspended' : 'Active'}
@@ -1559,10 +2249,10 @@ export function AdminPanelModal({
                                     <div
                                       className={`text-[11px] ${
                                         u.personalCrStatus === 'connected'
-                                          ? 'text-[#10B981]'
+                                          ? 'text-emerald-400'
                                           : u.personalCrStatus === 'expired'
-                                          ? 'text-[#F59E0B]'
-                                          : 'text-[#71717A]'
+                                          ? 'text-amber-400'
+                                          : 'text-zinc-500'
                                       }`}
                                     >
                                       CR:{' '}
@@ -1573,7 +2263,7 @@ export function AdminPanelModal({
                                         : 'Not Connected'}
                                     </div>
                                   </td>
-                                  <td className="py-3.5 px-4 align-top space-y-2">
+                                  <td className="py-3 px-4 align-top space-y-1.5">
                                     {isFullAdmin ? (
                                       <div className="flex flex-col gap-1.5 items-start">
                                         {!isSelf && (
@@ -1586,10 +2276,10 @@ export function AdminPanelModal({
                                               })
                                             }
                                             className={`inline-flex items-center gap-1 hover:underline cursor-pointer ${
-                                              u.suspended ? 'text-[#10B981]' : 'text-[#F59E0B]'
+                                              u.suspended ? 'text-emerald-400' : 'text-amber-400'
                                             }`}
                                           >
-                                            <Ban className="w-3 h-3" />
+                                            <Ban className="w-3 h-3" strokeWidth={1.75} />
                                             <span>{u.suspended ? 'Activate' : 'Suspend'}</span>
                                           </button>
                                         )}
@@ -1600,9 +2290,9 @@ export function AdminPanelModal({
                                           onClick={() =>
                                             handleManageUser(u.id, { resetUsage: true })
                                           }
-                                          className="inline-flex items-center gap-1 text-[#A1A1AA] hover:text-[#FAFAFA] hover:underline cursor-pointer"
+                                          className="inline-flex items-center gap-1 text-zinc-400 hover:text-zinc-100 hover:underline cursor-pointer"
                                         >
-                                          <RotateCcw className="w-3 h-3" />
+                                          <RotateCcw className="w-3 h-3" strokeWidth={1.75} />
                                           <span>Reset Usage</span>
                                         </button>
 
@@ -1613,13 +2303,13 @@ export function AdminPanelModal({
                                               value={passwordDraftValue}
                                               onChange={(e) => setPasswordDraftValue(e.target.value)}
                                               placeholder="New password"
-                                              className="w-28 px-2 py-1 rounded bg-[#09090B] border border-white/10 text-xs text-[#FAFAFA]"
+                                              className="w-28 px-2 py-1 rounded-md bg-[#09090B] border border-zinc-800 text-xs text-zinc-100"
                                             />
                                             <button
                                               type="button"
                                               disabled={isBusy}
                                               onClick={() => handleResetPassword(u.id)}
-                                              className="px-2 py-1 rounded bg-[#06B6D4] text-[#09090B] font-semibold cursor-pointer"
+                                              className="px-2 py-1 rounded-md bg-zinc-100 text-zinc-950 font-medium cursor-pointer"
                                             >
                                               Save
                                             </button>
@@ -1629,7 +2319,7 @@ export function AdminPanelModal({
                                                 setPasswordDraftUserId(null);
                                                 setPasswordDraftValue('');
                                               }}
-                                              className="text-[#A1A1AA] hover:text-[#FAFAFA] cursor-pointer"
+                                              className="text-zinc-400 hover:text-zinc-100 cursor-pointer"
                                             >
                                               Cancel
                                             </button>
@@ -1641,7 +2331,7 @@ export function AdminPanelModal({
                                               setPasswordDraftUserId(u.id);
                                               setPasswordDraftValue('');
                                             }}
-                                            className="text-[#A1A1AA] hover:text-[#FAFAFA] underline cursor-pointer"
+                                            className="text-zinc-400 hover:text-zinc-100 underline cursor-pointer"
                                           >
                                             Reset Password
                                           </button>
@@ -1654,14 +2344,14 @@ export function AdminPanelModal({
                                                 type="button"
                                                 disabled={isBusy}
                                                 onClick={() => handleDeleteUser(u.id)}
-                                                className="text-[#F43F5E] font-semibold underline cursor-pointer"
+                                                className="text-rose-400 font-medium underline cursor-pointer"
                                               >
                                                 Confirm Delete
                                               </button>
                                               <button
                                                 type="button"
                                                 onClick={() => setConfirmDeleteUserId(null)}
-                                                className="text-[#A1A1AA] hover:text-[#FAFAFA] cursor-pointer"
+                                                className="text-zinc-400 hover:text-zinc-100 cursor-pointer"
                                               >
                                                 Cancel
                                               </button>
@@ -1670,15 +2360,15 @@ export function AdminPanelModal({
                                             <button
                                               type="button"
                                               onClick={() => setConfirmDeleteUserId(u.id)}
-                                              className="text-[#F43F5E] hover:underline flex items-center gap-1 cursor-pointer"
+                                              className="text-rose-400 hover:underline flex items-center gap-1 cursor-pointer"
                                             >
-                                              <Trash2 className="w-3 h-3" />
+                                              <Trash2 className="w-3 h-3" strokeWidth={1.75} />
                                               Delete
                                             </button>
                                           ))}
                                       </div>
                                     ) : (
-                                      <span className="text-[#71717A]">Read-only</span>
+                                      <span className="text-zinc-500">Read-only</span>
                                     )}
                                   </td>
                                 </tr>
@@ -1688,7 +2378,7 @@ export function AdminPanelModal({
                         </table>
                       </div>
                       {filteredUsers.length === 0 && (
-                        <div className="p-8 text-center text-xs text-[#71717A]">
+                        <div className="p-8 text-center text-xs text-zinc-500">
                           No users match the current filter.
                         </div>
                       )}
@@ -1698,13 +2388,14 @@ export function AdminPanelModal({
 
                 {/* BOT POOL & SESSIONS TAB */}
                 {activeTab === 'bots' && (
-                  <div className="space-y-6">
-                    <div className="rounded-3xl bg-[#131B31] border-2 border-white/15 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="space-y-5 animate-studio-enter">
+                    <div className="rounded-xl studio-card p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                       <div className="space-y-1">
-                        <h3 className="font-display text-sm font-extrabold text-[#FAFAFA]">
-                          Content Rewards Auto-Join &amp; Bot Pool 🤖
+                        <h3 className="text-sm font-semibold tracking-tight text-zinc-100 flex items-center gap-2">
+                          <Bot className="w-4 h-4 text-indigo-400" strokeWidth={1.75} />
+                          Content Rewards Auto-Join &amp; Bot Pool
                         </h3>
-                        <p className="text-xs text-[#A1A1AA]">
+                        <p className="text-xs text-zinc-400">
                           Shared bot cookies bypass &ldquo;Join Campaign&rdquo; gates cleanly across all workspace searches.
                         </p>
                       </div>
@@ -1713,10 +2404,10 @@ export function AdminPanelModal({
                           type="button"
                           onClick={handleToggleAutoJoin}
                           disabled={togglingAutoJoin || !isFullAdmin}
-                          className={`min-h-[42px] px-4 py-2 rounded-2xl border-2 text-xs font-bold cursor-pointer disabled:opacity-50 ${
+                          className={`h-9 px-3.5 rounded-lg border text-xs font-medium cursor-pointer disabled:opacity-40 transition-colors ${
                             overview.systemStatus.auto_join_enabled
-                              ? 'bg-[#34D399]/15 border-[#34D399]/40 text-[#34D399]'
-                              : 'bg-[#080D1A] border-white/15 text-[#A1A1AA]'
+                              ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400'
+                              : 'bg-[#09090B] border-zinc-800 text-zinc-400'
                           }`}
                         >
                           Auto-Join:{' '}
@@ -1726,9 +2417,9 @@ export function AdminPanelModal({
                           type="button"
                           onClick={handleHealthCheckBots}
                           disabled={checkingBots || !isFullAdmin}
-                          className="min-h-[42px] px-4 py-2 rounded-2xl btn-3d-cyan disabled:opacity-50 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+                          className="h-9 px-3.5 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 disabled:opacity-40 text-xs font-medium shadow-sm flex items-center gap-1.5 cursor-pointer transition-colors"
                         >
-                          {checkingBots && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                          {checkingBots && <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.75} />}
                           Run Health Check
                         </button>
                       </div>
@@ -1737,9 +2428,9 @@ export function AdminPanelModal({
                     {isFullAdmin && (
                       <form
                         onSubmit={handleAddBot}
-                        className="rounded-3xl bg-[#131B31] border-2 border-white/15 p-5 space-y-3"
+                        className="rounded-xl studio-card p-5 space-y-3"
                       >
-                        <h4 className="text-xs font-extrabold uppercase tracking-wider text-[#A1A1AA]">
+                        <h4 className="text-xs font-medium uppercase tracking-wider text-zinc-400">
                           Add Shared Bot Session
                         </h4>
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -1749,7 +2440,7 @@ export function AdminPanelModal({
                             onChange={(e) => setBotLabel(e.target.value)}
                             placeholder="Label (e.g. Primary Scraper #2)"
                             aria-label="Bot label"
-                            className="min-h-[44px] px-3.5 py-2 rounded-2xl bg-[#080D1A] border-2 border-white/15 focus:border-[#22D3EE] focus:outline-none text-xs text-[#FAFAFA]"
+                            className="h-10 px-3 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs text-zinc-100 placeholder:text-zinc-600"
                           />
                           <div className="sm:col-span-2 flex gap-2">
                             <input
@@ -1759,12 +2450,12 @@ export function AdminPanelModal({
                               onChange={(e) => setBotRawCookies(e.target.value)}
                               placeholder="Paste Cookie-Editor JSON export or raw Cookie header..."
                               aria-label="Bot raw cookies"
-                              className="flex-1 min-h-[44px] px-3.5 py-2 rounded-2xl bg-[#080D1A] border-2 border-white/15 focus:border-[#22D3EE] focus:outline-none text-xs font-mono-num text-[#FAFAFA]"
+                              className="flex-1 h-10 px-3 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs font-code text-zinc-100 placeholder:text-zinc-600"
                             />
                             <button
                               type="submit"
                               disabled={addingBot || !botRawCookies.trim()}
-                              className="min-h-[44px] px-4 py-2 rounded-2xl btn-3d-cyan disabled:opacity-50 text-xs font-extrabold shrink-0 cursor-pointer"
+                              className="h-10 px-4 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 disabled:opacity-40 text-xs font-medium shadow-sm shrink-0 cursor-pointer transition-colors"
                             >
                               {addingBot ? 'Verifying...' : 'Verify & Add'}
                             </button>
@@ -1773,39 +2464,39 @@ export function AdminPanelModal({
                       </form>
                     )}
 
-                    <div className="rounded-3xl bg-[#131B31] border-2 border-white/15 divide-y divide-white/10 overflow-hidden">
+                    <div className="rounded-xl studio-card divide-y divide-zinc-800/70 overflow-hidden">
                       {overview.botPool.length === 0 ? (
-                        <div className="p-8 text-center text-xs text-[#71717A]">
-                          No shared bots saved in pool yet. Environment cookie (`CONTENTREWARDS_COOKIE`) status:{' '}
+                        <div className="p-8 text-center text-xs text-zinc-500">
+                          No shared bots saved in pool yet. Environment cookie (<span className="font-code">CONTENTREWARDS_COOKIE</span>) status:{' '}
                           {overview.systemStatus.hasEnvContentRewardsCookie ? 'Configured' : 'Not Set'}.
                         </div>
                       ) : (
                         overview.botPool.map((bot) => (
                           <div
                             key={bot.id}
-                            className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                            className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-zinc-900/40 transition-colors"
                           >
                             <div className="space-y-1 min-w-0">
                               <div className="flex items-center gap-2.5">
-                                <span className="text-sm font-bold text-[#FAFAFA]">
+                                <span className="text-sm font-medium text-zinc-100">
                                   {bot.label}
                                 </span>
                                 <span
-                                  className={`text-xs font-bold inline-flex items-center gap-1.5 ${
+                                  className={`text-xs font-medium inline-flex items-center gap-1.5 ${
                                     bot.status === 'active'
-                                      ? 'text-[#34D399]'
+                                      ? 'text-emerald-400'
                                       : bot.status === 'rate_limited'
-                                      ? 'text-[#FBBF24]'
-                                      : 'text-[#F43F5E]'
+                                      ? 'text-amber-400'
+                                      : 'text-rose-400'
                                   }`}
                                 >
                                   <span
-                                    className={`inline-block w-2 h-2 rounded-full ${
+                                    className={`inline-block w-1.5 h-1.5 rounded-full ${
                                       bot.status === 'active'
-                                        ? 'bg-[#34D399]'
+                                        ? 'bg-emerald-400'
                                         : bot.status === 'rate_limited'
-                                        ? 'bg-[#FBBF24]'
-                                        : 'bg-[#F43F5E]'
+                                        ? 'bg-amber-400'
+                                        : 'bg-rose-400'
                                     }`}
                                   />
                                   {bot.status === 'active'
@@ -1815,12 +2506,12 @@ export function AdminPanelModal({
                                     : 'Expired'}
                                 </span>
                               </div>
-                              <div className="text-xs text-[#A1A1AA] font-mono-num truncate">
-                                {bot.cookieSummary} · {formatNumber(bot.successCount)} joins · Checked{' '}
+                              <div className="text-xs text-zinc-400 font-mono-num truncate">
+                                <span className="font-code text-[11px]">{bot.cookieSummary}</span> · {formatNumber(bot.successCount)} joins · Checked{' '}
                                 {formatDateTime(bot.lastCheckedAt)}
                               </div>
                               {bot.lastError && (
-                                <div className="text-xs text-[#F43F5E]">{bot.lastError}</div>
+                                <div className="text-xs text-rose-400">{bot.lastError}</div>
                               )}
                             </div>
 
@@ -1828,9 +2519,9 @@ export function AdminPanelModal({
                               <button
                                 type="button"
                                 onClick={() => handleDeleteBot(bot.id)}
-                                className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white/[0.04] hover:bg-[#F43F5E]/20 border border-white/15 hover:border-[#F43F5E]/40 text-xs font-bold text-[#F43F5E] flex items-center gap-1.5 self-start sm:self-auto cursor-pointer"
+                                className="h-8 px-3 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/20 text-xs font-medium text-rose-400 flex items-center gap-1.5 self-start sm:self-auto cursor-pointer transition-colors"
                               >
-                                <Trash2 className="w-3.5 h-3.5" />
+                                <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
                                 Remove
                               </button>
                             )}
@@ -1843,32 +2534,33 @@ export function AdminPanelModal({
 
                 {/* API KEYS & CACHE TAB */}
                 {activeTab === 'integrations' && (
-                  <div className="space-y-6">
+                  <div className="space-y-5 animate-studio-enter">
                     <form
                       onSubmit={handleSaveIntegrations}
-                      className="rounded-3xl bg-[#131B31] border-2 border-white/15 p-5 space-y-4"
+                      className="rounded-xl studio-card p-5 space-y-5"
                     >
                       <div>
-                        <h3 className="font-display text-sm font-extrabold text-[#FAFAFA]">
-                          Encrypted Vault API Keys &amp; Runtime Limits 🔐
+                        <h3 className="text-sm font-semibold tracking-tight text-zinc-100 flex items-center gap-2">
+                          <KeyRound className="w-4 h-4 text-indigo-400" strokeWidth={1.75} />
+                          Encrypted Vault API Keys &amp; Runtime Limits
                         </h3>
-                        <p className="text-xs text-[#A1A1AA] mt-0.5">
-                          Keys are encrypted at rest with AES-256-GCM (`CLIPFY_VAULT_SECRET`). Leave blank to preserve current key.
+                        <p className="text-xs text-zinc-400 mt-1">
+                          Keys are encrypted at rest with AES-256-GCM (<span className="font-code">CLIPFY_VAULT_SECRET</span>). Leave blank to preserve current key.
                         </p>
                       </div>
 
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div className="space-y-1.5">
                           <div className="flex items-center justify-between text-xs">
-                            <label htmlFor="admin-yt-key" className="text-[#A1A1AA] font-bold">
+                            <label htmlFor="admin-yt-key" className="text-zinc-300 font-medium">
                               YouTube Data API Key
                             </label>
-                            <div className="flex items-center gap-2 font-mono-num">
+                            <div className="flex items-center gap-2 font-code text-[11px]">
                               <span
                                 className={
                                   overview.systemStatus.hasYoutubeKey
-                                    ? 'text-[#34D399]'
-                                    : 'text-[#71717A]'
+                                    ? 'text-emerald-400'
+                                    : 'text-zinc-500'
                                 }
                               >
                                 {overview.systemStatus.youtubeKeyMasked || 'Not Set'}
@@ -1879,7 +2571,7 @@ export function AdminPanelModal({
                                   <button
                                     type="button"
                                     onClick={() => handleClearIntegrationKey('youtube')}
-                                    className="text-[#F43F5E] hover:underline cursor-pointer"
+                                    className="text-rose-400 hover:underline cursor-pointer"
                                   >
                                     Clear
                                   </button>
@@ -1893,21 +2585,21 @@ export function AdminPanelModal({
                             value={ytKeyInput}
                             onChange={(e) => setYtKeyInput(e.target.value)}
                             placeholder="AIza..."
-                            className="w-full min-h-[42px] px-3.5 py-2 rounded-2xl bg-[#080D1A] border-2 border-white/15 text-xs font-mono-num text-[#FAFAFA]"
+                            className="w-full h-10 px-3 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs font-code text-zinc-100 placeholder:text-zinc-600"
                           />
                         </div>
 
                         <div className="space-y-1.5">
                           <div className="flex items-center justify-between text-xs">
-                            <label htmlFor="admin-apify-key" className="text-[#A1A1AA] font-bold">
+                            <label htmlFor="admin-apify-key" className="text-zinc-300 font-medium">
                               Apify API Token
                             </label>
-                            <div className="flex items-center gap-2 font-mono-num">
+                            <div className="flex items-center gap-2 font-code text-[11px]">
                               <span
                                 className={
                                   overview.systemStatus.hasApifyToken
-                                    ? 'text-[#34D399]'
-                                    : 'text-[#71717A]'
+                                    ? 'text-emerald-400'
+                                    : 'text-zinc-500'
                                 }
                               >
                                 {overview.systemStatus.apifyTokenMasked || 'Not Set'}
@@ -1918,7 +2610,7 @@ export function AdminPanelModal({
                                   <button
                                     type="button"
                                     onClick={() => handleClearIntegrationKey('apify')}
-                                    className="text-[#F43F5E] hover:underline cursor-pointer"
+                                    className="text-rose-400 hover:underline cursor-pointer"
                                   >
                                     Clear
                                   </button>
@@ -1932,21 +2624,21 @@ export function AdminPanelModal({
                             value={apifyTokenInput}
                             onChange={(e) => setApifyTokenInput(e.target.value)}
                             placeholder="apify_api_..."
-                            className="w-full min-h-[42px] px-3.5 py-2 rounded-2xl bg-[#080D1A] border-2 border-white/15 text-xs font-mono-num text-[#FAFAFA]"
+                            className="w-full h-10 px-3 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs font-code text-zinc-100 placeholder:text-zinc-600"
                           />
                         </div>
 
                         <div className="space-y-1.5">
                           <div className="flex items-center justify-between text-xs">
-                            <label htmlFor="admin-gemini-key" className="text-[#A1A1AA] font-bold">
+                            <label htmlFor="admin-gemini-key" className="text-zinc-300 font-medium">
                               Gemini API Key
                             </label>
-                            <div className="flex items-center gap-2 font-mono-num">
+                            <div className="flex items-center gap-2 font-code text-[11px]">
                               <span
                                 className={
                                   overview.systemStatus.hasGeminiKey
-                                    ? 'text-[#34D399]'
-                                    : 'text-[#71717A]'
+                                    ? 'text-emerald-400'
+                                    : 'text-zinc-500'
                                 }
                               >
                                 {overview.systemStatus.geminiKeyMasked || 'Not Set'}
@@ -1957,7 +2649,7 @@ export function AdminPanelModal({
                                   <button
                                     type="button"
                                     onClick={() => handleClearIntegrationKey('gemini')}
-                                    className="text-[#F43F5E] hover:underline cursor-pointer"
+                                    className="text-rose-400 hover:underline cursor-pointer"
                                   >
                                     Clear
                                   </button>
@@ -1971,13 +2663,13 @@ export function AdminPanelModal({
                             value={geminiKeyInput}
                             onChange={(e) => setGeminiKeyInput(e.target.value)}
                             placeholder="AIza..."
-                            className="w-full min-h-[42px] px-3.5 py-2 rounded-2xl bg-[#080D1A] border-2 border-white/15 text-xs font-mono-num text-[#FAFAFA]"
+                            className="w-full h-10 px-3 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs font-code text-zinc-100 placeholder:text-zinc-600"
                           />
                         </div>
 
                         <div className="grid grid-cols-2 gap-3">
                           <div className="space-y-1.5">
-                            <label htmlFor="admin-actor-id" className="block text-xs text-[#A1A1AA] font-bold">
+                            <label htmlFor="admin-actor-id" className="block text-xs text-zinc-300 font-medium">
                               Apify MP4 Actor ID
                             </label>
                             <input
@@ -1986,11 +2678,11 @@ export function AdminPanelModal({
                               disabled={!isFullAdmin}
                               value={apifyActorInput}
                               onChange={(e) => setApifyActorInput(e.target.value)}
-                              className="w-full min-h-[42px] px-3 py-2 rounded-2xl bg-[#080D1A] border-2 border-white/15 text-xs font-mono-num text-[#FAFAFA]"
+                              className="w-full h-10 px-3 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs font-code text-zinc-100"
                             />
                           </div>
                           <div className="space-y-1.5">
-                            <label htmlFor="admin-cooldown" className="block text-xs text-[#A1A1AA] font-bold">
+                            <label htmlFor="admin-cooldown" className="block text-xs text-zinc-300 font-medium">
                               Cooldown (0-300s)
                             </label>
                             <input
@@ -2001,7 +2693,130 @@ export function AdminPanelModal({
                               disabled={!isFullAdmin}
                               value={cooldownInput}
                               onChange={(e) => setCooldownInput(e.target.value)}
-                              className="w-full min-h-[42px] px-3 py-2 rounded-2xl bg-[#080D1A] border-2 border-white/15 text-xs font-mono-num text-[#FAFAFA]"
+                              className="w-full h-10 px-3 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs font-mono-num text-zinc-100"
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Whop Checkout & Webhook Automation */}
+                      <div className="pt-4 border-t border-zinc-800/80 space-y-4">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <div>
+                            <h4 className="text-sm font-semibold tracking-tight text-zinc-100 flex items-center gap-2">
+                              <CreditCard className="w-4 h-4 text-indigo-400" strokeWidth={1.75} />
+                              <span>Whop Checkout URLs &amp; Webhook Secret</span>
+                            </h4>
+                            <p className="text-xs text-zinc-400 mt-0.5">
+                              Configure hosted Whop checkout links and verify incoming membership lifecycle webhooks (<span className="font-code">POST /api/webhooks/whop</span>).
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const webhookEndpoint = `${window.location.origin}/api/webhooks/whop`;
+                              navigator.clipboard?.writeText(webhookEndpoint).catch(() => {});
+                              setCopiedWebhookUrl(true);
+                              window.setTimeout(() => setCopiedWebhookUrl(false), 1800);
+                            }}
+                            className="h-8 px-3 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer self-start shrink-0 transition-colors"
+                          >
+                            {copiedWebhookUrl ? (
+                              <>
+                                <Check className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} />
+                                <span className="text-emerald-400">Copied Webhook URL</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3.5 h-3.5 text-zinc-400" strokeWidth={1.75} />
+                                <span>Copy Webhook URL</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                          <div className="space-y-1.5">
+                            <label htmlFor="whop-monthly-url" className="block text-xs text-zinc-300 font-medium">
+                              Whop Pro Monthly URL ($9/mo)
+                            </label>
+                            <input
+                              id="whop-monthly-url"
+                              type="url"
+                              disabled={!isFullAdmin}
+                              value={whopMonthlyUrlInput}
+                              onChange={(e) => setWhopMonthlyUrlInput(e.target.value)}
+                              placeholder="https://whop.com/checkout/plan_..."
+                              className="w-full h-10 px-3 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs font-code text-zinc-100 placeholder:text-zinc-600"
+                            />
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <label htmlFor="whop-yearly-url" className="block text-xs text-zinc-300 font-medium">
+                              Whop Pro Yearly URL ($72/yr)
+                            </label>
+                            <input
+                              id="whop-yearly-url"
+                              type="url"
+                              disabled={!isFullAdmin}
+                              value={whopYearlyUrlInput}
+                              onChange={(e) => setWhopYearlyUrlInput(e.target.value)}
+                              placeholder="https://whop.com/checkout/plan_..."
+                              className="w-full h-10 px-3 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs font-code text-zinc-100 placeholder:text-zinc-600"
+                            />
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <label htmlFor="whop-agency-url" className="block text-xs text-zinc-300 font-medium">
+                              Whop Agency URL ($29/mo — 5 Seats)
+                            </label>
+                            <input
+                              id="whop-agency-url"
+                              type="url"
+                              disabled={!isFullAdmin}
+                              value={whopAgencyUrlInput}
+                              onChange={(e) => setWhopAgencyUrlInput(e.target.value)}
+                              placeholder="https://whop.com/checkout/plan_..."
+                              className="w-full h-10 px-3 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs font-code text-zinc-100 placeholder:text-zinc-600"
+                            />
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between text-xs">
+                              <label htmlFor="whop-webhook-secret" className="text-zinc-300 font-medium">
+                                Whop Webhook Secret
+                              </label>
+                              <div className="flex items-center gap-2 font-code text-[11px]">
+                                <span
+                                  className={
+                                    overview.systemStatus.hasWhopWebhookSecret
+                                      ? 'text-emerald-400'
+                                      : 'text-zinc-500'
+                                  }
+                                >
+                                  {overview.systemStatus.whopWebhookSecretMasked || 'Not Set'}
+                                </span>
+                                {isFullAdmin &&
+                                  overview.systemStatus.whopWebhookSecretMasked &&
+                                  overview.systemStatus.whopWebhookSecretMasked !== 'env-configured' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleClearIntegrationKey('whop')}
+                                      className="text-rose-400 hover:underline cursor-pointer"
+                                    >
+                                      Clear
+                                    </button>
+                                  )}
+                              </div>
+                            </div>
+                            <input
+                              id="whop-webhook-secret"
+                              type="password"
+                              disabled={!isFullAdmin}
+                              value={whopWebhookSecretInput}
+                              onChange={(e) => setWhopWebhookSecretInput(e.target.value)}
+                              placeholder="ws_..."
+                              className="w-full h-10 px-3 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs font-code text-zinc-100 placeholder:text-zinc-600"
                             />
                           </div>
                         </div>
@@ -2012,23 +2827,88 @@ export function AdminPanelModal({
                           <button
                             type="submit"
                             disabled={savingIntegrations}
-                            className="min-h-[44px] px-5 py-2 rounded-2xl btn-3d-cyan disabled:opacity-50 text-xs font-extrabold cursor-pointer flex items-center gap-1.5"
+                            className="h-9 px-4 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 disabled:opacity-40 text-xs font-medium shadow-sm cursor-pointer flex items-center gap-1.5 transition-colors"
                           >
-                            {savingIntegrations && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                            {savingIntegrations && <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.75} />}
                             Save Integrations &amp; Limits
                           </button>
                         </div>
                       )}
                     </form>
 
-                    {/* Global Cache Control */}
-                    <section className="rounded-3xl bg-[#131B31] border-2 border-white/15 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                      <div className="space-y-1">
-                        <h3 className="font-display text-sm font-extrabold text-[#FAFAFA]">
-                          Campaign &amp; Top 5 Video Cache Control
+                    {/* Recent Whop Webhook Logs (Last 15) */}
+                    <section className="rounded-xl studio-card p-5 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="text-sm font-semibold tracking-tight text-zinc-100 flex items-center gap-2">
+                          <Activity className="w-4 h-4 text-indigo-400" strokeWidth={1.75} />
+                          Whop Webhook Activity (Last 15 Events)
                         </h3>
-                        <p className="text-xs text-[#A1A1AA]">
-                          Expire video caches to force fresh live scrapes, or purge all stored campaign briefs.
+                        <span className="px-2 py-0.5 rounded-md bg-[#09090B] border border-zinc-800 text-[11px] font-mono-num text-zinc-400">
+                          {(overview.systemStatus.whopWebhookLogs || []).length} events
+                        </span>
+                      </div>
+                      {(overview.systemStatus.whopWebhookLogs || []).length === 0 ? (
+                        <p className="text-xs text-zinc-500">
+                          No Whop webhook deliveries recorded yet. Events appear here when Whop calls <span className="font-code">/api/webhooks/whop</span>.
+                        </p>
+                      ) : (
+                        <div className="overflow-x-auto rounded-lg border border-zinc-800 bg-[#09090B]">
+                          <table className="w-full text-left border-collapse text-xs">
+                            <thead>
+                              <tr className="border-b border-zinc-800 text-[10px] uppercase tracking-wider text-zinc-500">
+                                <th className="py-2.5 px-3 font-medium">Event</th>
+                                <th className="py-2.5 px-3 font-medium">Buyer Email</th>
+                                <th className="py-2.5 px-3 font-medium">Status</th>
+                                <th className="py-2.5 px-3 font-medium">Timestamp</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-zinc-800/70">
+                              {(overview.systemStatus.whopWebhookLogs || []).map((log) => (
+                                <tr key={log.id} className="hover:bg-zinc-900/40 transition-colors">
+                                  <td className="py-2 px-3 font-code text-[11px] font-medium text-zinc-100">
+                                    {log.event}
+                                  </td>
+                                  <td className="py-2 px-3 text-zinc-300">
+                                    {log.email || '—'}
+                                  </td>
+                                  <td className="py-2 px-3">
+                                    <span
+                                      className={`px-2 py-0.5 rounded-md text-[10px] font-medium uppercase ${
+                                        log.status === 'processed'
+                                          ? 'bg-emerald-500/10 text-emerald-400'
+                                          : log.status === 'rejected'
+                                          ? 'bg-rose-500/10 text-rose-400'
+                                          : 'bg-amber-500/10 text-amber-400'
+                                      }`}
+                                    >
+                                      {log.status}
+                                    </span>
+                                  </td>
+                                  <td className="py-2 px-3 font-mono-num text-[11px] text-zinc-500">
+                                    {formatDateTime(log.timestamp)}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </section>
+
+                    {/* Global Cache Control */}
+                    <section className="rounded-xl studio-card p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <h3 className="text-sm font-semibold tracking-tight text-zinc-100">
+                            6-Hour Shared Campaign, Hook &amp; Video Cache Control
+                          </h3>
+                          <span className="px-2 py-0.5 rounded-md bg-indigo-500/10 border border-indigo-500/20 text-[11px] font-mono-num font-medium text-indigo-300 inline-flex items-center gap-1">
+                            <Zap className="w-3 h-3" strokeWidth={1.75} />
+                            {formatNumber(overview.systemStatus.cacheHitsSaved ?? overview.systemStatus.telemetry.cacheHits)} API calls saved
+                          </span>
+                        </div>
+                        <p className="text-xs text-zinc-400">
+                          Expire video/AI caches to force fresh live scrapes, or purge all stored campaign briefs.
                         </p>
                       </div>
                       {isFullAdmin && (
@@ -2037,9 +2917,9 @@ export function AdminPanelModal({
                             type="button"
                             disabled={clearingCache}
                             onClick={() => handleClearCache('videos_only')}
-                            className="min-h-[42px] px-4 py-2 rounded-2xl btn-3d-surface text-xs font-bold text-[#FAFAFA] cursor-pointer"
+                            className="h-9 px-3.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-zinc-200 cursor-pointer transition-colors"
                           >
-                            Expire Video Buckets
+                            Expire Video &amp; AI Caches
                           </button>
                           {confirmPurgeAllCache ? (
                             <div className="flex items-center gap-2">
@@ -2047,14 +2927,14 @@ export function AdminPanelModal({
                                 type="button"
                                 disabled={clearingCache}
                                 onClick={() => handleClearCache('all')}
-                                className="min-h-[42px] px-4 py-2 rounded-2xl bg-[#F43F5E] text-white text-xs font-extrabold cursor-pointer"
+                                className="h-9 px-3.5 rounded-lg bg-rose-500 hover:bg-rose-400 text-white text-xs font-medium cursor-pointer transition-colors"
                               >
                                 Confirm Purge All
                               </button>
                               <button
                                 type="button"
                                 onClick={() => setConfirmPurgeAllCache(false)}
-                                className="text-xs text-[#A1A1AA] hover:text-[#FAFAFA] cursor-pointer"
+                                className="text-xs text-zinc-400 hover:text-zinc-100 cursor-pointer"
                               >
                                 Cancel
                               </button>
@@ -2063,7 +2943,7 @@ export function AdminPanelModal({
                             <button
                               type="button"
                               onClick={() => setConfirmPurgeAllCache(true)}
-                              className="min-h-[42px] px-4 py-2 rounded-2xl bg-[#F43F5E]/15 hover:bg-[#F43F5E]/25 border-2 border-[#F43F5E]/35 text-xs font-bold text-[#F43F5E] cursor-pointer"
+                              className="h-9 px-3.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/20 text-xs font-medium text-rose-400 cursor-pointer transition-colors"
                             >
                               Purge All Cached Campaigns
                             </button>
@@ -2076,16 +2956,16 @@ export function AdminPanelModal({
 
                 {/* CAMPAIGNS & OVERRIDES TAB */}
                 {activeTab === 'campaigns' && (
-                  <div className="space-y-5">
+                  <div className="space-y-5 animate-studio-enter">
                     {/* Featured Campaigns Manager ("Hot Campaigns") */}
-                    <section className="rounded-3xl bg-[#131B31] border-2 border-white/15 p-5 space-y-4">
+                    <section className="rounded-xl studio-card p-5 space-y-4">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="space-y-0.5">
-                          <h3 className="font-display text-sm font-extrabold text-[#FAFAFA] flex items-center gap-2">
-                            <Flame className="w-4 h-4 text-[#FBBF24]" />
+                          <h3 className="text-sm font-semibold tracking-tight text-zinc-100 flex items-center gap-2">
+                            <Flame className="w-4 h-4 text-amber-400" strokeWidth={1.75} />
                             Featured Campaigns (&ldquo;Hot Campaigns&rdquo; Strip)
                           </h3>
-                          <p className="text-xs text-[#A1A1AA]">
+                          <p className="text-xs text-zinc-400">
                             Pin high-CPM campaigns so clippers can analyze them in 1 tap from their workspace.
                           </p>
                         </div>
@@ -2093,7 +2973,7 @@ export function AdminPanelModal({
                           <button
                             type="button"
                             onClick={resetFeaturedForm}
-                            className="text-xs text-[#A1A1AA] hover:text-[#FAFAFA] cursor-pointer"
+                            className="text-xs text-zinc-400 hover:text-zinc-100 cursor-pointer"
                           >
                             Cancel Edit
                           </button>
@@ -2106,7 +2986,7 @@ export function AdminPanelModal({
                           className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end"
                         >
                           <div className="md:col-span-3 space-y-1">
-                            <label htmlFor="feat-title" className="block text-[11px] font-bold text-[#A1A1AA]">
+                            <label htmlFor="feat-title" className="block text-[11px] font-medium text-zinc-400">
                               Campaign Name
                             </label>
                             <input
@@ -2116,11 +2996,11 @@ export function AdminPanelModal({
                               value={featuredTitle}
                               onChange={(e) => setFeaturedTitle(e.target.value)}
                               placeholder="ForgeGUI Showcase"
-                              className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-[#080D1A] border-2 border-white/15 text-xs text-[#FAFAFA]"
+                              className="w-full h-9 px-3 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs text-zinc-100"
                             />
                           </div>
                           <div className="md:col-span-4 space-y-1">
-                            <label htmlFor="feat-url" className="block text-[11px] font-bold text-[#A1A1AA]">
+                            <label htmlFor="feat-url" className="block text-[11px] font-medium text-zinc-400">
                               Content Rewards URL
                             </label>
                             <input
@@ -2130,11 +3010,11 @@ export function AdminPanelModal({
                               value={featuredUrl}
                               onChange={(e) => setFeaturedUrl(e.target.value)}
                               placeholder="https://contentrewards.com/c/campaigns/..."
-                              className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-[#080D1A] border-2 border-white/15 text-xs text-[#FAFAFA]"
+                              className="w-full h-9 px-3 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs font-code text-zinc-100"
                             />
                           </div>
                           <div className="md:col-span-2 space-y-1">
-                            <label htmlFor="feat-cpm" className="block text-[11px] font-bold text-[#A1A1AA]">
+                            <label htmlFor="feat-cpm" className="block text-[11px] font-medium text-zinc-400">
                               CPM Badge
                             </label>
                             <input
@@ -2143,11 +3023,11 @@ export function AdminPanelModal({
                               value={featuredCpm}
                               onChange={(e) => setFeaturedCpm(e.target.value)}
                               placeholder="$1.50 CPM"
-                              className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-[#080D1A] border-2 border-white/15 text-xs font-mono-num text-[#FAFAFA]"
+                              className="w-full h-9 px-3 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs font-mono-num text-zinc-100"
                             />
                           </div>
                           <div className="md:col-span-2 space-y-1">
-                            <label htmlFor="feat-tag" className="block text-[11px] font-bold text-[#A1A1AA]">
+                            <label htmlFor="feat-tag" className="block text-[11px] font-medium text-zinc-400">
                               Tag
                             </label>
                             <input
@@ -2156,14 +3036,14 @@ export function AdminPanelModal({
                               value={featuredTag}
                               onChange={(e) => setFeaturedTag(e.target.value)}
                               placeholder="Hot"
-                              className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-[#080D1A] border-2 border-white/15 text-xs text-[#FAFAFA]"
+                              className="w-full h-9 px-3 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs text-zinc-100"
                             />
                           </div>
                           <div className="md:col-span-1">
                             <button
                               type="submit"
                               disabled={savingFeatured}
-                              className="w-full min-h-[42px] px-3 py-2 rounded-xl btn-3d-cyan disabled:opacity-50 text-xs font-extrabold cursor-pointer whitespace-nowrap"
+                              className="w-full h-9 px-3 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 disabled:opacity-40 text-xs font-medium shadow-sm cursor-pointer whitespace-nowrap transition-colors"
                             >
                               {savingFeatured ? '...' : editingFeaturedId ? 'Save' : 'Add'}
                             </button>
@@ -2171,30 +3051,30 @@ export function AdminPanelModal({
                         </form>
                       )}
 
-                      <div className="divide-y divide-white/10 rounded-2xl border-2 border-white/10 bg-[#080D1A]">
+                      <div className="divide-y divide-zinc-800/70 rounded-lg border border-zinc-800 bg-[#09090B]">
                         {(overview.featuredCampaigns || []).length === 0 ? (
-                          <div className="p-4 text-xs text-[#71717A]">
+                          <div className="p-4 text-xs text-zinc-500">
                             No featured campaigns pinned yet.
                           </div>
                         ) : (
                           (overview.featuredCampaigns || []).map((item) => (
                             <div
                               key={item.id}
-                              className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                              className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs hover:bg-zinc-900/40 transition-colors"
                             >
                               <div className="min-w-0 space-y-0.5">
                                 <div className="flex flex-wrap items-center gap-2">
-                                  <span className="font-bold text-[#FAFAFA]">{item.title}</span>
+                                  <span className="font-medium text-zinc-100">{item.title}</span>
                                   {item.cpmBadge && (
-                                    <span className="font-mono-num font-bold text-[#34D399]">{item.cpmBadge}</span>
+                                    <span className="font-mono-num font-medium text-emerald-400">{item.cpmBadge}</span>
                                   )}
                                   {item.tag && (
-                                    <span className="px-2 py-0.5 rounded-lg bg-[#22D3EE]/15 text-[10px] font-bold text-[#22D3EE]">
+                                    <span className="px-2 py-0.5 rounded-md bg-indigo-500/10 border border-indigo-500/20 text-[10px] font-medium text-indigo-300">
                                       {item.tag}
                                     </span>
                                   )}
                                 </div>
-                                <div className="text-[11px] font-mono-num text-[#71717A] truncate">
+                                <div className="text-[11px] font-code text-zinc-500 truncate">
                                   {item.url}
                                 </div>
                               </div>
@@ -2203,14 +3083,14 @@ export function AdminPanelModal({
                                   <button
                                     type="button"
                                     onClick={() => startEditFeatured(item)}
-                                    className="px-3 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-xs font-bold text-[#FAFAFA] cursor-pointer"
+                                    className="px-2.5 py-1 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-zinc-200 cursor-pointer transition-colors"
                                   >
                                     Edit
                                   </button>
                                   <button
                                     type="button"
                                     onClick={() => handleDeleteFeatured(item.id)}
-                                    className="px-3 py-1.5 rounded-xl bg-[#F43F5E]/15 hover:bg-[#F43F5E]/25 border border-[#F43F5E]/35 text-xs font-bold text-[#F43F5E] cursor-pointer"
+                                    className="px-2.5 py-1 rounded-md bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/20 text-xs font-medium text-rose-400 cursor-pointer transition-colors"
                                   >
                                     Remove
                                   </button>
@@ -2224,17 +3104,17 @@ export function AdminPanelModal({
 
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div className="relative flex-1 max-w-md">
-                        <Search className="w-3.5 h-3.5 text-[#71717A] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                        <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" strokeWidth={1.75} />
                         <input
                           type="text"
                           value={campaignSearch}
                           onChange={(e) => setCampaignSearch(e.target.value)}
                           placeholder="Filter cached campaigns by title, slug, or hashtag..."
                           aria-label="Search cached campaigns"
-                          className="w-full min-h-[42px] pl-9 pr-3 py-2 rounded-2xl bg-[#131B31] border-2 border-white/15 focus:border-[#22D3EE] focus:outline-none text-xs text-[#FAFAFA]"
+                          className="w-full h-9 pl-8.5 pr-3 rounded-lg bg-[#111113] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs text-zinc-100 placeholder:text-zinc-600"
                         />
                       </div>
-                      <div className="text-xs font-mono-num text-[#A1A1AA]">
+                      <div className="text-xs font-mono-num text-zinc-400">
                         {filteredCampaigns.length} unique campaign(s) · {overview.totalCampaigns} workspace copies
                       </div>
                     </div>
@@ -2242,16 +3122,16 @@ export function AdminPanelModal({
                     {editingCampaign && (
                       <form
                         onSubmit={handleSaveCampaignOverride}
-                        className="rounded-3xl bg-[#131B31] border-2 border-[#22D3EE]/40 p-5 space-y-4 animate-pop"
+                        className="rounded-xl studio-card border-indigo-500/30 p-5 space-y-4 animate-studio-enter"
                       >
                         <div className="flex items-center justify-between">
-                          <h4 className="font-display text-sm font-extrabold text-[#FAFAFA]">
+                          <h4 className="text-sm font-semibold tracking-tight text-zinc-100">
                             Override Brief: {editingCampaign.title}
                           </h4>
                           <button
                             type="button"
                             onClick={() => setEditingCampaign(null)}
-                            className="text-xs text-[#A1A1AA] hover:text-[#FAFAFA] cursor-pointer"
+                            className="text-xs text-zinc-400 hover:text-zinc-100 cursor-pointer"
                           >
                             Cancel
                           </button>
@@ -2259,7 +3139,7 @@ export function AdminPanelModal({
 
                         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                           <div className="space-y-1">
-                            <label htmlFor="ov-tags" className="block text-[11px] font-bold text-[#A1A1AA]">
+                            <label htmlFor="ov-tags" className="block text-[11px] font-medium text-zinc-400">
                               Mandatory Hashtags (comma separated)
                             </label>
                             <input
@@ -2267,11 +3147,11 @@ export function AdminPanelModal({
                               type="text"
                               value={overrideHashtags}
                               onChange={(e) => setOverrideHashtags(e.target.value)}
-                              className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-[#080D1A] border-2 border-white/15 text-xs font-mono-num text-[#FAFAFA]"
+                              className="w-full h-9 px-3 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs font-code text-zinc-100"
                             />
                           </div>
                           <div className="space-y-1">
-                            <label htmlFor="ov-status" className="block text-[11px] font-bold text-[#A1A1AA]">
+                            <label htmlFor="ov-status" className="block text-[11px] font-medium text-zinc-400">
                               Admin Budget Status Label
                             </label>
                             <input
@@ -2280,11 +3160,11 @@ export function AdminPanelModal({
                               value={overrideBudgetStatus}
                               onChange={(e) => setOverrideBudgetStatus(e.target.value)}
                               placeholder="Active / High Budget"
-                              className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-[#080D1A] border-2 border-white/15 text-xs text-[#FAFAFA]"
+                              className="w-full h-9 px-3 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs text-zinc-100"
                             />
                           </div>
                           <div className="space-y-1">
-                            <label htmlFor="ov-note" className="block text-[11px] font-bold text-[#A1A1AA]">
+                            <label htmlFor="ov-note" className="block text-[11px] font-medium text-zinc-400">
                               Admin Pinned Note
                             </label>
                             <input
@@ -2293,11 +3173,11 @@ export function AdminPanelModal({
                               value={overrideNote}
                               onChange={(e) => setOverrideNote(e.target.value)}
                               placeholder="Pinned verification guidance..."
-                              className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-[#080D1A] border-2 border-white/15 text-xs text-[#FAFAFA]"
+                              className="w-full h-9 px-3 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs text-zinc-100"
                             />
                           </div>
                           <div className="space-y-1">
-                            <label htmlFor="ov-budget" className="block text-[11px] font-bold text-[#A1A1AA]">
+                            <label htmlFor="ov-budget" className="block text-[11px] font-medium text-zinc-400">
                               Budget Remaining ($)
                             </label>
                             <input
@@ -2305,11 +3185,11 @@ export function AdminPanelModal({
                               type="number"
                               value={overrideBudget}
                               onChange={(e) => setOverrideBudget(e.target.value)}
-                              className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-[#080D1A] border-2 border-white/15 text-xs font-mono-num text-[#FAFAFA]"
+                              className="w-full h-9 px-3 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs font-mono-num text-zinc-100"
                             />
                           </div>
                           <div className="space-y-1">
-                            <label htmlFor="ov-pct" className="block text-[11px] font-bold text-[#A1A1AA]">
+                            <label htmlFor="ov-pct" className="block text-[11px] font-medium text-zinc-400">
                               Budget Remaining (%)
                             </label>
                             <input
@@ -2317,12 +3197,12 @@ export function AdminPanelModal({
                               type="number"
                               value={overrideBudgetPct}
                               onChange={(e) => setOverrideBudgetPct(e.target.value)}
-                              className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-[#080D1A] border-2 border-white/15 text-xs font-mono-num text-[#FAFAFA]"
+                              className="w-full h-9 px-3 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs font-mono-num text-zinc-100"
                             />
                           </div>
                           <div className="grid grid-cols-2 gap-2">
                             <div className="space-y-1">
-                              <label htmlFor="ov-cpm" className="block text-[11px] font-bold text-[#A1A1AA]">
+                              <label htmlFor="ov-cpm" className="block text-[11px] font-medium text-zinc-400">
                                 CPM ($)
                               </label>
                               <input
@@ -2331,11 +3211,11 @@ export function AdminPanelModal({
                                 step="0.05"
                                 value={overrideCpm}
                                 onChange={(e) => setOverrideCpm(e.target.value)}
-                                className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-[#080D1A] border-2 border-white/15 text-xs font-mono-num text-[#FAFAFA]"
+                                className="w-full h-9 px-3 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs font-mono-num text-zinc-100"
                               />
                             </div>
                             <div className="space-y-1">
-                              <label htmlFor="ov-max" className="block text-[11px] font-bold text-[#A1A1AA]">
+                              <label htmlFor="ov-max" className="block text-[11px] font-medium text-zinc-400">
                                 Max/Clip ($)
                               </label>
                               <input
@@ -2343,7 +3223,7 @@ export function AdminPanelModal({
                                 type="number"
                                 value={overrideMaxPayout}
                                 onChange={(e) => setOverrideMaxPayout(e.target.value)}
-                                className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-[#080D1A] border-2 border-white/15 text-xs font-mono-num text-[#FAFAFA]"
+                                className="w-full h-9 px-3 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs font-mono-num text-zinc-100"
                               />
                             </div>
                           </div>
@@ -2353,7 +3233,7 @@ export function AdminPanelModal({
                           <button
                             type="submit"
                             disabled={savingCampaign}
-                            className="min-h-[42px] px-5 py-2 rounded-2xl btn-3d-cyan disabled:opacity-50 text-xs font-extrabold cursor-pointer"
+                            className="h-9 px-4 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 disabled:opacity-40 text-xs font-medium shadow-sm cursor-pointer transition-colors"
                           >
                             {savingCampaign ? 'Saving...' : 'Save Campaign Override'}
                           </button>
@@ -2361,40 +3241,40 @@ export function AdminPanelModal({
                       </form>
                     )}
 
-                    <div className="rounded-3xl bg-[#131B31] border-2 border-white/15 divide-y divide-white/10 overflow-hidden">
+                    <div className="rounded-xl studio-card divide-y divide-zinc-800/70 overflow-hidden">
                       {filteredCampaigns.length === 0 ? (
-                        <div className="p-8 text-center text-xs text-[#71717A]">
+                        <div className="p-8 text-center text-xs text-zinc-500">
                           No cached campaigns match your search.
                         </div>
                       ) : (
                         filteredCampaigns.map((c) => (
                           <div
                             key={c.id}
-                            className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-white/[0.02]"
+                            className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-zinc-900/40 transition-colors"
                           >
                             <div className="space-y-1 min-w-0">
                               <div className="flex items-center gap-2.5 flex-wrap">
-                                <span className="text-sm font-bold text-[#FAFAFA]">
+                                <span className="text-sm font-medium text-zinc-100">
                                   {c.title}
                                 </span>
-                                <span className="text-xs font-mono-num font-bold text-[#22D3EE]">
+                                <span className="text-xs font-mono-num font-medium text-indigo-400">
                                   Score {c.opportunityScore}/100
                                 </span>
                                 <span
-                                  className={`text-xs font-bold ${
-                                    c.aiBanned ? 'text-[#F43F5E]' : 'text-[#34D399]'
+                                  className={`text-xs font-medium ${
+                                    c.aiBanned ? 'text-rose-400' : 'text-emerald-400'
                                   }`}
                                 >
                                   {c.aiBanned ? 'Original Footage Only' : 'AI Allowed'}
                                 </span>
                               </div>
-                              <div className="text-xs text-[#A1A1AA] font-mono-num">
-                                /{c.crCampaignId} · CPM ${c.cpmRate} · Budget ${formatNumber(c.budgetRemaining)} (
+                              <div className="text-xs text-zinc-400 font-mono-num">
+                                <span className="font-code text-[11px]">/{c.crCampaignId}</span> · CPM ${c.cpmRate} · Budget ${formatNumber(c.budgetRemaining)} (
                                 {c.budgetRemainingPercent ?? 0}%) · Top-5 threshold{' '}
                                 {formatNumber(c.viewsToBeatTop5)} views
                               </div>
                               {c.mandatoryHashtags.length > 0 && (
-                                <div className="text-xs text-[#71717A] font-mono-num">
+                                <div className="text-xs text-zinc-500 font-code">
                                   {c.mandatoryHashtags.join(' ')}
                                 </div>
                               )}
@@ -2404,7 +3284,7 @@ export function AdminPanelModal({
                               <button
                                 type="button"
                                 onClick={() => startEditCampaign(c)}
-                                className="min-h-[38px] px-3.5 py-1.5 rounded-xl btn-3d-surface text-xs font-bold text-[#FAFAFA] cursor-pointer"
+                                className="h-8 px-3 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-zinc-200 cursor-pointer transition-colors"
                               >
                                 Edit Brief
                               </button>
@@ -2413,14 +3293,14 @@ export function AdminPanelModal({
                                   <button
                                     type="button"
                                     onClick={() => handleDeleteCampaign(c.id)}
-                                    className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#F43F5E] text-white text-xs font-extrabold cursor-pointer"
+                                    className="h-8 px-3 rounded-lg bg-rose-500 hover:bg-rose-400 text-white text-xs font-medium cursor-pointer transition-colors"
                                   >
                                     Confirm Purge
                                   </button>
                                   <button
                                     type="button"
                                     onClick={() => setConfirmDeleteCampaignId(null)}
-                                    className="text-xs text-[#A1A1AA] hover:text-[#FAFAFA] cursor-pointer"
+                                    className="text-xs text-zinc-400 hover:text-zinc-100 cursor-pointer"
                                   >
                                     Cancel
                                   </button>
@@ -2429,7 +3309,7 @@ export function AdminPanelModal({
                                 <button
                                   type="button"
                                   onClick={() => setConfirmDeleteCampaignId(c.id)}
-                                  className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#F43F5E]/15 hover:bg-[#F43F5E]/25 border border-[#F43F5E]/35 text-xs font-bold text-[#F43F5E] cursor-pointer"
+                                  className="h-8 px-3 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/20 text-xs font-medium text-rose-400 cursor-pointer transition-colors"
                                 >
                                   Purge
                                 </button>
@@ -2442,18 +3322,569 @@ export function AdminPanelModal({
                   </div>
                 )}
 
+                {/* LIVE FEED & SHOWCASE TAB */}
+                {activeTab === 'showcase' && (
+                  <div className="space-y-5 animate-studio-enter">
+                    {/* Quick Showcase Analyzer Card */}
+                    <section className="rounded-xl bg-[#111113] border border-zinc-800 p-5 space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="space-y-0.5">
+                          <h3 className="text-sm font-semibold tracking-tight text-zinc-100 flex items-center gap-2">
+                            <Radio className="w-4 h-4 text-emerald-400" strokeWidth={1.75} />
+                            <span>Quick Showcase Analyzer</span>
+                          </h3>
+                          <p className="text-xs text-zinc-400">
+                            Run the full brief &amp; 6-hour cache pipeline on any Content Rewards URL and publish sanitized results directly to the Landing Page live stream.
+                          </p>
+                        </div>
+                        <span className="px-2 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/20 text-[11px] font-medium text-emerald-400 inline-flex items-center gap-1.5">
+                          <Sparkles className="w-3 h-3" strokeWidth={1.75} />
+                          <span>Public Privacy Safe</span>
+                        </span>
+                      </div>
+
+                      {isFullAdmin ? (
+                        <form onSubmit={handlePublishShowcase} className="space-y-3">
+                          <div className="flex flex-col sm:flex-row gap-2.5">
+                            <input
+                              type="url"
+                              required
+                              value={showcaseUrl}
+                              onChange={(e) => setShowcaseUrl(e.target.value)}
+                              placeholder="https://contentrewards.com/c/campaigns/..."
+                              aria-label="Showcase campaign URL"
+                              className="flex-1 h-10 px-3.5 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs font-code text-zinc-100 placeholder:text-zinc-600"
+                            />
+                            <button
+                              type="submit"
+                              disabled={publishingShowcase}
+                              className="h-10 px-4 rounded-lg bg-zinc-100 text-zinc-950 hover:bg-white disabled:opacity-40 text-xs font-medium inline-flex items-center justify-center gap-2 shadow-sm cursor-pointer whitespace-nowrap transition-colors shrink-0"
+                            >
+                              {publishingShowcase ? (
+                                <>
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.75} />
+                                  <span>Analyzing &amp; Publishing...</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />
+                                  <span>Analyze &amp; Publish to Landing</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-5 text-xs text-zinc-400">
+                            <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                              <input
+                                type="checkbox"
+                                checked={showcasePinToTop}
+                                onChange={(e) => setShowcasePinToTop(e.target.checked)}
+                                className="rounded border-zinc-700 bg-[#09090B] accent-zinc-100"
+                              />
+                              <span>Pin as Featured Showcase at top of feed</span>
+                            </label>
+                            <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                              <input
+                                type="checkbox"
+                                checked={showcaseForceRefresh}
+                                onChange={(e) => setShowcaseForceRefresh(e.target.checked)}
+                                className="rounded border-zinc-700 bg-[#09090B] accent-zinc-100"
+                              />
+                              <span>Bypass 6-hour shared cache</span>
+                            </label>
+                          </div>
+                        </form>
+                      ) : (
+                        <p className="text-xs text-zinc-500">
+                          Full Admin access is required to publish or moderate showcase feed entries.
+                        </p>
+                      )}
+                    </section>
+
+                    {/* Live Feed Moderation Table */}
+                    <section className="rounded-xl bg-[#111113] border border-zinc-800 overflow-hidden">
+                      <div className="px-5 py-3.5 border-b border-zinc-800/80 flex flex-wrap items-center justify-between gap-2">
+                        <div className="space-y-0.5">
+                          <h3 className="text-sm font-semibold tracking-tight text-zinc-100">
+                            Live Feed Moderation Table
+                          </h3>
+                          <p className="text-[11px] text-zinc-500">
+                            Capped at latest 30 entries. Only sanitized campaign titles, URLs, CPM, rules count, and timestamps are exposed on Landing.
+                          </p>
+                        </div>
+                        <span className="px-2.5 py-0.5 rounded-md bg-[#09090B] border border-zinc-800 text-[11px] font-mono-num text-zinc-300">
+                          {(overview.publicAuditFeed || []).length} / 30 entries
+                        </span>
+                      </div>
+
+                      {(overview.publicAuditFeed || []).length === 0 ? (
+                        <div className="p-8 text-center text-xs text-zinc-500">
+                          No live audited campaigns published yet. Analyze a campaign above or run a workspace audit to populate the feed.
+                        </div>
+                      ) : (
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-left border-collapse text-xs">
+                            <thead>
+                              <tr className="border-b border-zinc-800 bg-[#09090B] text-[11px] uppercase tracking-wider text-zinc-500">
+                                <th className="py-2.5 px-4 font-medium">Campaign</th>
+                                <th className="py-2.5 px-3 font-medium">CPM</th>
+                                <th className="py-2.5 px-3 font-medium">Timestamp</th>
+                                <th className="py-2.5 px-3 font-medium">Source</th>
+                                <th className="py-2.5 px-3 font-medium">Visibility</th>
+                                <th className="py-2.5 px-4 font-medium text-right">Actions</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-zinc-800/70">
+                              {(overview.publicAuditFeed || []).map((item) => {
+                                const isBusy = busyFeedId === item.id;
+                                return (
+                                  <tr key={item.id} className="hover:bg-zinc-900/40 transition-colors">
+                                    <td className="py-3 px-4 max-w-xs">
+                                      <div className="flex items-center gap-2">
+                                        {item.isFeatured && (
+                                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-500/15 border border-indigo-500/25 text-[10px] font-medium text-indigo-300 shrink-0">
+                                            <Pin className="w-2.5 h-2.5" strokeWidth={1.75} />
+                                            <span>Pinned</span>
+                                          </span>
+                                        )}
+                                        <span className="font-medium text-zinc-100 truncate">
+                                          {item.campaignTitle}
+                                        </span>
+                                      </div>
+                                      <div className="text-[11px] font-code text-zinc-500 truncate mt-0.5">
+                                        {item.rulesCount} rules &middot; /{item.campaignSlug}
+                                      </div>
+                                    </td>
+                                    <td className="py-3 px-3 whitespace-nowrap">
+                                      <span className="px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/20 font-mono-num text-[11px] font-medium text-emerald-400">
+                                        ${item.cpmRate.toFixed(2)} / 1K
+                                      </span>
+                                    </td>
+                                    <td
+                                      className="py-3 px-3 font-mono-num text-zinc-400 whitespace-nowrap"
+                                      title={formatDateTime(item.analyzedAt)}
+                                    >
+                                      {formatRelativeTime(item.analyzedAt)}
+                                    </td>
+                                    <td className="py-3 px-3 whitespace-nowrap">
+                                      <span
+                                        className={`px-2 py-0.5 rounded-md text-[10px] font-medium border ${
+                                          item.source === 'admin_showcase'
+                                            ? 'bg-zinc-100/10 border-zinc-600 text-zinc-200'
+                                            : 'bg-zinc-900 border-zinc-800 text-zinc-400'
+                                        }`}
+                                      >
+                                        {item.source === 'admin_showcase' ? 'Admin Showcase' : 'User Audit'}
+                                      </span>
+                                    </td>
+                                    <td className="py-3 px-3 whitespace-nowrap">
+                                      <span
+                                        className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${
+                                          item.hidden ? 'text-zinc-500' : 'text-emerald-400'
+                                        }`}
+                                      >
+                                        <span
+                                          className={`w-1.5 h-1.5 rounded-full ${
+                                            item.hidden ? 'bg-zinc-600' : 'bg-emerald-400'
+                                          }`}
+                                        />
+                                        <span>{item.hidden ? 'Hidden' : 'Live'}</span>
+                                      </span>
+                                    </td>
+                                    <td className="py-3 px-4 whitespace-nowrap text-right">
+                                      {isFullAdmin ? (
+                                        <div className="inline-flex items-center gap-1.5">
+                                          <button
+                                            type="button"
+                                            disabled={isBusy}
+                                            onClick={() =>
+                                              handleToggleFeedItem(item, {
+                                                isFeatured: !item.isFeatured,
+                                              })
+                                            }
+                                            title={item.isFeatured ? 'Unpin from top' : 'Pin to top'}
+                                            className="h-7 px-2.5 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] font-medium text-zinc-200 inline-flex items-center gap-1 disabled:opacity-40 cursor-pointer transition-colors"
+                                          >
+                                            {item.isFeatured ? (
+                                              <>
+                                                <PinOff className="w-3 h-3 text-zinc-400" strokeWidth={1.75} />
+                                                <span>Unpin</span>
+                                              </>
+                                            ) : (
+                                              <>
+                                                <Pin className="w-3 h-3 text-indigo-400" strokeWidth={1.75} />
+                                                <span>Pin</span>
+                                              </>
+                                            )}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            disabled={isBusy}
+                                            onClick={() =>
+                                              handleToggleFeedItem(item, { hidden: !item.hidden })
+                                            }
+                                            title={item.hidden ? 'Show on Landing' : 'Hide from Landing'}
+                                            className="h-7 px-2.5 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] font-medium text-zinc-200 inline-flex items-center gap-1 disabled:opacity-40 cursor-pointer transition-colors"
+                                          >
+                                            {item.hidden ? (
+                                              <>
+                                                <Eye className="w-3 h-3 text-emerald-400" strokeWidth={1.75} />
+                                                <span>Show</span>
+                                              </>
+                                            ) : (
+                                              <>
+                                                <EyeOff className="w-3 h-3 text-amber-400" strokeWidth={1.75} />
+                                                <span>Hide</span>
+                                              </>
+                                            )}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            disabled={isBusy}
+                                            onClick={() => handleDeleteFeedItem(item)}
+                                            aria-label={`Delete ${item.campaignTitle} from live feed`}
+                                            className="h-7 w-7 rounded-md bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/20 text-rose-400 inline-flex items-center justify-center disabled:opacity-40 cursor-pointer transition-colors"
+                                          >
+                                            <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                                          </button>
+                                        </div>
+                                      ) : (
+                                        <span className="text-[11px] text-zinc-600">View only</span>
+                                      )}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </section>
+                  </div>
+                )}
+
+                {/* LIVE SUPPORT TAB */}
+                {activeTab === 'support' && (
+                  <div className="space-y-4 animate-studio-enter">
+                    {/* Header bar */}
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <h2 className="text-base font-semibold text-zinc-100 tracking-tight">
+                            Live Support Inbox
+                          </h2>
+                          {unreadThreadsCount > 0 && (
+                            <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs font-mono-num font-medium">
+                              {unreadThreadsCount} unread
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-zinc-400 mt-0.5">
+                          Real-time two-way creator communication and support ticket resolution.
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void fetchSupportThreads()}
+                          className="h-8 px-3 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs text-zinc-300 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />
+                          <span>Refresh</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Split View Container */}
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 h-[620px] rounded-xl border border-zinc-800/80 bg-[#09090B] overflow-hidden">
+                      {/* Left: Thread List (4 cols) */}
+                      <div className="lg:col-span-4 xl:col-span-4 border-b lg:border-b-0 lg:border-r border-zinc-800/80 flex flex-col bg-[#111113]/50 min-h-0">
+                        {/* Search and Filter */}
+                        <div className="p-3 border-b border-zinc-800/80 space-y-2 shrink-0">
+                          <div className="relative">
+                            <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                            <input
+                              type="text"
+                              value={supportSearch}
+                              onChange={(e) => setSupportSearch(e.target.value)}
+                              placeholder="Search creator or topic..."
+                              className="w-full h-8 pl-8 pr-3 bg-zinc-900/90 border border-zinc-800 rounded-lg text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-zinc-600 transition-colors"
+                            />
+                          </div>
+
+                          <div className="flex items-center gap-1">
+                            {(['all', 'open', 'resolved'] as const).map((filter) => {
+                              const isActive = supportStatusFilter === filter;
+                              const count =
+                                filter === 'all'
+                                  ? supportThreads.length
+                                  : filter === 'open'
+                                  ? supportThreads.filter((t) => t.status === 'open').length
+                                  : supportThreads.filter((t) => t.status === 'resolved').length;
+                              return (
+                                <button
+                                  key={filter}
+                                  type="button"
+                                  onClick={() => setSupportStatusFilter(filter)}
+                                  className={`flex-1 h-7 rounded-md text-[11px] font-medium capitalize cursor-pointer transition-colors flex items-center justify-center gap-1 ${
+                                    isActive
+                                      ? 'bg-zinc-800 text-zinc-100 shadow-sm'
+                                      : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900'
+                                  }`}
+                                >
+                                  <span>{filter}</span>
+                                  <span className="text-[10px] opacity-70 font-mono-num">({count})</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {/* Thread items list */}
+                        <div className="flex-1 overflow-y-auto divide-y divide-zinc-800/60 p-1.5 space-y-1">
+                          {filteredSupportThreads.length === 0 ? (
+                            <div className="py-12 px-4 text-center">
+                              <MessageSquare className="w-6 h-6 text-zinc-600 mx-auto mb-2" strokeWidth={1.5} />
+                              <p className="text-xs text-zinc-400 font-medium">No threads found</p>
+                              <p className="text-[11px] text-zinc-500 mt-0.5">
+                                {supportSearch || supportStatusFilter !== 'all'
+                                  ? 'Try adjusting search or status filters.'
+                                  : 'New support requests from creators will appear here in real-time.'}
+                              </p>
+                            </div>
+                          ) : (
+                            filteredSupportThreads.map((thread) => {
+                              const isSelected = activeThread?.id === thread.id;
+                              const lastMsg = thread.messages[thread.messages.length - 1];
+                              const isUnread = thread.unreadByAdmin;
+
+                              return (
+                                <div
+                                  key={thread.id}
+                                  onClick={() => setActiveThreadId(thread.id)}
+                                  className={`p-3 rounded-lg cursor-pointer transition-all border ${
+                                    isSelected
+                                      ? 'bg-zinc-800/80 border-zinc-700 text-zinc-100 shadow-sm'
+                                      : 'bg-[#111113] hover:bg-zinc-900/80 border-zinc-800/70 text-zinc-300'
+                                  }`}
+                                >
+                                  <div className="flex items-start justify-between gap-2 mb-1.5">
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      {isUnread && (
+                                        <span
+                                          className="w-2 h-2 rounded-full bg-emerald-400 shrink-0 shadow-[0_0_8px_rgba(52,211,153,0.8)]"
+                                          title="Unread user message"
+                                        />
+                                      )}
+                                      <span className="text-xs font-semibold text-zinc-100 truncate">
+                                        {thread.userName || thread.userEmail.split('@')[0]}
+                                      </span>
+                                    </div>
+                                    <span className="text-[10px] text-zinc-500 font-mono shrink-0">
+                                      {formatRelativeTime(thread.updatedAt)}
+                                    </span>
+                                  </div>
+
+                                  <div className="text-[11px] text-zinc-400 truncate mb-1">
+                                    {thread.userEmail}
+                                  </div>
+
+                                  <p className="text-xs text-zinc-400 line-clamp-1 mb-2 font-normal">
+                                    {lastMsg ? lastMsg.text : 'No messages'}
+                                  </p>
+
+                                  <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/[0.04]">
+                                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-400 uppercase font-mono tracking-wider">
+                                      {thread.category}
+                                    </span>
+                                    <span
+                                      className={`text-[10px] font-medium px-1.5 py-0.5 rounded ${
+                                        thread.status === 'open'
+                                          ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
+                                          : 'bg-zinc-800 text-zinc-400 border border-zinc-700/50'
+                                      }`}
+                                    >
+                                      {thread.status === 'open' ? 'Open' : 'Resolved'}
+                                    </span>
+                                  </div>
+                                </div>
+                              );
+                            })
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Right: Active Conversation + Reply (8 cols) */}
+                      <div className="lg:col-span-8 xl:col-span-8 flex flex-col bg-[#09090B] min-h-0">
+                        {activeThread ? (
+                          <>
+                            {/* Thread header */}
+                            <div className="p-3.5 px-4 border-b border-zinc-800/80 bg-[#111113] flex flex-wrap items-center justify-between gap-3 shrink-0">
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <h3 className="text-sm font-semibold text-zinc-100 truncate">
+                                    {activeThread.userName
+                                      ? `${activeThread.userName} (${activeThread.userEmail})`
+                                      : activeThread.userEmail}
+                                  </h3>
+                                  <span className="text-[10px] uppercase font-mono px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-400">
+                                    {activeThread.category}
+                                  </span>
+                                  <span
+                                    className={`text-[10px] font-medium px-2 py-0.5 rounded ${
+                                      activeThread.status === 'open'
+                                        ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
+                                        : 'bg-zinc-800 text-zinc-400 border border-zinc-700/50'
+                                    }`}
+                                  >
+                                    {activeThread.status === 'open' ? 'Open' : 'Resolved'}
+                                  </span>
+                                </div>
+                                <p className="text-[11px] text-zinc-500 mt-0.5">
+                                  Last active {formatDateTime(activeThread.updatedAt)} · {activeThread.messages.length} messages
+                                </p>
+                              </div>
+
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={updatingThreadId === activeThread.id}
+                                  onClick={() => handleToggleThreadStatus(activeThread.id, activeThread.status)}
+                                  className={`h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50 ${
+                                    activeThread.status === 'open'
+                                      ? 'bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/20'
+                                      : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700'
+                                  }`}
+                                >
+                                  {activeThread.status === 'open' ? (
+                                    <>
+                                      <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                                      <span>Mark Resolved</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />
+                                      <span>Reopen Thread</span>
+                                    </>
+                                  )}
+                                </button>
+
+                                <button
+                                  type="button"
+                                  disabled={updatingThreadId === activeThread.id}
+                                  onClick={() => handleDeleteThread(activeThread.id)}
+                                  aria-label="Delete support thread"
+                                  className="h-8 w-8 rounded-lg bg-zinc-900 hover:bg-rose-500/20 text-zinc-400 hover:text-rose-400 border border-zinc-800 inline-flex items-center justify-center cursor-pointer transition-colors disabled:opacity-50"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                                </button>
+                              </div>
+                            </div>
+
+                            {/* Chat Messages Timeline */}
+                            <div className="flex-1 overflow-y-auto p-4 space-y-3">
+                              <div className="text-center my-2">
+                                <span className="inline-block px-3 py-1 rounded-full bg-zinc-900 border border-zinc-800/80 text-[10px] text-zinc-500 font-mono">
+                                  Thread started · {formatDateTime(activeThread.messages[0]?.createdAt || activeThread.updatedAt)}
+                                </span>
+                              </div>
+
+                              {activeThread.messages.map((msg) => {
+                                const isAdmin = msg.sender === 'admin';
+                                return (
+                                  <div
+                                    key={msg.id}
+                                    className={`flex flex-col ${isAdmin ? 'items-end' : 'items-start'}`}
+                                  >
+                                    <div className="flex items-center gap-1.5 mb-1 px-1">
+                                      <span className="text-[10px] font-medium text-zinc-400">
+                                        {isAdmin ? 'Clipfy Support (You)' : (activeThread.userName || activeThread.userEmail)}
+                                      </span>
+                                      <span className="text-[10px] text-zinc-600 font-mono">
+                                        {formatDateTime(msg.createdAt)}
+                                      </span>
+                                    </div>
+                                    <div
+                                      className={`max-w-[85%] rounded-xl px-3.5 py-2.5 text-xs leading-relaxed border ${
+                                        isAdmin
+                                          ? 'bg-zinc-800/90 text-zinc-100 border-zinc-700/80 rounded-tr-sm shadow-sm'
+                                          : 'bg-[#111113] text-zinc-200 border-zinc-800 rounded-tl-sm'
+                                      }`}
+                                    >
+                                      <p className="whitespace-pre-wrap select-text">{msg.text}</p>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                              <div ref={liveSupportChatEndRef} />
+                            </div>
+
+                            {/* Bottom Reply Bar */}
+                            <form
+                              onSubmit={handleAdminReply}
+                              className="p-3 border-t border-zinc-800/80 bg-[#111113] shrink-0"
+                            >
+                              <div className="flex gap-2">
+                                <textarea
+                                  rows={2}
+                                  value={threadReplyText}
+                                  onChange={(e) => setThreadReplyText(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter' && !e.shiftKey) {
+                                      e.preventDefault();
+                                      void handleAdminReply();
+                                    }
+                                  }}
+                                  placeholder={`Reply to ${activeThread.userEmail}... (Enter to send, Shift + Enter for new line)`}
+                                  className="flex-1 bg-zinc-900/90 border border-zinc-800 rounded-lg p-2.5 text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-zinc-600 resize-none transition-colors"
+                                />
+                                <button
+                                  type="submit"
+                                  disabled={!threadReplyText.trim() || sendingReply}
+                                  className="px-4 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-40 cursor-pointer transition-colors shadow-sm self-end h-10 shrink-0"
+                                >
+                                  {sendingReply ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  ) : (
+                                    <Send className="w-3.5 h-3.5" strokeWidth={1.75} />
+                                  )}
+                                  <span>Send</span>
+                                </button>
+                              </div>
+                              <div className="flex items-center justify-between text-[11px] text-zinc-500 mt-2 px-0.5">
+                                <span>Responses appear live in the creator&apos;s support widget.</span>
+                                <span className="font-mono text-[10px]">Markdown / multiline supported</span>
+                              </div>
+                            </form>
+                          </>
+                        ) : (
+                          <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
+                            <LifeBuoy className="w-10 h-10 text-zinc-600 mb-3" strokeWidth={1.5} />
+                            <h4 className="text-sm font-semibold text-zinc-200">No Conversation Selected</h4>
+                            <p className="text-xs text-zinc-400 max-w-sm mt-1">
+                              Select a support thread on the left to review creator tickets, reply in real-time, or resolve inquiries.
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 {/* AUDIT & LEDGER TAB */}
                 {activeTab === 'logs' && (
-                  <div className="space-y-4">
+                  <div className="space-y-4 animate-studio-enter">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                      <div className="inline-flex p-1.5 rounded-2xl bg-[#131B31] border-2 border-white/15 self-start">
+                      <div className="inline-flex p-1 rounded-lg bg-[#111113] border border-zinc-800 self-start">
                         <button
                           type="button"
                           onClick={() => setLogView('activities')}
-                          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
+                          className={`px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer transition-colors ${
                             logView === 'activities'
-                              ? 'bg-[#22D3EE]/20 text-[#22D3EE]'
-                              : 'text-[#A1A1AA] hover:text-[#FAFAFA]'
+                              ? 'bg-zinc-800 text-zinc-100 shadow-sm'
+                              : 'text-zinc-400 hover:text-zinc-100'
                           }`}
                         >
                           System Audit Logs ({(overview.activities || []).length})
@@ -2461,10 +3892,10 @@ export function AdminPanelModal({
                         <button
                           type="button"
                           onClick={() => setLogView('ledger')}
-                          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
+                          className={`px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer transition-colors ${
                             logView === 'ledger'
-                              ? 'bg-[#22D3EE]/20 text-[#22D3EE]'
-                              : 'text-[#A1A1AA] hover:text-[#FAFAFA]'
+                              ? 'bg-zinc-800 text-zinc-100 shadow-sm'
+                              : 'text-zinc-400 hover:text-zinc-100'
                           }`}
                         >
                           Credit Ledger ({(overview.creditLedger || []).length})
@@ -2472,43 +3903,43 @@ export function AdminPanelModal({
                       </div>
 
                       <div className="relative flex-1 max-w-sm">
-                        <Search className="w-3.5 h-3.5 text-[#71717A] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                        <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" strokeWidth={1.75} />
                         <input
                           type="text"
                           value={logSearch}
                           onChange={(e) => setLogSearch(e.target.value)}
                           placeholder="Filter logs by email, event, or reason..."
                           aria-label="Filter audit logs"
-                          className="w-full min-h-[42px] pl-9 pr-3 py-2 rounded-2xl bg-[#131B31] border-2 border-white/15 focus:border-[#22D3EE] focus:outline-none text-xs text-[#FAFAFA]"
+                          className="w-full h-9 pl-8.5 pr-3 rounded-lg bg-[#111113] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs text-zinc-100 placeholder:text-zinc-600"
                         />
                       </div>
                     </div>
 
                     {logView === 'activities' ? (
-                      <div className="rounded-3xl bg-[#131B31] border-2 border-white/15 divide-y divide-white/10 overflow-hidden">
+                      <div className="rounded-xl studio-card divide-y divide-zinc-800/70 overflow-hidden">
                         {filteredActivities.length === 0 ? (
-                          <div className="p-8 text-center text-xs text-[#71717A]">
+                          <div className="p-8 text-center text-xs text-zinc-500">
                             No system audit events match your filter.
                           </div>
                         ) : (
                           filteredActivities.map((item) => (
                             <div
                               key={item.id}
-                              className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs hover:bg-white/[0.02]"
+                              className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs hover:bg-zinc-900/40 transition-colors"
                             >
                               <div className="space-y-0.5 min-w-0">
                                 <div className="flex items-center gap-2 flex-wrap">
-                                  <CheckCircle2 className="w-3.5 h-3.5 text-[#22D3EE] shrink-0" />
-                                  <span className="font-bold text-[#FAFAFA]">
+                                  <CheckCircle2 className="w-3.5 h-3.5 text-indigo-400 shrink-0" strokeWidth={1.75} />
+                                  <span className="font-medium text-zinc-100">
                                     {item.title}
                                   </span>
-                                  <span className="text-[11px] font-mono-num text-[#71717A]">
+                                  <span className="text-[11px] font-code text-zinc-500">
                                     [{item.type}]
                                   </span>
                                 </div>
-                                <div className="text-[#A1A1AA]">{item.detail}</div>
+                                <div className="text-zinc-400">{item.detail}</div>
                               </div>
-                              <div className="text-right shrink-0 font-mono-num text-[11px] text-[#71717A]">
+                              <div className="text-right shrink-0 font-mono-num text-[11px] text-zinc-500">
                                 <div>{item.userEmail || item.userId}</div>
                                 <div>{formatDateTime(item.createdAt)}</div>
                               </div>
@@ -2517,32 +3948,32 @@ export function AdminPanelModal({
                         )}
                       </div>
                     ) : (
-                      <div className="rounded-3xl bg-[#131B31] border-2 border-white/15 overflow-hidden">
+                      <div className="rounded-xl studio-card overflow-hidden">
                         <div className="overflow-x-auto">
                           <table className="w-full text-left border-collapse text-xs">
                             <thead>
-                              <tr className="border-b border-white/10 text-[11px] uppercase tracking-wider text-[#A1A1AA] bg-[#080D1A]/80">
-                                <th className="py-3 px-4 font-bold">User</th>
-                                <th className="py-3 px-4 font-bold">Delta</th>
-                                <th className="py-3 px-4 font-bold">Reason</th>
-                                <th className="py-3 px-4 font-bold">Timestamp</th>
+                              <tr className="border-b border-zinc-800 text-[11px] uppercase tracking-wider text-zinc-500 bg-[#09090B]">
+                                <th className="py-2.5 px-4 font-medium">User</th>
+                                <th className="py-2.5 px-4 font-medium">Delta</th>
+                                <th className="py-2.5 px-4 font-medium">Reason</th>
+                                <th className="py-2.5 px-4 font-medium">Timestamp</th>
                               </tr>
                             </thead>
-                            <tbody className="divide-y divide-white/10">
+                            <tbody className="divide-y divide-zinc-800/70">
                               {filteredLedger.map((entry) => (
-                                <tr key={entry.id} className="hover:bg-white/[0.02]">
-                                  <td className="py-3 px-4 font-mono-num text-[#FAFAFA]">
+                                <tr key={entry.id} className="hover:bg-zinc-900/40 transition-colors">
+                                  <td className="py-2.5 px-4 text-zinc-200">
                                     {entry.userEmail || entry.userId}
                                   </td>
                                   <td
-                                    className={`py-3 px-4 font-mono-num font-extrabold ${
-                                      entry.delta >= 0 ? 'text-[#34D399]' : 'text-[#F43F5E]'
+                                    className={`py-2.5 px-4 font-mono-num font-semibold ${
+                                      entry.delta >= 0 ? 'text-emerald-400' : 'text-rose-400'
                                     }`}
                                   >
                                     {entry.delta >= 0 ? `+${entry.delta}` : entry.delta}
                                   </td>
-                                  <td className="py-3 px-4 text-[#A1A1AA]">{entry.reason}</td>
-                                  <td className="py-3 px-4 font-mono-num text-[#71717A]">
+                                  <td className="py-2.5 px-4 text-zinc-400">{entry.reason}</td>
+                                  <td className="py-2.5 px-4 font-mono-num text-zinc-500">
                                     {formatDateTime(entry.createdAt)}
                                   </td>
                                 </tr>
@@ -2551,7 +3982,7 @@ export function AdminPanelModal({
                           </table>
                         </div>
                         {filteredLedger.length === 0 && (
-                          <div className="p-8 text-center text-xs text-[#71717A]">
+                          <div className="p-8 text-center text-xs text-zinc-500">
                             No credit ledger entries match your filter.
                           </div>
                         )}

@@ -3,6 +3,7 @@ import type {
   BioUrlEntry,
   Campaign,
   CampaignRules,
+  FolderInspectItem,
   HookAndBlueprintStudioResult,
   ProvidedMaterial,
   RejectionShieldResult,
@@ -1266,4 +1267,272 @@ Strictly audit the clipper's DRAFT_CAPTION, PROFILE_BIO_LINK, and CLIP_DURATION_
     throw new Error(formatGeminiError(err));
   }
 }
+
+export async function findViralYouTubeTimestamps(params: {
+  videoId: string;
+  videoUrl: string;
+  title: string;
+  channelTitle?: string;
+  description: string;
+  chaptersText?: string;
+  transcriptText?: string;
+  campaign?: Campaign | null;
+}): Promise<{
+  clips: Array<{
+    id: string;
+    startTime: string;
+    endTime: string;
+    suggestedHook: string;
+    angleTag: string;
+    whyItWillPop: string;
+  }>;
+  modelUsed: string;
+}> {
+  const ai = getGeminiClient();
+
+  const campaignContext = params.campaign
+    ? `ACTIVE_CAMPAIGN: "${params.campaign.title}"
+CAMPAIGN_SUMMARY: ${params.campaign.summary}
+MANDATORY_HASHTAGS: ${(params.campaign.rules?.mandatoryHashtags || []).join(' ') || 'None'}
+CONTENT_RULES: ${(params.campaign.rules?.contentRules || []).map((r) => r.text).slice(0, 5).join(' | ') || 'None'}`
+    : 'No specific campaign attached — optimize for high-retention TikTok, YouTube Shorts, and Instagram Reels viral clipping.';
+
+  const prompt = `${campaignContext}
+
+YOUTUBE_VIDEO_ID: ${params.videoId}
+YOUTUBE_URL: ${params.videoUrl}
+TITLE: ${params.title}
+CHANNEL: ${params.channelTitle || 'Unknown Creator'}
+
+CHAPTERS_IN_DESCRIPTION:
+${params.chaptersText?.trim() || 'No explicit chapter markers found.'}
+
+DESCRIPTION:
+${params.description.slice(0, 3500) || 'No description available.'}
+
+TIMED_TRANSCRIPT_OR_CAPTIONS:
+${params.transcriptText?.trim().slice(0, 18000) || 'No timed captions available; infer strongest segments from title, chapters, and description.'}`;
+
+  const systemInstruction = `You are the Clipfy Viral Timestamp Finder for YouTube podcasts, interviews, and long-form streams.
+Identify 4 to 5 exact high-retention short-form clip segments (18 to 60 seconds each) from the provided transcript/chapters/metadata.
+CRITICAL RULES:
+- Return 4 or 5 clips ordered by viral retention potential.
+- startTime and endTime MUST be clean MM:SS or HH:MM:SS timestamps grounded in the transcript/chapters when present (e.g. "14:22" -> "15:08").
+- suggestedHook MUST be a scroll-stopping, ready-to-paste CapCut opening text overlay (under 14 words).
+- angleTag MUST be a crisp 1-to-3 word tag such as "Heated Debate", "Funny Moment", "Plot Twist", "Hot Take", "Emotional Reveal", or "Cold Open".
+- whyItWillPop MUST be 1 crisp sentence explaining why viewers watch till the loop.`;
+
+  try {
+    const response = await callWithRetry(() =>
+      ai.models.generateContent({
+        model: 'gemini-3.5-flash-lite',
+        contents: prompt,
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              clips: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    startTime: { type: Type.STRING },
+                    endTime: { type: Type.STRING },
+                    suggestedHook: { type: Type.STRING },
+                    angleTag: { type: Type.STRING },
+                    whyItWillPop: { type: Type.STRING },
+                  },
+                  required: [
+                    'startTime',
+                    'endTime',
+                    'suggestedHook',
+                    'angleTag',
+                    'whyItWillPop',
+                  ],
+                },
+              },
+            },
+            required: ['clips'],
+          },
+        },
+      })
+    );
+
+    const parsed = JSON.parse((response.text ?? '{}').trim()) as {
+      clips?: Array<{
+        startTime?: string;
+        endTime?: string;
+        suggestedHook?: string;
+        angleTag?: string;
+        whyItWillPop?: string;
+      }>;
+    };
+
+    const clips = (parsed.clips || [])
+      .filter((c) => c.startTime && c.endTime && c.suggestedHook)
+      .slice(0, 5)
+      .map((c, idx) => ({
+        id: `ts_${params.videoId}_${idx + 1}`,
+        startTime: String(c.startTime || '0:00').trim(),
+        endTime: String(c.endTime || '0:35').trim(),
+        suggestedHook: String(c.suggestedHook || '').trim(),
+        angleTag: String(c.angleTag || 'Hot Take').trim(),
+        whyItWillPop: String(c.whyItWillPop || 'High-contrast opening hook and payoff loop.').trim(),
+      }));
+
+    if (clips.length === 0) {
+      throw new Error('No viral timestamp segments could be extracted from this video.');
+    }
+
+    return {
+      clips,
+      modelUsed: 'gemini-3.5-flash-lite',
+    };
+  } catch (err) {
+    throw new Error(formatGeminiError(err));
+  }
+}
+
+export async function inspectRawFolderWithGemini(params: {
+  folderUrl: string;
+  provider: 'Google Drive' | 'Dropbox';
+  folderTitle: string;
+  fileNames: string[];
+  campaign?: Campaign | null;
+}): Promise<{
+  items: FolderInspectItem[];
+  modelUsed: string;
+}> {
+  const ai = getGeminiClient();
+  const cleanFiles = params.fileNames
+    .map((f) => f.trim())
+    .filter(Boolean)
+    .slice(0, 40);
+
+  const campaignContext = params.campaign
+    ? `ACTIVE_CAMPAIGN: "${params.campaign.title}"
+CAMPAIGN_SUMMARY: ${params.campaign.summary}
+MANDATORY_HASHTAGS: ${(params.campaign.rules?.mandatoryHashtags || []).join(' ') || 'None'}
+CONTENT_RULES: ${(params.campaign.rules?.contentRules || []).map((r) => r.text).slice(0, 6).join(' | ') || 'None'}
+PROHIBITED: ${(params.campaign.rules?.prohibitedContent || []).map((p) => p.text).slice(0, 4).join(' | ') || 'None'}`
+    : 'No specific campaign attached — rank files for highest short-form TikTok / YouTube Shorts / Instagram Reels viral hook potential.';
+
+  const prompt = `${campaignContext}
+
+FOLDER_PROVIDER: ${params.provider}
+FOLDER_TITLE: ${params.folderTitle}
+FOLDER_URL: ${params.folderUrl}
+DETECTED_MEDIA_FILES (${cleanFiles.length}):
+${cleanFiles.map((name, idx) => `${idx + 1}. ${name}`).join('\n')}`;
+
+  const systemInstruction = `You are the Clipfy Raw Footage Inspector for short-form video editors.
+Evaluate ONLY the filenames listed in DETECTED_MEDIA_FILES and rank up to 8 top media files by viral hook potential for the active campaign brief.
+CRITICAL RULES:
+- Never invent or alter filenames; use exact strings from DETECTED_MEDIA_FILES.
+- Set rank sequentially starting at 1.
+- Set fileType to the uppercase extension (e.g. MP4, MOV, MKV, WAV, M4A, WEBM).
+- Set viralHookScore to an integer from 1 to 100 estimating short-form hook potential.
+- Set editRecommendation to exactly 1 crisp, actionable editing sentence tailored to the campaign brief.`;
+
+  try {
+    const response = await callWithRetry(() =>
+      ai.models.generateContent({
+        model: 'gemini-3.5-flash-lite',
+        contents: prompt,
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              items: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    rank: { type: Type.INTEGER },
+                    fileName: { type: Type.STRING },
+                    fileType: { type: Type.STRING },
+                    viralHookScore: { type: Type.INTEGER },
+                    editRecommendation: { type: Type.STRING },
+                  },
+                  required: [
+                    'rank',
+                    'fileName',
+                    'fileType',
+                    'viralHookScore',
+                    'editRecommendation',
+                  ],
+                },
+              },
+            },
+            required: ['items'],
+          },
+        },
+      })
+    );
+
+    const parsed = JSON.parse((response.text ?? '{}').trim()) as {
+      items?: Array<{
+        rank?: number;
+        fileName?: string;
+        fileType?: string;
+        viralHookScore?: number;
+        editRecommendation?: string;
+      }>;
+    };
+
+    const allowedSet = new Map(cleanFiles.map((f) => [f.toLowerCase(), f]));
+    const seen = new Set<string>();
+    const normalizedItems: FolderInspectItem[] = [];
+
+    for (const raw of parsed.items || []) {
+      const candidateName = String(raw.fileName || '').trim();
+      const matchedName = allowedSet.get(candidateName.toLowerCase());
+      if (!matchedName || seen.has(matchedName.toLowerCase())) continue;
+      seen.add(matchedName.toLowerCase());
+      const extMatch = matchedName.match(/\.([a-z0-9]+)$/i);
+      const fileType = (raw.fileType || extMatch?.[1] || 'MP4').trim().toUpperCase();
+      const rawScore = Number(raw.viralHookScore);
+      const viralHookScore = Number.isFinite(rawScore)
+        ? Math.max(1, Math.min(100, Math.round(rawScore)))
+        : 75;
+      normalizedItems.push({
+        rank: normalizedItems.length + 1,
+        fileName: matchedName,
+        fileType,
+        viralHookScore,
+        editRecommendation:
+          String(raw.editRecommendation || '').trim() ||
+          'Lead with the strongest 2-second visual reaction and tight punch-in captions.',
+      });
+      if (normalizedItems.length >= 8) break;
+    }
+
+    if (normalizedItems.length === 0) {
+      cleanFiles.slice(0, 5).forEach((name, idx) => {
+        const extMatch = name.match(/\.([a-z0-9]+)$/i);
+        normalizedItems.push({
+          rank: idx + 1,
+          fileName: name,
+          fileType: (extMatch?.[1] || 'MP4').toUpperCase(),
+          viralHookScore: Math.max(60, 88 - idx * 5),
+          editRecommendation:
+            'Open with the highest-contrast frame from this source file and add immediate kinetic subtitles.',
+        });
+      });
+    }
+
+    return {
+      items: normalizedItems,
+      modelUsed: 'gemini-3.5-flash-lite',
+    };
+  } catch (err) {
+    throw new Error(formatGeminiError(err));
+  }
+}
+
+
 

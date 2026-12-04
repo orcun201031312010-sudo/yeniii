@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Loader2,
+  Lock,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
@@ -15,9 +16,15 @@ import { CelebrationBurst } from './ui/CelebrationBurst';
 
 interface RejectionShieldTabProps {
   campaign: Campaign | null;
+  isPro?: boolean;
+  onOpenUpgrade?: () => void;
 }
 
-export function RejectionShieldTab({ campaign }: RejectionShieldTabProps) {
+export function RejectionShieldTab({
+  campaign,
+  isPro = false,
+  onOpenUpgrade,
+}: RejectionShieldTabProps) {
   const [draftCaption, setDraftCaption] = useState('');
   const [bioUrl, setBioUrl] = useState('');
   const [durationAndFormatNotes, setDurationAndFormatNotes] = useState(
@@ -39,14 +46,14 @@ export function RejectionShieldTab({ campaign }: RejectionShieldTabProps) {
 
   if (!campaign) {
     return (
-      <section className="rounded-3xl bg-[#131B31] border-2 border-white/15 p-8 sm:p-12 text-center space-y-3 shadow-[0_14px_40px_rgba(0,0,0,0.35)] animate-pop">
-        <div className="w-12 h-12 rounded-2xl bg-[#34D399]/15 border-2 border-[#34D399]/35 flex items-center justify-center mx-auto">
-          <ShieldCheck className="w-6 h-6 text-[#34D399]" />
+      <section className="rounded-xl studio-card p-10 sm:p-12 text-center space-y-3 animate-studio-enter">
+        <div className="w-10 h-10 rounded-lg bg-[#18181B] border border-zinc-800 flex items-center justify-center mx-auto text-emerald-400">
+          <ShieldCheck className="w-5 h-5" strokeWidth={1.75} />
         </div>
-        <h2 className="font-display text-lg sm:text-xl font-extrabold text-[#FAFAFA]">
-          Pre-Submit Rejection Shield 🛡️
+        <h2 className="text-base sm:text-lg font-semibold text-zinc-100 tracking-tight">
+          Pre-Submit Rejection Shield
         </h2>
-        <p className="text-xs sm:text-sm text-[#A1A1AA] max-w-md mx-auto">
+        <p className="text-xs sm:text-sm text-zinc-400 max-w-md mx-auto leading-relaxed">
           Analyze a campaign brief first, then audit your draft caption, bio link, and edit notes before submitting to prevent payout disqualifications.
         </p>
       </section>
@@ -95,33 +102,31 @@ export function RejectionShieldTab({ campaign }: RejectionShieldTabProps) {
 
   return (
     <section aria-labelledby="rejection-shield-heading" className="space-y-6">
-      <div className="rounded-3xl bg-[#131B31] border-2 border-white/15 p-5 sm:p-6 space-y-5 shadow-[0_14px_40px_rgba(0,0,0,0.35)]">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-white/10">
+      <div className="rounded-xl studio-card p-5 sm:p-6 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-zinc-800/80">
           <div className="space-y-1">
-            <div className="flex items-center gap-2.5">
-              <span className="w-8 h-8 rounded-xl bg-[#34D399]/15 border border-[#34D399]/35 flex items-center justify-center shrink-0">
-                <ShieldCheck className="w-4 h-4 text-[#34D399]" />
-              </span>
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
               <h2
                 id="rejection-shield-heading"
-                className="font-display text-base sm:text-xl font-extrabold text-[#FAFAFA]"
+                className="text-base sm:text-lg font-semibold text-zinc-100 tracking-tight"
               >
-                Pre-Submit Rejection Shield 🛡️
+                Pre-Submit Rejection Shield
               </h2>
             </div>
-            <p className="text-xs sm:text-sm text-[#A1A1AA]">
+            <p className="text-xs sm:text-sm text-zinc-400">
               Audit your caption, bio URL, and video format against{' '}
-              <span className="text-[#FAFAFA] font-semibold">{campaign.title}</span> before submitting.
+              <span className="text-zinc-200 font-medium">{campaign.title}</span> before submitting.
             </p>
           </div>
 
           <button
             type="button"
             onClick={handleLoadDraft}
-            className="min-h-[44px] px-4 py-2 rounded-2xl btn-3d-surface text-xs font-bold text-[#FAFAFA] inline-flex items-center gap-1.5 self-start sm:self-auto cursor-pointer whitespace-nowrap shrink-0"
+            className="h-9 px-3.5 rounded-lg bg-[#18181B] border border-zinc-800 hover:border-zinc-700 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 self-start sm:self-auto cursor-pointer whitespace-nowrap shrink-0 transition-colors"
           >
-            <Sparkles className="w-3.5 h-3.5 text-[#22D3EE]" />
-            <span>Load Ready-to-Post Draft ✨</span>
+            <Sparkles className="w-3.5 h-3.5 text-indigo-400" strokeWidth={1.75} />
+            <span>Load Ready-to-Post Draft</span>
           </button>
         </div>
 
@@ -129,7 +134,7 @@ export function RejectionShieldTab({ campaign }: RejectionShieldTabProps) {
           <div className="space-y-1.5">
             <label
               htmlFor="shield-caption"
-              className="block text-[11px] font-bold uppercase tracking-wider text-[#A1A1AA]"
+              className="block text-xs font-medium text-zinc-400"
             >
               Draft Caption &amp; Hashtags
             </label>
@@ -139,7 +144,7 @@ export function RejectionShieldTab({ campaign }: RejectionShieldTabProps) {
               value={draftCaption}
               onChange={(e) => setDraftCaption(e.target.value)}
               placeholder="Paste your exact TikTok / Reels / Shorts title + caption + hashtags..."
-              className="w-full px-4 py-3 rounded-2xl bg-[#080D1A] border-2 border-white/15 focus:border-[#34D399] focus:outline-none text-xs sm:text-sm font-mono-num text-[#FAFAFA] placeholder:text-[#71717A]"
+              className="w-full px-3.5 py-2.5 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs sm:text-sm font-code text-zinc-100 placeholder:text-zinc-600 transition-colors"
             />
           </div>
 
@@ -147,7 +152,7 @@ export function RejectionShieldTab({ campaign }: RejectionShieldTabProps) {
             <div className="space-y-1.5">
               <label
                 htmlFor="shield-bio-url"
-                className="block text-[11px] font-bold uppercase tracking-wider text-[#A1A1AA]"
+                className="block text-xs font-medium text-zinc-400"
               >
                 Profile Bio Link
               </label>
@@ -157,14 +162,14 @@ export function RejectionShieldTab({ campaign }: RejectionShieldTabProps) {
                 value={bioUrl}
                 onChange={(e) => setBioUrl(e.target.value)}
                 placeholder="https://... (leave blank if no bio link required)"
-                className="w-full min-h-[46px] px-4 py-2.5 rounded-2xl bg-[#080D1A] border-2 border-white/15 focus:border-[#34D399] focus:outline-none text-xs font-mono-num text-[#FAFAFA] placeholder:text-[#71717A]"
+                className="w-full h-10 px-3.5 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs font-code text-zinc-100 placeholder:text-zinc-600 transition-colors"
               />
             </div>
 
             <div className="space-y-1.5">
               <label
                 htmlFor="shield-format-notes"
-                className="block text-[11px] font-bold uppercase tracking-wider text-[#A1A1AA]"
+                className="block text-xs font-medium text-zinc-400"
               >
                 Clip Duration &amp; Format Notes
               </label>
@@ -174,26 +179,26 @@ export function RejectionShieldTab({ campaign }: RejectionShieldTabProps) {
                 value={durationAndFormatNotes}
                 onChange={(e) => setDurationAndFormatNotes(e.target.value)}
                 placeholder="e.g. 28s 9:16 vertical, original creator footage, no AI voice"
-                className="w-full min-h-[46px] px-4 py-2.5 rounded-2xl bg-[#080D1A] border-2 border-white/15 focus:border-[#34D399] focus:outline-none text-xs sm:text-sm text-[#FAFAFA] placeholder:text-[#71717A]"
+                className="w-full h-10 px-3.5 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs sm:text-sm text-zinc-100 placeholder:text-zinc-600 transition-colors"
               />
             </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <span className="text-xs text-[#A1A1AA]">
+            <span className="text-xs text-zinc-400">
               Checks mandatory hashtags, required phrases, @mentions, bio URL, and prohibited AI/clip restrictions.
             </span>
             <button
               type="submit"
               disabled={loading}
-              className="min-h-[46px] px-5 py-2.5 rounded-2xl btn-3d-emerald disabled:opacity-50 text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0"
+              className="h-10 px-4 rounded-lg bg-zinc-100 text-zinc-950 hover:bg-white disabled:opacity-50 text-xs sm:text-sm font-medium inline-flex items-center gap-2 shadow-sm cursor-pointer whitespace-nowrap shrink-0 transition-colors"
             >
               {loading ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
+                <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.75} />
               ) : (
-                <ShieldCheck className="w-4 h-4" />
+                <ShieldCheck className="w-4 h-4" strokeWidth={1.75} />
               )}
-              <span>{loading ? 'Auditing Submission...' : 'Run Rejection Shield Audit 🛡️'}</span>
+              <span>{loading ? 'Auditing Submission...' : 'Run Rejection Shield Audit'}</span>
             </button>
           </div>
         </form>
@@ -201,7 +206,7 @@ export function RejectionShieldTab({ campaign }: RejectionShieldTabProps) {
         {error && (
           <div
             role="alert"
-            className="p-3.5 rounded-2xl bg-[#F43F5E]/15 border-2 border-[#F43F5E]/40 text-xs sm:text-sm font-medium text-[#FCA5A5] animate-shake"
+            className="p-3.5 rounded-lg bg-rose-500/10 border border-rose-500/25 text-xs sm:text-sm font-medium text-rose-300 animate-shake"
           >
             {error}
           </div>
@@ -209,88 +214,176 @@ export function RejectionShieldTab({ campaign }: RejectionShieldTabProps) {
       </div>
 
       {/* Audit Verdict */}
-      {audit && (
-        <div className="rounded-3xl bg-[#131B31] border-2 border-white/15 p-5 sm:p-6 space-y-5 shadow-[0_14px_40px_rgba(0,0,0,0.35)] animate-pop">
-          <div
-            className={`relative rounded-2xl border-2 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-              audit.verdict === 'PASS'
-                ? 'bg-[#34D399]/12 border-[#34D399]/45'
-                : 'bg-[#F43F5E]/12 border-[#F43F5E]/45 animate-shake'
-            }`}
-          >
-            <CelebrationBurst active={passBurst && audit.verdict === 'PASS'} />
-            <div className="flex items-start gap-3">
-              {audit.verdict === 'PASS' ? (
-                <ShieldCheck className="w-6 h-6 text-[#34D399] shrink-0 mt-0.5" />
-              ) : (
-                <ShieldAlert className="w-6 h-6 text-[#F43F5E] shrink-0 mt-0.5" />
-              )}
-              <div className="space-y-1">
-                <div
-                  className={`font-display text-base sm:text-lg font-extrabold ${
-                    audit.verdict === 'PASS' ? 'text-[#34D399]' : 'text-[#FCA5A5]'
-                  }`}
-                >
-                  {audit.verdict === 'PASS' ? `${audit.verdictLabel} 🎉` : audit.verdictLabel}
-                </div>
-                <p className="text-xs sm:text-sm text-[#FAFAFA] leading-relaxed">
-                  {audit.summary}
-                </p>
-              </div>
-            </div>
-            <span className="px-2.5 py-1 rounded-xl bg-[#080D1A]/70 border border-white/10 text-[11px] font-mono-num text-[#CBD5E1] shrink-0 self-start sm:self-auto">
-              {audit.modelUsed}
-            </span>
-          </div>
+      {audit && (() => {
+        const flaggedChecks = audit.checks.filter((c) => c.status !== 'pass');
+        const detectedRiskCount = Math.max(flaggedChecks.length, audit.fixesNeeded.length);
+        const visibleChecks =
+          isPro || detectedRiskCount === 0 ? audit.checks : audit.checks.slice(0, 2);
+        const lockedChecks =
+          isPro || detectedRiskCount === 0 ? [] : audit.checks.slice(2);
+        const visibleFixes = isPro ? audit.fixesNeeded : audit.fixesNeeded.slice(0, 1);
+        const lockedFixes = isPro ? [] : audit.fixesNeeded.slice(1);
 
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <div className="rounded-2xl bg-[#080D1A] border-2 border-white/10 p-4 space-y-3">
-              <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#A1A1AA]">
-                Rule-by-Rule Audit ({audit.checks.length})
-              </h3>
-              <ul className="divide-y divide-white/10">
-                {audit.checks.map((c, idx) => (
-                  <li key={idx} className="py-2.5 first:pt-0 last:pb-0 flex items-start gap-2.5 text-xs">
-                    {c.status === 'pass' ? (
-                      <CheckCircle2 className="w-4 h-4 text-[#34D399] shrink-0 mt-0.5" />
-                    ) : c.status === 'warning' ? (
-                      <AlertTriangle className="w-4 h-4 text-[#FBBF24] shrink-0 mt-0.5" />
-                    ) : (
-                      <XCircle className="w-4 h-4 text-[#F43F5E] shrink-0 mt-0.5" />
-                    )}
-                    <div className="space-y-0.5 min-w-0">
-                      <div className="font-bold text-[#FAFAFA]">{c.rule}</div>
-                      <p className="text-[#A1A1AA] leading-relaxed">{c.detail}</p>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            </div>
-
-            <div className="rounded-2xl bg-[#080D1A] border-2 border-white/10 p-4 space-y-3">
-              <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#A1A1AA]">
-                Fixes Needed Before Submitting
-              </h3>
-              {audit.fixesNeeded.length === 0 ? (
-                <div className="rounded-2xl bg-[#34D399]/10 border border-[#34D399]/30 p-3.5 text-xs font-semibold text-[#34D399]">
-                  ✨ No blocking fixes detected! Your draft satisfies all extracted campaign requirements.
-                </div>
-              ) : (
-                <ul className="space-y-2 text-xs text-[#FAFAFA]">
-                  {audit.fixesNeeded.map((fix, idx) => (
-                    <li
-                      key={idx}
-                      className="rounded-2xl bg-[#131B31] border border-[#F43F5E]/35 px-3.5 py-2.5 leading-relaxed"
+        return (
+          <div className="rounded-xl studio-card p-5 sm:p-6 space-y-5 animate-studio-enter">
+            <div
+              className={`relative rounded-lg border p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                audit.verdict === 'PASS'
+                  ? 'bg-emerald-500/10 border-emerald-500/25'
+                  : 'bg-rose-500/10 border-rose-500/25 animate-shake'
+              }`}
+            >
+              <CelebrationBurst active={passBurst && audit.verdict === 'PASS'} />
+              <div className="flex items-start gap-3">
+                {audit.verdict === 'PASS' ? (
+                  <ShieldCheck className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" strokeWidth={1.75} />
+                ) : (
+                  <ShieldAlert className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" strokeWidth={1.75} />
+                )}
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`text-sm sm:text-base font-semibold ${
+                        audit.verdict === 'PASS' ? 'text-emerald-400' : 'text-rose-300'
+                      }`}
                     >
-                      {fix}
+                      {audit.verdictLabel}
+                    </span>
+                    {detectedRiskCount > 0 && (
+                      <span className="px-2 py-0.5 rounded-md bg-rose-500/15 border border-rose-500/30 text-[11px] font-mono-num font-medium text-rose-300">
+                        {detectedRiskCount} compliance issue{detectedRiskCount === 1 ? '' : 's'} detected
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs sm:text-sm text-zinc-200 leading-relaxed">
+                    {audit.summary}
+                  </p>
+                </div>
+              </div>
+              <span className="px-2.5 py-1 rounded-md bg-[#09090B] border border-zinc-800 text-[11px] font-code text-zinc-400 shrink-0 self-start sm:self-auto">
+                {audit.modelUsed}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div className="rounded-lg bg-[#09090B] border border-zinc-800/80 p-4 space-y-3">
+                <h3 className="text-xs font-semibold text-zinc-300">
+                  Rule-by-Rule Audit ({audit.checks.length})
+                </h3>
+                <ul className="divide-y divide-zinc-800/70">
+                  {visibleChecks.map((c, idx) => (
+                    <li key={idx} className="py-2.5 first:pt-0 last:pb-0 flex items-start gap-2.5 text-xs">
+                      {c.status === 'pass' ? (
+                        <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" strokeWidth={1.75} />
+                      ) : c.status === 'warning' ? (
+                        <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" strokeWidth={1.75} />
+                      ) : (
+                        <XCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" strokeWidth={1.75} />
+                      )}
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="font-medium text-zinc-100">{c.rule}</div>
+                        <p className="text-zinc-400 leading-relaxed">{c.detail}</p>
+                      </div>
                     </li>
                   ))}
                 </ul>
-              )}
+
+                {lockedChecks.length > 0 && (
+                  <div className="relative rounded-lg border border-zinc-800/80 overflow-hidden mt-2">
+                    <ul
+                      aria-hidden="true"
+                      className="divide-y divide-zinc-800/70 p-3 blur-sm select-none pointer-events-none opacity-60"
+                    >
+                      {lockedChecks.map((c, idx) => (
+                        <li key={idx} className="py-2 flex items-start gap-2.5 text-xs">
+                          <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" strokeWidth={1.75} />
+                          <div className="space-y-0.5 min-w-0">
+                            <div className="font-medium text-zinc-100">{c.rule}</div>
+                            <p className="text-zinc-400 leading-relaxed">{c.detail}</p>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                    <div className="absolute inset-0 flex items-center justify-center p-3 bg-[#09090B]/50 backdrop-blur-[2px]">
+                      <button
+                        type="button"
+                        onClick={() => onOpenUpgrade?.()}
+                        className="h-9 px-4 rounded-lg bg-zinc-100 text-zinc-950 hover:bg-white text-xs font-medium shadow-sm inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                      >
+                        <Lock className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        <span>Unlock Full Audit ({lockedChecks.length} more checks)</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="rounded-lg bg-[#09090B] border border-zinc-800/80 p-4 space-y-3">
+                <h3 className="text-xs font-semibold text-zinc-300">
+                  Fixes Needed Before Submitting
+                </h3>
+                {audit.fixesNeeded.length === 0 ? (
+                  <div className="rounded-lg bg-emerald-500/10 border border-emerald-500/20 p-3.5 text-xs font-medium text-emerald-400 flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                    <span>No blocking fixes detected. Your draft satisfies all extracted campaign requirements.</span>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    <ul className="space-y-2 text-xs text-zinc-200">
+                      {visibleFixes.map((fix, idx) => (
+                        <li
+                          key={idx}
+                          className="rounded-lg bg-[#111113] border border-rose-500/25 px-3.5 py-2.5 leading-relaxed"
+                        >
+                          {fix}
+                        </li>
+                      ))}
+                    </ul>
+
+                    {lockedFixes.length > 0 && (
+                      <div className="relative rounded-xl border border-zinc-800/80 overflow-hidden bg-[#111113]/60">
+                        <ul
+                          aria-hidden="true"
+                          className="space-y-2 text-xs text-zinc-200 p-3 blur-sm select-none pointer-events-none opacity-60"
+                        >
+                          {lockedFixes.map((fix, idx) => (
+                            <li
+                              key={idx}
+                              className="rounded-lg bg-[#09090B] border border-rose-500/25 px-3.5 py-2.5 leading-relaxed"
+                            >
+                              {fix}
+                            </li>
+                          ))}
+                        </ul>
+                        <div className="absolute inset-0 flex items-center justify-center p-4 bg-[#09090B]/50 backdrop-blur-[2px]">
+                          <div className="w-full max-w-sm rounded-xl bg-[#111113]/95 border border-zinc-800 p-4 text-center space-y-2.5 shadow-2xl">
+                            <div className="w-8 h-8 rounded-lg bg-[#18181B] border border-zinc-800 flex items-center justify-center mx-auto text-rose-400">
+                              <Lock className="w-4 h-4" strokeWidth={1.75} />
+                            </div>
+                            <div className="text-xs font-semibold text-zinc-100">
+                              {lockedFixes.length} additional remediation step{lockedFixes.length === 1 ? '' : 's'} detected
+                            </div>
+                            <p className="text-[11px] text-zinc-400">
+                              Prevent payout disqualifications by viewing every flagged rule and exact fix.
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => onOpenUpgrade?.()}
+                              className="h-9 px-4 rounded-lg bg-zinc-100 text-zinc-950 hover:bg-white text-xs font-medium shadow-sm inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                            >
+                              <span>Unlock Full Audit</span>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </section>
   );
 }

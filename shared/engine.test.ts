@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildCapCutSrt,
   buildCrayoProjectPayload,
   buildDiscoveryQueries,
   buildReadyToPostCaption,
   classifyMaterialUrl,
   cleanDiscoveryKeyword,
+  computeCampaignRulesCount,
   computeEnhancedOpportunityScore,
   computeVideoViewsPerDay,
   DEFAULT_CRAYO_BASE_URL,
@@ -717,5 +719,41 @@ test('computeVideoViewsPerDay, computeEnhancedOpportunityScore, and buildReadyTo
   assert.ok(shortsKit.missingNotes.some((n) => n.includes('https://forgegui.com')));
   assert.ok(shortsKit.missingNotes.some((n) => /original footage/i.test(n)));
 });
+
+test('computeCampaignRulesCount and buildCapCutSrt generate accurate rule counts and valid SRT timecodes', () => {
+  const count = computeCampaignRulesCount({
+    rules: {
+      aiBanned: true,
+      aiBanReasons: ['Original footage only'],
+      mandatoryHashtags: ['#clipfy', '#viral'],
+      requiredPhrases: [{ text: 'Link in bio', source: 'Brief' }],
+      requiredHandles: ['@clipfy'],
+      requiredBioUrls: [{ url: 'https://clipfy.studio', source: 'Brief' }],
+      contentRules: [{ text: '1080p vertical', source: 'Brief' }],
+      prohibitedContent: [{ text: 'No watermarks', source: 'Brief' }],
+      otherRequirements: [],
+      minClipSeconds: 15,
+    },
+  });
+  // 2 hashtags + 1 phrase + 1 handle + 1 bio + 1 contentRule + 1 prohibited + 1 aiBanned + 1 duration = 9
+  assert.equal(count, 9);
+
+  const srt = buildCapCutSrt({
+    id: 'bp_1',
+    title: 'Curiosity Hook',
+    targetFormat: '9:16 Vertical Short',
+    timeline: {
+      hook: 'Open with high-contrast split screen\nLine 2',
+      pacingAndBroll: 'Fast 1.2s J-cuts with zoom punch',
+      payoffAndLoop: 'Reveal result and loop back seamlessly',
+    },
+    captionSuggestion: 'Follow for part 2',
+  });
+
+  assert.ok(srt.includes('1\n00:00:00,000 --> 00:00:03,000\nOpen with high-contrast split screen Line 2'));
+  assert.ok(srt.includes('2\n00:00:03,000 --> 00:00:15,000\nFast 1.2s J-cuts with zoom punch'));
+  assert.ok(srt.includes('3\n00:00:15,000 --> 00:00:35,000\nReveal result and loop back seamlessly'));
+});
+
 
 
