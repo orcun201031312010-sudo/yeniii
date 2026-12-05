@@ -95,9 +95,9 @@ test('End-to-end Whop webhook lifecycle, Agency 5-seat inheritance, Watchlist <2
       notifyWatchersOfLowBudget,
       incrementCacheHitSaved,
     } = await import('./db');
-    const { authRouter, userRouter } = await import('./routes/authAndSettings');
+    const { authRouter, leaderboardRouter, userRouter } = await import('./routes/authAndSettings');
     const { billingRouter, whopWebhookRouter } = await import('./routes/billing');
-    const { campaignsRouter } = await import('./routes/campaignsAndCopilot');
+    const { campaignsRouter, analyzeBatchRouter } = await import('./routes/campaignsAndCopilot');
 
     const app = express();
     app.use(
@@ -110,9 +110,11 @@ test('End-to-end Whop webhook lifecycle, Agency 5-seat inheritance, Watchlist <2
     );
     app.use('/api/auth', authRouter);
     app.use('/api/user', userRouter);
+    app.use('/api', leaderboardRouter);
     app.use('/api/billing', billingRouter);
     app.use('/api/webhooks', whopWebhookRouter);
     app.use('/api/campaigns', campaignsRouter);
+    app.use('/api/analyze-batch', analyzeBatchRouter);
 
     const server = await new Promise<import('node:http').Server>((resolve) => {
       const s = app.listen(0, '127.0.0.1', () => resolve(s));
@@ -390,6 +392,228 @@ test('End-to-end Whop webhook lifecycle, Agency 5-seat inheritance, Watchlist <2
         assert.equal(r.status, 200);
       }
       assert.equal((getDbSnapshot().systemConfig.whopWebhookLogs || []).length, 15);
+
+      // 10. Verify POST /api/analyze-batch validates input, ranks cached campaigns by ROI, and reports invalid URLs cleanly
+      const emptyBatchResp = await fetch(`${base}/api/analyze-batch`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${ownerAuth.token}`,
+        },
+        body: JSON.stringify({ urls: [] }),
+      });
+      assert.equal(emptyBatchResp.status, 400);
+
+      const nowCachedIso = new Date().toISOString();
+      await mutateDb((draft) => {
+        draft.campaigns.push(
+          {
+            id: 'cmp_batch_low',
+            userId: ownerAuth.user.id,
+            crCampaignId: 'batch-low-roi',
+            campaignSlug: 'batch-low-roi',
+            url: 'https://contentrewards.com/c/campaigns/batch-low-roi',
+            title: 'Low ROI Campaign',
+            summary: 'Low budget left',
+            status: 'done',
+            startDateIsApprox: false,
+            materialsLocked: false,
+            diagnostics: [],
+            rules: {
+              aiBanned: true,
+              aiBanReasons: ['No AI'],
+              mandatoryHashtags: ['#low'],
+              requiredPhrases: [],
+              requiredBioUrls: [],
+              contentRules: [],
+              prohibitedContent: [],
+              otherRequirements: [],
+            },
+            materials: [],
+            platformStats: [],
+            videos: [],
+            kpis: { viewsToBeat5th: 500_000, medianViews: 600_000, bestVideoViews: 900_000, avgEngagement: 3.1 },
+            budgetRemaining: 100,
+            budgetRemainingPercent: 8,
+            cpmRate: 0.75,
+            strictMatchTerms: ['low roi'],
+            searchQueries: ['#low'],
+            cachedAt: nowCachedIso,
+            updatedAt: nowCachedIso,
+          },
+          {
+            id: 'cmp_batch_high',
+            userId: ownerAuth.user.id,
+            crCampaignId: 'batch-high-roi',
+            campaignSlug: 'batch-high-roi',
+            url: 'https://contentrewards.com/c/campaigns/batch-high-roi',
+            title: 'High ROI Campaign',
+            summary: 'Fresh budget and high CPM campaign for creators',
+            status: 'done',
+            startDateIsApprox: false,
+            materialsLocked: false,
+            diagnostics: [],
+            rules: {
+              aiBanned: false,
+              aiBanReasons: [],
+              mandatoryHashtags: ['#high'],
+              requiredPhrases: [],
+              requiredBioUrls: [],
+              contentRules: [],
+              prohibitedContent: [],
+              otherRequirements: [],
+            },
+            materials: [],
+            platformStats: [],
+            videos: [],
+            kpis: { viewsToBeat5th: 12_000, medianViews: 25_000, bestVideoViews: 60_000, avgEngagement: 6.4 },
+            budgetRemaining: 6500,
+            budgetRemainingPercent: 92,
+            cpmRate: 3.5,
+            strictMatchTerms: ['high roi'],
+            searchQueries: ['#high'],
+            cachedAt: nowCachedIso,
+            updatedAt: nowCachedIso,
+          }
+        );
+      });
+
+      const batchResp = await fetch(`${base}/api/analyze-batch`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${ownerAuth.token}`,
+        },
+        body: JSON.stringify({
+          urls: [
+            'https://contentrewards.com/c/campaigns/batch-low-roi',
+            'https://contentrewards.com/c/campaigns/batch-high-roi',
+            'https://not-a-valid-host.example/foo',
+          ],
+        }),
+      });
+      assert.equal(batchResp.status, 200);
+      const batchJson = (await batchResp.json()) as {
+        items: Array<{
+          campaign: { crCampaignId: string };
+          opportunityScore: number;
+          isTopRoiPick: boolean;
+        }>;
+        totalProcessed: number;
+        errors?: Array<{ url: string; error: string }>;
+      };
+      assert.equal(batchJson.totalProcessed, 3);
+      assert.equal(batchJson.items.length, 2);
+      assert.equal(batchJson.items[0].campaign.crCampaignId, 'batch-high-roi');
+      assert.equal(batchJson.items[0].isTopRoiPick, true);
+      assert.equal(batchJson.items[1].campaign.crCampaignId, 'batch-low-roi');
+      assert.equal(batchJson.items[1].isTopRoiPick, false);
+      assert.ok(batchJson.items[0].opportunityScore > batchJson.items[1].opportunityScore);
+      assert.equal(batchJson.errors?.length, 1);
+
+      // 11. Verify GET /api/leaderboard & PUT /api/leaderboard-optin with live clip stats and privacy masking
+      await mutateDb((draft) => {
+        if (!Array.isArray(draft.publishedClips)) draft.publishedClips = [];
+        draft.publishedClips.push({
+          id: 'pclip_lb_1',
+          userId: ownerAuth.user.id,
+          campaignId: 'cmp_batch_high',
+          campaignTitle: 'High ROI Campaign',
+          platform: 'youtube',
+          postUrl: 'https://www.youtube.com/shorts/dQw4w9WgXcQ',
+          views: 150_000,
+          likes: 5_000,
+          cpmRate: 2.0,
+          maxPayoutPerClip: 500,
+          estimatedEarnings: 300,
+          status: 'Approved',
+          lastSyncedAt: new Date().toISOString(),
+          createdAt: new Date().toISOString(),
+        });
+        draft.users.push({
+          id: 'usr_verify_round2',
+          email: 'verify_r2@clipfy.local',
+          name: 'Verify Round2',
+          passwordHash: 'x',
+          is_admin: false,
+          credits: 10,
+          personalCrStatus: 'not_connected',
+          remixDefaults: {
+            aspectRatio: '9:16',
+            captionStyle: 'bold_hormozi',
+            autoIncludeMandatoryHashtags: true,
+            autoIncludeRequiredCaption: true,
+          },
+          showOnLeaderboard: true,
+          createdAt: new Date().toISOString(),
+        });
+        draft.publishedClips.push({
+          id: 'pclip_verify_r2',
+          userId: 'usr_verify_round2',
+          campaignId: 'cmp_batch_high',
+          campaignTitle: 'High ROI Campaign',
+          platform: 'tiktok',
+          postUrl: 'https://www.tiktok.com/@test/video/123456',
+          views: 999_000,
+          likes: 5_000,
+          cpmRate: 2.0,
+          maxPayoutPerClip: 500,
+          estimatedEarnings: 1998,
+          status: 'Approved',
+          lastSyncedAt: new Date().toISOString(),
+          createdAt: new Date().toISOString(),
+        });
+      });
+
+      const lbPublicResp = await fetch(`${base}/api/leaderboard?league=weekly`);
+      assert.equal(lbPublicResp.status, 200);
+      const lbPublicJson = (await lbPublicResp.json()) as {
+        seasonResetAt: string;
+        leaderboard: Array<{ id: string; name: string; primaryPlatform: string; niche: string }>;
+        standing: null | { rank: number };
+      };
+      assert.ok(lbPublicJson.seasonResetAt);
+      assert.ok(lbPublicJson.leaderboard.length >= 10);
+      assert.equal(lbPublicJson.standing, null);
+      assert.equal(
+        lbPublicJson.leaderboard.some((item) => /verify\s*round/i.test(item.name)),
+        false
+      );
+
+      const lbAuthedResp = await fetch(`${base}/api/leaderboard?league=weekly`, {
+        headers: { Authorization: `Bearer ${ownerAuth.token}` },
+      });
+      assert.equal(lbAuthedResp.status, 200);
+      const lbAuthedJson = (await lbAuthedResp.json()) as {
+        leaderboard: Array<{ id: string; name: string; isCurrentUser?: boolean; isMasked?: boolean }>;
+        standing: { rank: number; entry: { name: string; weeklyViews: number; weeklyEarnings: number }; viewsToOvertake: number } | null;
+      };
+      assert.ok(lbAuthedJson.standing);
+      assert.equal(lbAuthedJson.standing.entry.weeklyViews, 150_000);
+      assert.equal(lbAuthedJson.standing.entry.weeklyEarnings, 300);
+      assert.equal(lbAuthedJson.standing.entry.name, 'Agency Owner');
+      assert.ok(lbAuthedJson.standing.viewsToOvertake > 0);
+
+      const optOutResp = await fetch(`${base}/api/leaderboard-optin`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${ownerAuth.token}`,
+        },
+        body: JSON.stringify({ showOnLeaderboard: false }),
+      });
+      assert.equal(optOutResp.status, 200);
+
+      const lbMaskedResp = await fetch(`${base}/api/leaderboard?league=weekly`, {
+        headers: { Authorization: `Bearer ${ownerAuth.token}` },
+      });
+      assert.equal(lbMaskedResp.status, 200);
+      const lbMaskedJson = (await lbMaskedResp.json()) as {
+        leaderboard: Array<{ id: string; name: string; isMasked?: boolean }>;
+        standing: { entry: { name: string; isMasked?: boolean } } | null;
+      };
+      assert.equal(lbMaskedJson.standing?.entry.name, 'a****');
+      assert.equal(lbMaskedJson.standing?.entry.isMasked, true);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }

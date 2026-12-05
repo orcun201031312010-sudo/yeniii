@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   BadgeCheck,
@@ -9,6 +9,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { AnimatedNumber, TiltSpotlightCard } from './MotionPrimitives';
 
 interface PricingModalProps {
   open: boolean;
@@ -18,6 +19,53 @@ interface PricingModalProps {
 
 export function PricingModal({ open, onClose, onSelectPlan }: PricingModalProps) {
   const [billingCycle, setBillingCycle] = useState<'monthly' | 'yearly'>('monthly');
+  const [batchRevealed, setBatchRevealed] = useState(false);
+
+  const billingPillRef = useRef<HTMLDivElement>(null);
+  const monthlyBtnRef = useRef<HTMLButtonElement>(null);
+  const yearlyBtnRef = useRef<HTMLButtonElement>(null);
+  const batchFillRef = useRef<HTMLDivElement>(null);
+
+  const foundingSpotsClaimed = 38;
+  const foundingSpotsTotal = 50;
+  const foundingClaimedPct = Math.round((foundingSpotsClaimed / foundingSpotsTotal) * 100);
+
+  useEffect(() => {
+    if (!open) {
+      setBatchRevealed(false);
+      return;
+    }
+    const raf = window.requestAnimationFrame(() => {
+      setBatchRevealed(true);
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [open]);
+
+  useEffect(() => {
+    if (batchFillRef.current) {
+      batchFillRef.current.style.setProperty(
+        '--batch-scale',
+        batchRevealed ? String(foundingClaimedPct / 100) : '0'
+      );
+    }
+  }, [batchRevealed, foundingClaimedPct]);
+
+  useEffect(() => {
+    if (!open) return;
+    const updatePill = () => {
+      const pill = billingPillRef.current;
+      const btn = billingCycle === 'yearly' ? yearlyBtnRef.current : monthlyBtnRef.current;
+      if (!pill || !btn) return;
+      pill.style.setProperty('--pill-x', `${btn.offsetLeft}px`);
+      pill.style.setProperty('--pill-w', `${btn.offsetWidth}px`);
+    };
+    const raf = window.requestAnimationFrame(updatePill);
+    window.addEventListener('resize', updatePill);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.removeEventListener('resize', updatePill);
+    };
+  }, [billingCycle, open]);
 
   if (!open) return null;
 
@@ -33,10 +81,19 @@ export function PricingModal({ open, onClose, onSelectPlan }: PricingModalProps)
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-5xl bg-[#111113] border border-white/[0.08] rounded-xl p-6 sm:p-8 space-y-6 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06),0_28px_90px_rgba(0,0,0,0.9)] animate-studio-modal overflow-y-auto max-h-[92vh]"
+        className="relative w-full max-w-5xl bg-[#111113] border border-white/[0.08] rounded-xl p-6 sm:p-8 space-y-6 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06),0_28px_90px_rgba(0,0,0,0.9)] animate-studio-modal overflow-y-auto overflow-x-hidden max-h-[92vh]"
       >
+        {/* Subtle 3D Studio Backdrop */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 h-[360px] overflow-hidden"
+        >
+          <div className="absolute inset-0 bg-[radial-gradient(ellipse_62%_50%_at_50%_0%,rgba(16,185,129,0.10),transparent_72%)]" />
+          <div className="pricing-perspective-grid absolute inset-x-[-10%] top-0 h-[340px] opacity-60" />
+        </div>
+
         {/* Header */}
-        <div className="flex items-start justify-between gap-4 border-b border-zinc-800/80 pb-5">
+        <div className="relative z-10 flex items-start justify-between gap-4 border-b border-zinc-800/80 pb-5">
           <div className="space-y-1">
             <div className="text-xs font-medium text-emerald-400">
               Founding Access — Lock in $9/mo before standard $19/mo pricing
@@ -61,11 +118,18 @@ export function PricingModal({ open, onClose, onSelectPlan }: PricingModalProps)
           </button>
         </div>
 
-        {/* Founding Member Scarcity & Price-Lock Bar */}
-        <div className="rounded-xl bg-[#09090B] border border-emerald-500/30 p-4 sm:px-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        {/* Animated Founding Member Batch Progress Bar */}
+        <div className="relative z-10 rounded-xl bg-[#09090B]/95 border border-emerald-500/30 p-4 sm:px-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="space-y-0.5">
-            <div className="text-xs sm:text-sm font-semibold text-zinc-100 font-mono-num">
-              Founding Member Batch: 38 / 50 Spots Claimed
+            <div className="flex items-center gap-2 text-xs sm:text-sm font-semibold text-zinc-100 font-mono-num">
+              <span className="relative flex h-2 w-2 shrink-0" aria-hidden="true">
+                <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75 animate-ping" />
+                <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
+              </span>
+              <span>
+                Founding Member Batch:{' '}
+                <AnimatedNumber value={batchRevealed ? foundingSpotsClaimed : 0} /> / {foundingSpotsTotal} Spots Claimed
+              </span>
             </div>
             <p className="text-xs text-zinc-400">
               Lock in $9/mo for life before standard $19/mo pricing activates.
@@ -74,218 +138,302 @@ export function PricingModal({ open, onClose, onSelectPlan }: PricingModalProps)
           <div className="w-full md:w-64 space-y-1.5 shrink-0">
             <div className="flex items-center justify-between text-[11px] font-mono-num">
               <span className="text-zinc-400">Batch Allocation</span>
-              <span className="text-emerald-400 font-semibold">76% Claimed (12 Left)</span>
+              <span className="text-emerald-400 font-semibold">
+                <AnimatedNumber value={batchRevealed ? foundingClaimedPct : 0} suffix="% Claimed" /> ({foundingSpotsTotal - foundingSpotsClaimed} Left)
+              </span>
             </div>
             <div className="h-2 w-full rounded-full bg-zinc-800 overflow-hidden">
-              <div className="h-full w-[76%] rounded-full bg-emerald-400" />
+              <div
+                ref={batchFillRef}
+                className="pricing-batch-fill h-full w-full rounded-full bg-gradient-to-r from-emerald-500 to-emerald-400 shadow-[0_0_12px_rgba(16,185,129,0.45)]"
+              />
             </div>
           </div>
         </div>
 
-        {/* Billing Switcher */}
-        <div className="flex justify-center">
-          <div className="inline-flex rounded-lg bg-[#09090B] p-1 border border-zinc-800">
+        {/* Animated Sliding Billing Switcher */}
+        <div className="relative z-10 flex justify-center">
+          <div
+            role="tablist"
+            aria-label="Billing cycle"
+            className="relative inline-flex items-center rounded-lg bg-[#09090B] p-1 border border-zinc-800 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)]"
+          >
+            <div
+              ref={billingPillRef}
+              aria-hidden="true"
+              className="studio-sliding-pill pointer-events-none absolute top-1 bottom-1 left-0 rounded-md bg-zinc-800 shadow-sm transition-transform duration-300 ease-out"
+            />
             <button
+              ref={monthlyBtnRef}
               type="button"
+              role="tab"
+              aria-selected={!isYearly}
               onClick={() => setBillingCycle('monthly')}
-              className={`px-4 py-1.5 rounded-md text-xs font-medium transition-all cursor-pointer ${
-                !isYearly ? 'bg-zinc-800 text-zinc-100 shadow-sm' : 'text-zinc-400 hover:text-zinc-200'
+              className={`relative z-10 px-4 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                !isYearly ? 'text-zinc-100' : 'text-zinc-400 hover:text-zinc-200'
               }`}
             >
               Monthly
             </button>
             <button
+              ref={yearlyBtnRef}
               type="button"
+              role="tab"
+              aria-selected={isYearly}
               onClick={() => setBillingCycle('yearly')}
-              className={`px-4 py-1.5 rounded-md text-xs font-medium transition-all cursor-pointer inline-flex items-center gap-2 ${
-                isYearly ? 'bg-zinc-800 text-zinc-100 shadow-sm' : 'text-zinc-400 hover:text-zinc-200'
+              className={`relative z-10 px-4 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer inline-flex items-center gap-2 whitespace-nowrap shrink-0 ${
+                isYearly ? 'text-zinc-100' : 'text-zinc-400 hover:text-zinc-200'
               }`}
             >
               <span>Yearly</span>
-              <span className="text-[11px] font-medium text-emerald-400">Save 33%</span>
+              <span className="text-[11px] font-medium text-emerald-400 drop-shadow-[0_0_8px_rgba(52,211,153,0.45)]">
+                Save 33%
+              </span>
             </button>
           </div>
         </div>
 
-        {/* 3-Tier Architectural Plans Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-stretch">
+        {/* 3-Tier Architectural 3D Tilt Plans Grid */}
+        <div className="relative z-10 grid grid-cols-1 md:grid-cols-3 gap-4 items-stretch pt-1">
           {/* Starter Plan */}
-          <div className="rounded-xl bg-[#09090B] border border-white/[0.08] p-6 flex flex-col justify-between space-y-6">
-            <div className="space-y-4">
-              <div className="space-y-1">
-                <span className="text-xs font-medium text-zinc-400">Starter</span>
-                <div className="text-3xl font-semibold font-mono-num text-zinc-100">
-                  $0 <span className="text-xs font-normal text-zinc-500">/ forever</span>
+          <TiltSpotlightCard
+            tone="neutral"
+            maxTiltDeg={4}
+            className="group/card rounded-xl bg-[#09090B] border border-white/[0.08] p-6 animate-row-stagger [animation-delay:0ms]"
+          >
+            <div className="h-full flex flex-col justify-between space-y-6">
+              <div className="space-y-4">
+                <div className="space-y-1">
+                  <span className="text-xs font-medium text-zinc-400">Starter</span>
+                  <div className="text-3xl font-semibold font-mono-num text-zinc-100">
+                    <AnimatedNumber value={0} prefix="$" />{' '}
+                    <span className="text-xs font-normal text-zinc-500">/ forever</span>
+                  </div>
+                  <p className="text-xs text-zinc-400">
+                    For clippers auditing initial campaign briefs and testing compliance.
+                  </p>
                 </div>
-                <p className="text-xs text-zinc-400">
-                  For clippers auditing initial campaign briefs and testing compliance.
-                </p>
+
+                <ul className="space-y-2.5 text-xs border-t border-zinc-800/80 pt-4">
+                  <li className="flex items-center gap-2 text-zinc-200 transition-colors group-hover/card:text-white">
+                    <Check
+                      className="w-4 h-4 text-emerald-400 shrink-0 transition-all group-hover/card:drop-shadow-[0_0_6px_rgba(52,211,153,0.6)]"
+                      strokeWidth={1.75}
+                    />
+                    <span>2 campaign analyses per day</span>
+                  </li>
+                  <li className="flex items-center gap-2 text-zinc-200 transition-colors group-hover/card:text-white">
+                    <Check
+                      className="w-4 h-4 text-emerald-400 shrink-0 transition-all group-hover/card:drop-shadow-[0_0_6px_rgba(52,211,153,0.6)]"
+                      strokeWidth={1.75}
+                    />
+                    <span>Top 5 Viral Videos &amp; Start-Date Filter</span>
+                  </li>
+                  <li className="flex items-center gap-2 text-zinc-200 transition-colors group-hover/card:text-white">
+                    <Check
+                      className="w-4 h-4 text-emerald-400 shrink-0 transition-all group-hover/card:drop-shadow-[0_0_6px_rgba(52,211,153,0.6)]"
+                      strokeWidth={1.75}
+                    />
+                    <span>Track up to 3 clips in My Clips</span>
+                  </li>
+                  <li className="flex items-center gap-2 text-zinc-500">
+                    <Minus className="w-4 h-4 text-zinc-600 shrink-0" strokeWidth={1.75} />
+                    <span>AI Hook Studio &amp; YouTube Timestamps</span>
+                  </li>
+                  <li className="flex items-center gap-2 text-zinc-500">
+                    <Minus className="w-4 h-4 text-zinc-600 shrink-0" strokeWidth={1.75} />
+                    <span>5-seat team pool &amp; CSV payout exports</span>
+                  </li>
+                </ul>
               </div>
 
-              <ul className="space-y-2.5 text-xs border-t border-zinc-800/80 pt-4">
-                <li className="flex items-center gap-2 text-zinc-200">
-                  <Check className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
-                  <span>2 campaign analyses per day</span>
-                </li>
-                <li className="flex items-center gap-2 text-zinc-200">
-                  <Check className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
-                  <span>Top 5 Viral Videos &amp; Start-Date Filter</span>
-                </li>
-                <li className="flex items-center gap-2 text-zinc-200">
-                  <Check className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
-                  <span>Track up to 3 clips in My Clips</span>
-                </li>
-                <li className="flex items-center gap-2 text-zinc-500">
-                  <Minus className="w-4 h-4 text-zinc-600 shrink-0" strokeWidth={1.75} />
-                  <span>AI Hook Studio &amp; YouTube Timestamps</span>
-                </li>
-                <li className="flex items-center gap-2 text-zinc-500">
-                  <Minus className="w-4 h-4 text-zinc-600 shrink-0" strokeWidth={1.75} />
-                  <span>5-seat team pool &amp; CSV payout exports</span>
-                </li>
-              </ul>
+              <button
+                type="button"
+                onClick={onClose}
+                className="w-full h-10 px-4 rounded-lg bg-[#18181B] border border-zinc-800 hover:border-zinc-700 text-xs font-medium text-zinc-200 cursor-pointer transition-colors"
+              >
+                Current Free Plan
+              </button>
             </div>
+          </TiltSpotlightCard>
 
-            <button
-              type="button"
-              onClick={onClose}
-              className="w-full h-10 px-4 rounded-lg bg-[#18181B] border border-zinc-800 hover:border-zinc-700 text-xs font-medium text-zinc-200 cursor-pointer transition-colors"
-            >
-              Current Free Plan
-            </button>
-          </div>
-
-          {/* Elevated Clipfy Pro Plan */}
-          <div className="relative rounded-xl bg-gradient-to-b from-zinc-800/55 via-[#131317] to-[#111113] border border-emerald-500/45 p-6 flex flex-col justify-between space-y-6 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.14),0_24px_60px_rgba(16,185,129,0.10)] overflow-hidden">
+          {/* Elevated Flagship Clipfy Pro Plan with Perimeter Beam */}
+          <TiltSpotlightCard
+            tone="emerald"
+            maxTiltDeg={4.5}
+            className="group/card relative rounded-xl bg-gradient-to-b from-zinc-800/60 via-[#131317] to-[#111113] border border-emerald-500/35 p-6 md:-translate-y-2 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.14),0_28px_70px_rgba(16,185,129,0.14)] overflow-hidden animate-row-stagger [animation-delay:80ms]"
+          >
+            <div aria-hidden="true" className="pricing-pro-beam" />
             <div
               aria-hidden="true"
               className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-emerald-400 to-transparent animate-pro-glow"
             />
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-x-6 -top-12 h-24 rounded-full bg-emerald-500/15 blur-2xl animate-pro-glow"
+              className="pointer-events-none absolute inset-x-6 -top-12 h-24 rounded-full bg-emerald-500/20 blur-2xl animate-pro-glow"
             />
 
-            <div className="relative space-y-4">
-              <div className="space-y-1.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-zinc-100">Clipfy Pro</span>
-                  <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/35 text-[10px] font-mono-num font-semibold tracking-wide text-emerald-300">
-                    MOST POPULAR &middot; LIFETIME PRICE LOCK
-                  </span>
+            <div className="relative h-full flex flex-col justify-between space-y-6">
+              <div className="space-y-4">
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-zinc-100">Clipfy Pro</span>
+                    <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/35 text-[10px] font-mono-num font-semibold tracking-wide text-emerald-300">
+                      MOST POPULAR &middot; LIFETIME PRICE LOCK
+                    </span>
+                  </div>
+                  <div className="flex items-baseline gap-2 pt-0.5">
+                    <span className="text-3xl font-semibold font-mono-num text-zinc-50">
+                      <AnimatedNumber value={isYearly ? 6 : 9} prefix="$" />
+                    </span>
+                    <span className="text-xs text-zinc-500 line-through font-mono-num">
+                      ${isYearly ? '12' : '19'}/mo
+                    </span>
+                    <span className="text-xs text-zinc-400">
+                      / month {isYearly ? '(billed $72/yr)' : ''}
+                    </span>
+                  </div>
+                  <div className="text-xs font-medium text-emerald-400">
+                    Pays for itself with a single 4,500-view clip
+                  </div>
+                  <p className="text-xs text-zinc-400 pt-0.5">
+                    For solo clippers running full daily volume across campaigns.
+                  </p>
                 </div>
-                <div className="flex items-baseline gap-2 pt-0.5">
-                  <span className="text-3xl font-semibold font-mono-num text-zinc-50">
-                    ${isYearly ? '6' : '9'}
-                  </span>
-                  <span className="text-xs text-zinc-500 line-through font-mono-num">
-                    ${isYearly ? '12' : '19'}/mo
-                  </span>
-                  <span className="text-xs text-zinc-400">
-                    / month {isYearly ? '(billed $72/yr)' : ''}
-                  </span>
-                </div>
-                <div className="text-xs font-medium text-emerald-400">
-                  Pays for itself with a single 4,500-view clip
-                </div>
-                <p className="text-xs text-zinc-400 pt-0.5">
-                  For solo clippers running full daily volume across campaigns.
-                </p>
+
+                <ul className="space-y-2.5 text-xs border-t border-zinc-800/80 pt-4">
+                  <li className="flex items-center gap-2 text-zinc-100 transition-colors group-hover/card:text-white">
+                    <Check
+                      className="w-4 h-4 text-emerald-400 shrink-0 transition-all group-hover/card:drop-shadow-[0_0_6px_rgba(52,211,153,0.75)]"
+                      strokeWidth={1.75}
+                    />
+                    <span>Unlimited campaign &amp; Google Doc analyses</span>
+                  </li>
+                  <li className="flex items-center gap-2 text-zinc-100 transition-colors group-hover/card:text-white">
+                    <Check
+                      className="w-4 h-4 text-emerald-400 shrink-0 transition-all group-hover/card:drop-shadow-[0_0_6px_rgba(52,211,153,0.75)]"
+                      strokeWidth={1.75}
+                    />
+                    <span>AI Hook, Winner X-Ray &amp; CapCut Studio</span>
+                  </li>
+                  <li className="flex items-center gap-2 text-zinc-100 transition-colors group-hover/card:text-white">
+                    <Check
+                      className="w-4 h-4 text-emerald-400 shrink-0 transition-all group-hover/card:drop-shadow-[0_0_6px_rgba(52,211,153,0.75)]"
+                      strokeWidth={1.75}
+                    />
+                    <span>YouTube Channel Auto-Sync &amp; Timestamps</span>
+                  </li>
+                  <li className="flex items-center gap-2 text-zinc-100 transition-colors group-hover/card:text-white">
+                    <Check
+                      className="w-4 h-4 text-emerald-400 shrink-0 transition-all group-hover/card:drop-shadow-[0_0_6px_rgba(52,211,153,0.75)]"
+                      strokeWidth={1.75}
+                    />
+                    <span>Unlimited Rejection Shield &amp; Burn Alerts</span>
+                  </li>
+                  <li className="flex items-center gap-2 text-zinc-500">
+                    <Minus className="w-4 h-4 text-zinc-600 shrink-0" strokeWidth={1.75} />
+                    <span>5-seat team pool &amp; unified CSV exports</span>
+                  </li>
+                </ul>
               </div>
 
-              <ul className="space-y-2.5 text-xs border-t border-zinc-800/80 pt-4">
-                <li className="flex items-center gap-2 text-zinc-100">
-                  <Check className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
-                  <span>Unlimited campaign &amp; Google Doc analyses</span>
-                </li>
-                <li className="flex items-center gap-2 text-zinc-100">
-                  <Check className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
-                  <span>AI Hook, Winner X-Ray &amp; CapCut Studio</span>
-                </li>
-                <li className="flex items-center gap-2 text-zinc-100">
-                  <Check className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
-                  <span>YouTube Channel Auto-Sync &amp; Timestamps</span>
-                </li>
-                <li className="flex items-center gap-2 text-zinc-100">
-                  <Check className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
-                  <span>Unlimited Rejection Shield &amp; Burn Alerts</span>
-                </li>
-                <li className="flex items-center gap-2 text-zinc-500">
-                  <Minus className="w-4 h-4 text-zinc-600 shrink-0" strokeWidth={1.75} />
-                  <span>5-seat team pool &amp; unified CSV exports</span>
-                </li>
-              </ul>
+              <button
+                type="button"
+                onClick={() => onSelectPlan(billingCycle, 'pro')}
+                className="studio-cta-sheen relative w-full py-3 px-4 rounded-lg bg-white text-zinc-950 hover:bg-zinc-100 text-xs sm:text-sm font-semibold cursor-pointer shadow-lg transition-colors inline-flex items-center justify-center gap-2"
+              >
+                <span>
+                  {isYearly ? 'Lock In $6/mo Founding Rate' : 'Lock In $9/mo Founding Rate'}
+                </span>
+                <ArrowRight className="w-4 h-4" strokeWidth={2} />
+              </button>
             </div>
-
-            <button
-              type="button"
-              onClick={() => onSelectPlan(billingCycle, 'pro')}
-              className="relative w-full py-3 px-4 rounded-lg bg-white text-zinc-950 hover:bg-zinc-200 text-xs sm:text-sm font-semibold cursor-pointer shadow-lg transition-colors inline-flex items-center justify-center gap-2"
-            >
-              <span>
-                {isYearly ? 'Lock In $6/mo Founding Rate' : 'Lock In $9/mo Founding Rate'}
-              </span>
-              <ArrowRight className="w-4 h-4" strokeWidth={2} />
-            </button>
-          </div>
+          </TiltSpotlightCard>
 
           {/* Clipfy Agency Plan (5 Seats) */}
-          <div className="relative rounded-xl bg-[#09090B] border border-white/[0.08] p-6 flex flex-col justify-between space-y-6">
-            <div className="space-y-4">
-              <div className="space-y-1">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-zinc-300">Clipfy Agency</span>
-                  <span className="text-[11px] font-medium text-zinc-400 inline-flex items-center gap-1">
-                    <Users className="w-3 h-3" strokeWidth={1.75} />
-                    <span>5 Seats</span>
-                  </span>
+          <TiltSpotlightCard
+            tone="indigo"
+            maxTiltDeg={4}
+            className="group/card relative rounded-xl bg-[#09090B] border border-white/[0.08] p-6 animate-row-stagger [animation-delay:160ms]"
+          >
+            <div className="h-full flex flex-col justify-between space-y-6">
+              <div className="space-y-4">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-zinc-300">Clipfy Agency</span>
+                    <span className="text-[11px] font-medium text-zinc-400 inline-flex items-center gap-1">
+                      <Users className="w-3 h-3" strokeWidth={1.75} />
+                      <span>5 Seats</span>
+                    </span>
+                  </div>
+                  <div className="flex items-baseline gap-2">
+                    <span className="text-3xl font-semibold font-mono-num text-zinc-50">
+                      <AnimatedNumber value={isYearly ? 19 : 29} prefix="$" />
+                    </span>
+                    <span className="text-xs text-zinc-500 line-through font-mono-num">
+                      ${isYearly ? '39' : '59'}/mo
+                    </span>
+                    <span className="text-xs text-zinc-400">
+                      / month {isYearly ? '(billed $228/yr)' : ''}
+                    </span>
+                  </div>
+                  <p className="text-xs text-zinc-400">
+                    For clipping pods and editor teams sharing one billing seat pool.
+                  </p>
                 </div>
-                <div className="flex items-baseline gap-2">
-                  <span className="text-3xl font-semibold font-mono-num text-zinc-50">$29</span>
-                  <span className="text-xs text-zinc-500 line-through font-mono-num">$59/mo</span>
-                  <span className="text-xs text-zinc-400">/ month</span>
-                </div>
-                <p className="text-xs text-zinc-400">
-                  For clipping pods and editor teams sharing one billing seat pool.
-                </p>
+
+                <ul className="space-y-2.5 text-xs border-t border-zinc-800/80 pt-4">
+                  <li className="flex items-center gap-2 text-zinc-100 transition-colors group-hover/card:text-white">
+                    <Check
+                      className="w-4 h-4 text-emerald-400 shrink-0 transition-all group-hover/card:drop-shadow-[0_0_6px_rgba(52,211,153,0.65)]"
+                      strokeWidth={1.75}
+                    />
+                    <span>Everything in Clipfy Pro</span>
+                  </li>
+                  <li className="flex items-center gap-2 text-zinc-100 transition-colors group-hover/card:text-white">
+                    <Check
+                      className="w-4 h-4 text-emerald-400 shrink-0 transition-all group-hover/card:drop-shadow-[0_0_6px_rgba(52,211,153,0.65)]"
+                      strokeWidth={1.75}
+                    />
+                    <span>5 Pro seats (1 owner + 4 team clippers)</span>
+                  </li>
+                  <li className="flex items-center gap-2 text-zinc-100 transition-colors group-hover/card:text-white">
+                    <Check
+                      className="w-4 h-4 text-emerald-400 shrink-0 transition-all group-hover/card:drop-shadow-[0_0_6px_rgba(52,211,153,0.65)]"
+                      strokeWidth={1.75}
+                    />
+                    <span>Instant seat assignment &amp; revocation by email</span>
+                  </li>
+                  <li className="flex items-center gap-2 text-zinc-100 transition-colors group-hover/card:text-white">
+                    <Check
+                      className="w-4 h-4 text-emerald-400 shrink-0 transition-all group-hover/card:drop-shadow-[0_0_6px_rgba(52,211,153,0.65)]"
+                      strokeWidth={1.75}
+                    />
+                    <span>Automated Whop team billing &amp; seat sync</span>
+                  </li>
+                  <li className="flex items-center gap-2 text-zinc-100 transition-colors group-hover/card:text-white">
+                    <Check
+                      className="w-4 h-4 text-emerald-400 shrink-0 transition-all group-hover/card:drop-shadow-[0_0_6px_rgba(52,211,153,0.65)]"
+                      strokeWidth={1.75}
+                    />
+                    <span>Shared team campaign watchlist &amp; unified CSV payout exports</span>
+                  </li>
+                </ul>
               </div>
 
-              <ul className="space-y-2.5 text-xs border-t border-zinc-800/80 pt-4">
-                <li className="flex items-center gap-2 text-zinc-100">
-                  <Check className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
-                  <span>Everything in Clipfy Pro</span>
-                </li>
-                <li className="flex items-center gap-2 text-zinc-100">
-                  <Check className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
-                  <span>5 Pro seats (1 owner + 4 team clippers)</span>
-                </li>
-                <li className="flex items-center gap-2 text-zinc-100">
-                  <Check className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
-                  <span>Instant seat assignment &amp; revocation by email</span>
-                </li>
-                <li className="flex items-center gap-2 text-zinc-100">
-                  <Check className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
-                  <span>Automated Whop team billing &amp; seat sync</span>
-                </li>
-                <li className="flex items-center gap-2 text-zinc-100">
-                  <Check className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
-                  <span>Shared team campaign watchlist &amp; unified CSV payout exports</span>
-                </li>
-              </ul>
+              <button
+                type="button"
+                onClick={() => onSelectPlan('monthly', 'agency')}
+                className="w-full h-10 px-4 rounded-lg bg-[#18181B] border border-zinc-700 hover:border-zinc-500 hover:bg-zinc-800 text-zinc-100 text-xs sm:text-sm font-medium cursor-pointer transition-colors"
+              >
+                Get Agency (5 Seats)
+              </button>
             </div>
-
-            <button
-              type="button"
-              onClick={() => onSelectPlan('monthly', 'agency')}
-              className="w-full h-10 px-4 rounded-lg bg-[#18181B] border border-zinc-700 hover:border-zinc-500 hover:bg-zinc-800 text-zinc-100 text-xs sm:text-sm font-medium cursor-pointer transition-colors"
-            >
-              Get Agency (5 Seats)
-            </button>
-          </div>
+          </TiltSpotlightCard>
         </div>
 
         {/* 3-Item Risk-Reversal Trust Strip */}
-        <div className="rounded-xl bg-[#09090B] border border-zinc-800/90 px-4 py-3 flex flex-wrap items-center justify-center sm:justify-between gap-4 text-xs text-zinc-300">
+        <div className="relative z-10 rounded-xl bg-[#09090B] border border-zinc-800/90 px-4 py-3 flex flex-wrap items-center justify-center sm:justify-between gap-4 text-xs text-zinc-300">
           <div className="inline-flex items-center gap-2">
             <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
             <span>Whop Verified Checkout</span>

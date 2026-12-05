@@ -145,11 +145,11 @@ export function WinnerXRayModal({
               <span>{video.authorHandle || '@creator'}</span>
               <span className="text-zinc-600">&middot;</span>
               <span className="text-emerald-400">
-                {(video.views || 0).toLocaleString()} views
+                {Number(video.views || 0).toLocaleString('en-US')} views
               </span>
               <span className="text-zinc-600">&middot;</span>
               <span className="text-amber-400">
-                {viewsPerDay.toLocaleString()} views/day
+                {Number(viewsPerDay).toLocaleString('en-US')} views/day
               </span>
             </div>
           </div>

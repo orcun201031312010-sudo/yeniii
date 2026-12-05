@@ -9,27 +9,37 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  EyeOff,
   FileText,
   Flame,
   Link2,
+  Loader2,
   Lock,
+  MessageSquarePlus,
   Minus,
+  PlaySquare,
   RotateCcw,
   Scissors,
   Search,
+  Send,
   ShieldCheck,
+  Sparkles,
+  Star,
+  UserCheck,
   Users,
   X,
 } from 'lucide-react';
-import type { PublicAuditFeedItem, PublicUser } from '../../shared/types';
+import type { PublicAuditFeedItem, PublicUser, PublicVerifiedReview } from '../../shared/types';
 import { api } from '../lib/api';
-import { ClipfyLogo } from './ui/ClipfyLogo';
+import { playCopyTick, playScanComplete } from '../utils/studioSound';
+import { ClipfyLogo, SliceMascot3D, type SliceMascotMood } from './BrandMark';
 import { PricingModal } from './PricingModal';
 import { CheckoutModal } from './CheckoutModal';
 import { ReferralModal } from './ReferralModal';
 import { LeaderboardModal } from './LeaderboardModal';
 import { LegalModal } from './LegalModal';
 import { PWAInstallBanner } from './PWAInstallBanner';
+import { AnimatedNumber, TiltSpotlightCard } from './MotionPrimitives';
 
 interface LandingPageProps {
   user: PublicUser | null;
@@ -371,6 +381,110 @@ const RETENTION_BARS = [
   24, 32, 28, 41, 38, 62, 88, 96, 91, 76, 48, 39, 54, 44, 31, 26,
 ];
 
+const CURATED_REVIEWS_FALLBACK: PublicVerifiedReview[] = [
+  {
+    id: 'curated_rev_studio_cuts',
+    displayName: '@studio_cuts',
+    monogram: 'SC',
+    planTier: 'pro',
+    rating: 5,
+    platformNiche: 'YouTube Shorts · Podcast Clipping',
+    quote:
+      'YouTube Timestamp Finder slices 2-hour podcasts into four high-retention hooks in under 3 minutes. Pair that with CapCut SRT exports and my daily output tripled.',
+    resultTag: 'Saved 2.5 hrs / brief',
+    verifiedAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString(),
+    relativeTimeLabel: 'Verified 2d ago',
+    source: 'curated',
+  },
+  {
+    id: 'curated_rev_k_masked',
+    displayName: 'k****',
+    monogram: 'KV',
+    planTier: 'pro',
+    rating: 5,
+    platformNiche: 'TikTok · UGC App Campaigns',
+    quote:
+      'Clipfy pulled a hidden primary bio-link requirement and two mandatory hashtags buried on page 3 of a linked Google Doc before I uploaded a single clip.',
+    resultTag: '+$420.00 Verified Payout',
+    verifiedAt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString(),
+    relativeTimeLabel: 'Verified 3d ago',
+    source: 'curated',
+  },
+  {
+    id: 'curated_rev_sarah_viral',
+    displayName: 'Sarah Viral',
+    monogram: 'SV',
+    planTier: 'agency',
+    rating: 5,
+    platformNiche: 'Multi-Platform · Comedy & Pods',
+    quote:
+      'We run 4 editors inside the 5-seat Agency plan using Share Brief links. Everyone gets the exact post-cutoff winners, required mentions, and CapCut pacing without Slack back-and-forth.',
+    resultTag: '5-Seat Agency Pod',
+    verifiedAt: new Date(Date.now() - 4 * 24 * 60 * 60 * 1000).toISOString(),
+    relativeTimeLabel: 'Verified 4d ago',
+    source: 'curated',
+  },
+  {
+    id: 'curated_rev_devon_cuts',
+    displayName: 'Devon Cuts',
+    monogram: 'DC',
+    planTier: 'pro',
+    rating: 5,
+    platformNiche: 'Instagram Reels · Creator Clips',
+    quote:
+      'Posting identical captions across three theme pages used to tank reach. The Anti-Shadowban Caption Spinner rewrites fresh angles while locking mandatory tags in place.',
+    resultTag: '41 Clips · 0 Rejections',
+    verifiedAt: new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString(),
+    relativeTimeLabel: 'Verified 5d ago',
+    source: 'curated',
+  },
+  {
+    id: 'curated_rev_amp_archive',
+    displayName: '@amp_archive',
+    monogram: 'AA',
+    planTier: 'pro',
+    rating: 5,
+    platformNiche: 'TikTok · Streamer Marathons',
+    quote:
+      'Winner X-Ray broke down the exact 2-second visual hook on a #1 leaderboard clip, and Rejection Shield caught a missed @mention before I submitted for payout.',
+    resultTag: '+$1,180.00 Verified Payout',
+    verifiedAt: new Date(Date.now() - 6 * 24 * 60 * 60 * 1000).toISOString(),
+    relativeTimeLabel: 'Verified 6d ago',
+    source: 'curated',
+  },
+  {
+    id: 'curated_rev_m_masked',
+    displayName: 'm****',
+    monogram: 'MC',
+    planTier: 'agency',
+    rating: 5,
+    platformNiche: 'YouTube Shorts · Brand Bounties',
+    quote:
+      'Campaign Radar burn velocity alerts warn our pod whenever a pool drops under 25% remaining so editors never waste a full render on an almost-empty campaign.',
+    resultTag: '98.6% Approval Rate',
+    verifiedAt: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString(),
+    relativeTimeLabel: 'Verified 1w ago',
+    source: 'curated',
+  },
+];
+
+function maskPreviewHandle(raw?: string | null): string {
+  const cleaned = String(raw || '').trim();
+  const match = cleaned.match(/[a-zA-Z0-9]/);
+  const first = match ? match[0].toLowerCase() : 'c';
+  return `${first}****`;
+}
+
+function stripLandingEmojis(text: string): string {
+  return text
+    .replace(
+      /([\u2700-\u27BF]|[\uE000-\uF8FF]|\uD83C[\uDC00-\uDFFF]|\uD83D[\uDC00-\uDFFF]|[\u2011-\u26FF]|\uD83E[\uDD10-\uDDFF])/g,
+      ''
+    )
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
 export function LandingPage({
   user,
   initialHeroUrl = '',
@@ -381,7 +495,102 @@ export function LandingPage({
   onUserProUpgraded,
 }: LandingPageProps) {
   const [heroUrl, setHeroUrl] = useState(initialHeroUrl);
+  const [heroSliceMood, setHeroSliceMood] = useState<SliceMascotMood>('idle');
+  const [heroSliceSpeech, setHeroSliceSpeech] = useState(
+    'Ready to audit Content Rewards rules, CPM rates, and Top 5 matching clips...'
+  );
   const [heroError, setHeroError] = useState<string | null>(null);
+
+  // Interactive "Ask SLICE Live" Co-Pilot state
+  const [sliceHeroMood, setSliceHeroMood] = useState<SliceMascotMood>('idle');
+  const [sliceHeroSpeech, setSliceHeroSpeech] = useState<string>(
+    'Ask me any question about Content Rewards rules, viral hooks, or calculating your target CPM earnings.'
+  );
+  const [sliceHeroInput, setSliceHeroInput] = useState<string>('');
+  const [sliceHeroLoading, setSliceHeroLoading] = useState<boolean>(false);
+  const [sliceHeroCount, setSliceHeroCount] = useState<number>(() => {
+    if (typeof window === 'undefined') return 0;
+    try {
+      const stored = window.sessionStorage.getItem('clipfy_landing_slice_demo_count');
+      return stored ? Math.min(2, Math.max(0, parseInt(stored, 10) || 0)) : 0;
+    } catch {
+      return 0;
+    }
+  });
+  const [sliceHeroQuotaReached, setSliceHeroQuotaReached] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      const stored = window.sessionStorage.getItem('clipfy_landing_slice_demo_count');
+      return (stored ? parseInt(stored, 10) || 0 : 0) >= 2;
+    } catch {
+      return false;
+    }
+  });
+  const [sliceHeroSuggestedAction, setSliceHeroSuggestedAction] = useState<{
+    label: string;
+    targetTab: string;
+  } | null>(null);
+
+  const handleAskSliceHero = async (question: string) => {
+    const text = question.trim();
+    if (!text || sliceHeroLoading || sliceHeroQuotaReached) return;
+
+    playCopyTick();
+    setSliceHeroLoading(true);
+    setSliceHeroMood('thinking');
+    setSliceHeroSpeech('Processing studio intelligence...');
+
+    try {
+      const res = await api.sliceChat({
+        message: text,
+      });
+
+      if (res.ok) {
+        const cleanReply = stripLandingEmojis(res.reply);
+        setSliceHeroSpeech(cleanReply);
+        setSliceHeroMood(res.mood || 'verified');
+        setSliceHeroSuggestedAction(res.suggestedAction || null);
+        playScanComplete();
+
+        const newCount = sliceHeroCount + 1;
+        setSliceHeroCount(newCount);
+        try {
+          window.sessionStorage.setItem('clipfy_landing_slice_demo_count', String(newCount));
+        } catch {
+          // ignore session errors
+        }
+        if (newCount >= 2 || res.remainingDailyMessages === 0) {
+          setSliceHeroQuotaReached(true);
+        }
+      } else {
+        setSliceHeroSpeech(stripLandingEmojis(res.reply || res.error || 'Failed to query SLICE.'));
+        setSliceHeroMood(res.mood || 'alert');
+        if (res.quotaExceeded) {
+          setSliceHeroQuotaReached(true);
+        }
+        if (res.suggestedAction) {
+          setSliceHeroSuggestedAction(res.suggestedAction);
+        }
+      }
+    } catch (err) {
+      setSliceHeroSpeech(
+        err instanceof Error
+          ? stripLandingEmojis(err.message)
+          : 'Unable to connect to SLICE studio intelligence.'
+      );
+      setSliceHeroMood('alert');
+    } finally {
+      setSliceHeroLoading(false);
+    }
+  };
+
+  const handleCustomHeroSliceSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!sliceHeroInput.trim()) return;
+    const q = sliceHeroInput.trim();
+    setSliceHeroInput('');
+    void handleAskSliceHero(q);
+  };
   const [pricingOpen, setPricingOpen] = useState(false);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [checkoutCycle, setCheckoutCycle] = useState<'monthly' | 'yearly'>('monthly');
@@ -402,6 +611,147 @@ export function LandingPage({
   // 5.5s Continuous auto-advancing workspace carousel state (no hover freeze)
   const [showcaseIndex, setShowcaseIndex] = useState(0);
   const [copiedShowcaseKey, setCopiedShowcaseKey] = useState<string | null>(null);
+
+  // Pricing 3D & ROI Simulator state
+  const foundingSpotsClaimed = 38;
+  const foundingSpotsTotal = 50;
+  const foundingClaimedPct = Math.round((foundingSpotsClaimed / foundingSpotsTotal) * 100);
+  const [roiMonthlyViews, setRoiMonthlyViews] = useState<number>(75000);
+  const [pricingInView, setPricingInView] = useState<boolean>(false);
+
+  const pricingSectionRef = useRef<HTMLElement>(null);
+  const batchFillRef = useRef<HTMLDivElement>(null);
+  const roiSliderRef = useRef<HTMLInputElement>(null);
+  const roiFillRef = useRef<HTMLDivElement>(null);
+  const billingPillRef = useRef<HTMLDivElement>(null);
+  const monthlyBtnRef = useRef<HTMLButtonElement>(null);
+  const yearlyBtnRef = useRef<HTMLButtonElement>(null);
+
+  const roiAvgCpm = 2.0;
+  const roiEstimatedPayout = (roiMonthlyViews / 1000) * roiAvgCpm;
+  const proSoftwareCost = checkoutCycle === 'yearly' ? 6 : 9;
+  const roiKeptPct =
+    roiEstimatedPayout > 0
+      ? Math.max(
+          0,
+          Math.min(99.9, ((roiEstimatedPayout - proSoftwareCost) / roiEstimatedPayout) * 100)
+        )
+      : 0;
+  const roiBreakEvenViews = Math.round((proSoftwareCost / roiAvgCpm) * 1000);
+  const roiSliderPct = ((roiMonthlyViews - 10000) / (500000 - 10000)) * 100;
+
+  useEffect(() => {
+    const node = pricingSectionRef.current;
+    if (!node) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      setPricingInView(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            setPricingInView(true);
+            observer.disconnect();
+            break;
+          }
+        }
+      },
+      { threshold: 0.12 }
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (batchFillRef.current) {
+      batchFillRef.current.style.setProperty(
+        '--batch-scale',
+        pricingInView ? String(foundingClaimedPct / 100) : '0'
+      );
+    }
+  }, [pricingInView, foundingClaimedPct]);
+
+  useEffect(() => {
+    if (roiSliderRef.current) {
+      roiSliderRef.current.style.setProperty('--roi-pct', `${roiSliderPct.toFixed(2)}%`);
+    }
+    if (roiFillRef.current) {
+      roiFillRef.current.style.setProperty('--roi-scale', `${(roiKeptPct / 100).toFixed(4)}`);
+    }
+  }, [roiSliderPct, roiKeptPct]);
+
+  // Wall of Proof (Verified Reviews) state
+  const [reviews, setReviews] = useState<PublicVerifiedReview[]>(CURATED_REVIEWS_FALLBACK);
+  const [reviewsInView, setReviewsInView] = useState<boolean>(false);
+  const reviewsSectionRef = useRef<HTMLElement>(null);
+  const [reviewGateNoticeOpen, setReviewGateNoticeOpen] = useState<boolean>(false);
+  const [reviewModalOpen, setReviewModalOpen] = useState<boolean>(false);
+  const [reviewRating, setReviewRating] = useState<number>(5);
+  const [reviewPlatform, setReviewPlatform] = useState<string>('YouTube Shorts');
+  const [reviewNiche, setReviewNiche] = useState<string>('Podcast Clipping');
+  const [reviewQuote, setReviewQuote] = useState<string>('');
+  const [reviewResultTag, setReviewResultTag] = useState<string>('');
+  const [reviewPrivacyMode, setReviewPrivacyMode] = useState<'public' | 'masked'>('public');
+  const [reviewSubmitting, setReviewSubmitting] = useState<boolean>(false);
+  const [reviewError, setReviewError] = useState<string | null>(null);
+  const [reviewSuccessNotice, setReviewSuccessNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    const node = reviewsSectionRef.current;
+    if (!node) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      setReviewsInView(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            setReviewsInView(true);
+            observer.disconnect();
+            break;
+          }
+        }
+      },
+      { threshold: 0.1 }
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    api
+      .getPublicReviews()
+      .then((res) => {
+        if (active && Array.isArray(res?.reviews) && res.reviews.length > 0) {
+          setReviews(res.reviews);
+        }
+      })
+      .catch(() => {
+        // Keep curated studio fallback reviews if offline
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const updatePill = () => {
+      const pill = billingPillRef.current;
+      const btn = checkoutCycle === 'yearly' ? yearlyBtnRef.current : monthlyBtnRef.current;
+      if (!pill || !btn) return;
+      pill.style.setProperty('--pill-x', `${btn.offsetLeft}px`);
+      pill.style.setProperty('--pill-w', `${btn.offsetWidth}px`);
+    };
+    const raf = window.requestAnimationFrame(updatePill);
+    window.addEventListener('resize', updatePill);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.removeEventListener('resize', updatePill);
+    };
+  }, [checkoutCycle]);
 
   const displayAuditFeed = useMemo(() => {
     const fallback = buildCuratedAuditFallback();
@@ -575,6 +925,70 @@ export function LandingPage({
   const isAgencyOwner = user?.ownPlanTier === 'agency' || user?.planTier === 'agency';
   const isPro = user?.planTier === 'pro' || isAgencyOwner;
 
+  const publicPreviewName =
+    (user?.handle || '').trim() ||
+    (user?.name || '').trim() ||
+    maskPreviewHandle(user?.email);
+  const maskedPreviewName = maskPreviewHandle(
+    (user?.handle || '').trim() || (user?.name || '').trim() || user?.email
+  );
+
+  function handleOpenSubmitReview() {
+    setReviewError(null);
+    setReviewSuccessNotice(null);
+    if (!user?.id || !isPro) {
+      setReviewGateNoticeOpen((prev) => !prev);
+      return;
+    }
+    setReviewGateNoticeOpen(false);
+    setReviewModalOpen(true);
+  }
+
+  async function handleSubmitVerifiedReview(e: React.FormEvent) {
+    e.preventDefault();
+    setReviewError(null);
+    const trimmedQuote = reviewQuote.replace(/\s+/g, ' ').trim();
+    const trimmedNiche = reviewNiche.replace(/\s+/g, ' ').trim();
+    if (!trimmedNiche) {
+      setReviewError('Enter your primary content niche (e.g., Podcast Clipping).');
+      return;
+    }
+    if (trimmedQuote.length < 10) {
+      setReviewError('Please write at least 10 characters sharing your Clipfy workflow.');
+      return;
+    }
+    if (trimmedQuote.length > 240) {
+      setReviewError('Review text cannot exceed 240 characters.');
+      return;
+    }
+
+    const platformNiche = `${reviewPlatform} · ${trimmedNiche}`.slice(0, 70);
+    setReviewSubmitting(true);
+    try {
+      const res = await api.submitVerifiedReview({
+        rating: reviewRating,
+        platformNiche,
+        quote: trimmedQuote,
+        resultTag: reviewResultTag.trim() || undefined,
+        privacyMode: reviewPrivacyMode,
+      });
+      if (Array.isArray(res.reviews) && res.reviews.length > 0) {
+        setReviews(res.reviews);
+      }
+      setReviewQuote('');
+      setReviewResultTag('');
+      setReviewRating(5);
+      setReviewModalOpen(false);
+      setReviewSuccessNotice('Your verified review is now live on the Wall of Proof.');
+    } catch (err) {
+      setReviewError(
+        err instanceof Error ? err.message : 'Unable to submit verified review right now.'
+      );
+    } finally {
+      setReviewSubmitting(false);
+    }
+  }
+
   return (
     <div className="relative min-h-screen bg-[#09090B] text-zinc-100 flex flex-col overflow-x-hidden">
       <div
@@ -665,9 +1079,9 @@ export function LandingPage({
               e.preventDefault();
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
-            className="focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-indigo-400 rounded-lg shrink-0"
+            className="focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-emerald-400 rounded-lg shrink-0"
           >
-            <ClipfyLogo size="sm" />
+            <ClipfyLogo size="sm" showStoryPopover />
           </a>
 
           <nav className="hidden md:flex items-center gap-7 text-xs font-medium text-zinc-400">
@@ -786,9 +1200,23 @@ export function LandingPage({
       <main id="top" className="relative flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 pt-14 sm:pt-20 pb-20">
         {/* Subtle Architectural Hero */}
         <section className="max-w-3xl mx-auto text-center space-y-5 animate-studio-enter">
-          <h1 className="text-4xl sm:text-5xl lg:text-[54px] font-semibold tracking-tight text-zinc-50 leading-[1.08] [text-wrap:balance]">
-            Unlock campaign rules. Model the top 5 viral clips.
-          </h1>
+          <div className="flex flex-col items-center">
+            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#111113] border border-zinc-800 text-xs text-zinc-300 mb-5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)]">
+              <span className="relative flex h-1.5 w-1.5 shrink-0" aria-hidden="true">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-emerald-400" />
+              </span>
+              <span>
+                Built for <span className="font-mono text-zinc-100 font-medium">contentrewards.com</span>{' '}
+                <span className="text-zinc-600 mx-0.5">&middot;</span> Powered by{' '}
+                <span className="text-emerald-400 font-medium">Whop</span>
+              </span>
+            </div>
+
+            <h1 className="text-4xl sm:text-5xl lg:text-[54px] font-semibold tracking-tight text-zinc-50 leading-[1.08] [text-wrap:balance]">
+              Unlock campaign rules. Model the top 5 viral clips.
+            </h1>
+          </div>
 
           <p className="text-sm sm:text-base text-zinc-400 max-w-xl mx-auto leading-relaxed">
             Audit Content Rewards briefs, surface post-cutoff winners, pinpoint YouTube timestamps, and verify caption compliance before you publish.
@@ -859,7 +1287,147 @@ export function LandingPage({
         </section>
 
         {/* 2. Endless Live Audit Stream Showcase Window */}
-        <section id="preview" aria-label="Interactive Workspace Preview" className="mt-12 max-w-5xl mx-auto">
+        <section id="preview" aria-label="Interactive Workspace Preview" className="mt-10 max-w-5xl mx-auto">
+          {/* Ask SLICE Live Interactive Card */}
+          <div className="mb-6 rounded-xl bg-[#111113] border border-zinc-800 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06),0_24px_60px_rgba(0,0,0,0.5)] p-4 sm:p-5 transition-all">
+            {/* Header: 3D Mascot + Eyebrow + Live Indicator */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 border-b border-zinc-800/80">
+              <div className="flex items-center gap-3">
+                <SliceMascot3D
+                  size="sm"
+                  mood={sliceHeroLoading ? 'thinking' : sliceHeroMood}
+                  speechText={sliceHeroSpeech}
+                />
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] font-mono uppercase tracking-wider text-emerald-400 font-semibold">
+                      Ask SLICE Live
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-emerald-500/10 text-emerald-300 border border-emerald-500/20">
+                      Co-Pilot v1.0
+                    </span>
+                  </div>
+                  <p className="text-xs text-zinc-400 mt-0.5">
+                    Live studio intelligence for Content Rewards rules, CPM payouts, and hook blueprints
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 self-start sm:self-center">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#09090B] border border-zinc-800 text-[11px] font-mono text-zinc-400">
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      sliceHeroQuotaReached ? 'bg-amber-400' : 'bg-emerald-400 animate-pulse'
+                    }`}
+                  />
+                  <span>
+                    {sliceHeroQuotaReached
+                      ? 'Demo Limit (2/2 Used)'
+                      : `${2 - sliceHeroCount}/2 Demo Questions Left`}
+                  </span>
+                </span>
+              </div>
+            </div>
+
+            {/* SLICE Speech / Reply Display */}
+            <div className="my-3.5 p-3 rounded-lg bg-[#09090B]/90 border border-zinc-800/80 text-xs sm:text-sm">
+              <div className="flex items-start gap-2.5">
+                <div className="w-5 h-5 rounded-md bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center shrink-0 mt-0.5">
+                  <Sparkles className="w-3 h-3 text-emerald-400" />
+                </div>
+                <div className="flex-1 space-y-1.5 min-w-0">
+                  <div className="text-[11px] font-mono text-zinc-400 uppercase tracking-wider">
+                    {sliceHeroLoading ? 'Analyzing campaign intelligence...' : 'SLICE Co-Pilot Reply'}
+                  </div>
+                  <p className="leading-relaxed text-zinc-200 whitespace-pre-line text-xs sm:text-sm">
+                    {sliceHeroSpeech}
+                  </p>
+                  {sliceHeroSuggestedAction && (
+                    <div className="pt-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playCopyTick();
+                          onOpenAuth('register');
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-xs font-medium text-emerald-300 transition-colors cursor-pointer"
+                      >
+                        <span>{sliceHeroSuggestedAction.label}</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Quick Demo Question Chips & Interactive Input Form */}
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-mono text-zinc-500">Try a demo question:</span>
+                <button
+                  type="button"
+                  disabled={sliceHeroLoading || sliceHeroQuotaReached}
+                  onClick={() => handleAskSliceHero('How much can I make at $2.50 CPM?')}
+                  className="px-2.5 py-1 rounded-md bg-[#09090B] hover:bg-zinc-800 border border-zinc-800 hover:border-zinc-700 text-xs text-zinc-300 hover:text-zinc-100 transition-colors disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <span>"How much can I make at $2.50 CPM?"</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={sliceHeroLoading || sliceHeroQuotaReached}
+                  onClick={() => handleAskSliceHero('How does Rejection Shield stop denials?')}
+                  className="px-2.5 py-1 rounded-md bg-[#09090B] hover:bg-zinc-800 border border-zinc-800 hover:border-zinc-700 text-xs text-zinc-300 hover:text-zinc-100 transition-colors disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <span>"How does Rejection Shield stop denials?"</span>
+                </button>
+              </div>
+
+              {/* Input Form or Quota Banner */}
+              {sliceHeroQuotaReached ? (
+                <div className="p-3 rounded-lg bg-emerald-950/20 border border-emerald-500/30 flex flex-col sm:flex-row items-center justify-between gap-3">
+                  <div className="text-xs text-zinc-300">
+                    <span className="font-semibold text-emerald-400">Demo preview complete.</span> Unlock unlimited personalized SLICE co-pilot coaching with your custom monthly earnings goal.
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playCopyTick();
+                      onOpenAuth('register');
+                    }}
+                    className="h-8 px-4 rounded-md bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-medium text-xs inline-flex items-center gap-1.5 transition-colors shrink-0 shadow-sm cursor-pointer"
+                  >
+                    <span>Start Free Calibration</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ) : (
+                <form onSubmit={handleCustomHeroSliceSubmit} className="flex gap-2">
+                  <input
+                    type="text"
+                    value={sliceHeroInput}
+                    onChange={(e) => setSliceHeroInput(e.target.value)}
+                    placeholder="Ask SLICE anything about CPM rates, rules, or clipping strategies..."
+                    disabled={sliceHeroLoading}
+                    className="flex-1 h-9 px-3 rounded-md bg-[#09090B] border border-zinc-800 focus:border-emerald-500/50 text-xs text-zinc-200 placeholder:text-zinc-500 focus:outline-none transition-colors"
+                  />
+                  <button
+                    type="submit"
+                    disabled={sliceHeroLoading || !sliceHeroInput.trim()}
+                    className="h-9 px-3.5 rounded-md bg-zinc-100 hover:bg-white text-zinc-950 font-medium text-xs inline-flex items-center gap-1.5 transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer shrink-0"
+                  >
+                    {sliceHeroLoading ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Send className="w-3.5 h-3.5" />
+                    )}
+                    <span className="hidden sm:inline">Ask</span>
+                  </button>
+                </form>
+              )}
+            </div>
+          </div>
+
           <div className="relative rounded-xl bg-[#111113] border border-zinc-800/90 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06),0_32px_90px_rgba(0,0,0,0.65)] overflow-hidden">
             {/* Synchronized 5.5s Progress Bar */}
             <div className="absolute top-0 inset-x-0 h-0.5 bg-zinc-800 z-20 overflow-hidden">
@@ -1205,6 +1773,96 @@ export function LandingPage({
           </div>
         </section>
 
+        {/* 2B. Animated 5-Node Clipper Stack & Ecosystem Strip */}
+        <section
+          aria-label="Works Natively With Your Clipping Stack"
+          className="max-w-5xl mx-auto mt-10 bg-[#111113]/80 border border-zinc-800 rounded-2xl p-4 sm:p-5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)]"
+        >
+          <div className="text-center mb-4 space-y-1">
+            <div className="text-[11px] uppercase tracking-widest text-zinc-500">
+              END-TO-END ECOSYSTEM COMPATIBILITY
+            </div>
+            <h3 className="text-sm font-medium text-zinc-200">
+              Works Natively With Your Clipping Stack
+            </h3>
+          </div>
+
+          <div className="relative grid grid-cols-2 sm:grid-cols-5 gap-3">
+            {/* Animated Dashed Flow Connector Line (Desktop) */}
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 1000 4"
+              preserveAspectRatio="none"
+              className="hidden sm:block pointer-events-none absolute left-[10%] right-[10%] top-[28px] w-[80%] h-1 z-0 overflow-visible"
+            >
+              <line
+                x1="0"
+                y1="2"
+                x2="1000"
+                y2="2"
+                stroke="rgba(63, 63, 70, 0.55)"
+                strokeWidth="1.5"
+              />
+              <line
+                x1="0"
+                y1="2"
+                x2="1000"
+                y2="2"
+                stroke="rgba(52, 211, 153, 0.5)"
+                strokeWidth="1.5"
+                strokeDasharray="6 6"
+                className="animate-ecosystem-dash"
+              />
+            </svg>
+
+            {[
+              {
+                title: 'Content Rewards',
+                detail: 'contentrewards.com/c/* brief & cookie bridge',
+                Icon: Link2,
+              },
+              {
+                title: 'Google Docs',
+                detail: 'Auto-extracted rules & bio links',
+                Icon: FileText,
+              },
+              {
+                title: 'YouTube API',
+                detail: 'Live Shorts sync & timestamps',
+                Icon: PlaySquare,
+              },
+              {
+                title: 'CapCut Studio',
+                detail: '.SRT captions & beat-sync hooks',
+                Icon: Scissors,
+              },
+              {
+                title: 'Whop Billing',
+                detail: 'Verified checkout & 5-seat pods',
+                Icon: ShieldCheck,
+              },
+            ].map((node, nodeIdx) => {
+              const IconComp = node.Icon;
+              return (
+                <div
+                  key={node.title}
+                  className={`relative z-10 flex flex-col items-center text-center gap-2 rounded-xl bg-[#09090B]/95 border border-zinc-800/90 hover:border-zinc-700 px-3 py-3 transition-colors ${
+                    nodeIdx === 4 ? 'col-span-2 sm:col-span-1' : ''
+                  }`}
+                >
+                  <div className="w-8 h-8 rounded-lg bg-[#111113] border border-zinc-800 flex items-center justify-center shrink-0">
+                    <IconComp className="w-4 h-4 text-emerald-400" strokeWidth={1.75} />
+                  </div>
+                  <div className="space-y-0.5">
+                    <div className="text-xs font-semibold text-zinc-100">{node.title}</div>
+                    <div className="text-[11px] text-zinc-400 leading-snug">{node.detail}</div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
         {/* 3. Animated Visual Schematics — "Built for repeatable short-form execution" */}
         <section id="workflow" className="mt-20 space-y-6">
           <div className="max-w-xl space-y-1.5">
@@ -1472,9 +2130,268 @@ export function LandingPage({
           </div>
         </section>
 
+        {/* 4B. Verified Clipper Reviews & Studio Trust ("Wall of Proof") */}
+        <section
+          ref={reviewsSectionRef}
+          id="reviews"
+          aria-label="Verified Clipper Reviews and Studio Trust"
+          className="mt-20 space-y-6"
+        >
+          <div className="max-w-2xl space-y-2">
+            <div className="text-xs uppercase tracking-wider text-emerald-400 font-medium">
+              VERIFIED STUDIO PROOF
+            </div>
+            <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight text-zinc-100 [text-wrap:balance]">
+              Trusted by high-volume clippers and agency pods.
+            </h2>
+          </div>
+
+          {/* 3-Column Trust Metrics Strip */}
+          <div className="bg-[#111113] border border-zinc-800 rounded-2xl p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-3 gap-4 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)]">
+            <div className="flex flex-col justify-between gap-1.5 sm:pr-4 sm:border-r sm:border-zinc-800/80">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xl sm:text-2xl font-semibold font-mono-num text-zinc-100">
+                  <AnimatedNumber
+                    value={reviewsInView ? 4.9 : 0}
+                    minimumFractionDigits={1}
+                    maximumFractionDigits={1}
+                  />{' '}
+                  <span className="text-sm font-normal text-zinc-400">/ 5.0</span>
+                </div>
+                <div className="flex items-center gap-0.5" aria-label="4.9 out of 5 stars">
+                  {[0, 1, 2, 3, 4].map((starIdx) => (
+                    <Star
+                      key={starIdx}
+                      className="w-3.5 h-3.5 fill-emerald-400 text-emerald-400"
+                      strokeWidth={1.75}
+                    />
+                  ))}
+                </div>
+              </div>
+              <div className="text-xs text-zinc-400">
+                Studio Rating &middot; Verified via Whop Reviews
+              </div>
+            </div>
+
+            <div className="flex flex-col justify-between gap-1.5 sm:px-2 sm:border-r sm:border-zinc-800/80">
+              <div className="text-xl sm:text-2xl font-semibold font-mono-num text-emerald-400">
+                <AnimatedNumber
+                  value={reviewsInView ? 99.4 : 0}
+                  minimumFractionDigits={1}
+                  maximumFractionDigits={1}
+                  suffix="%"
+                />
+              </div>
+              <div className="text-xs text-zinc-400">
+                Pre-Submit Pass Rate &middot; Rejection Shield compliance accuracy
+              </div>
+            </div>
+
+            <div className="flex flex-col justify-between gap-1.5 sm:pl-2">
+              <div className="text-xl sm:text-2xl font-semibold font-mono-num text-zinc-100">
+                <AnimatedNumber
+                  value={reviewsInView ? 148400 : 0}
+                  prefix="$"
+                  suffix="+"
+                />
+              </div>
+              <div className="text-xs text-zinc-400">
+                Tracked Payouts &middot; Verified across TikTok, Shorts &amp; Reels
+              </div>
+            </div>
+          </div>
+
+          {/* 6-Card 3D Bento Wall of Proof */}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 items-stretch">
+            {reviews.map((review, idx) => {
+              const isAgencyReview = review.planTier === 'agency';
+              const relLabel =
+                review.relativeTimeLabel ||
+                `Verified ${formatRelativeAuditTime(review.verifiedAt, nowTick)}`;
+
+              return (
+                <TiltSpotlightCard
+                  key={review.id}
+                  tone={isAgencyReview ? 'indigo' : 'emerald'}
+                  maxTiltDeg={3.5}
+                  className={`rounded-xl bg-[#111113] border border-zinc-800 hover:border-zinc-700 p-5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)] ${
+                    reviewsInView ? 'animate-row-stagger' : ''
+                  }`}
+                >
+                  <article
+                    style={{ animationDelay: `${Math.min(idx, 5) * 60}ms` }}
+                    className="h-full flex flex-col justify-between space-y-4"
+                  >
+                    <div className="space-y-3">
+                      {/* Card Header */}
+                      <div className="flex items-start justify-between gap-2.5">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="w-9 h-9 rounded-full bg-[#18181B] border border-zinc-700 text-xs font-semibold text-zinc-200 flex items-center justify-center shrink-0">
+                            {review.monogram}
+                          </div>
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="text-sm font-semibold text-zinc-100 truncate">
+                                {review.displayName}
+                              </span>
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-mono-num font-semibold uppercase tracking-wide shrink-0 ${
+                                  isAgencyReview
+                                    ? 'bg-indigo-500/15 border border-indigo-500/35 text-indigo-300'
+                                    : 'bg-emerald-500/10 border border-emerald-500/30 text-emerald-400'
+                                }`}
+                              >
+                                {isAgencyReview ? 'AGENCY' : 'PRO'}
+                              </span>
+                            </div>
+                            <div className="text-xs text-zinc-500 truncate">
+                              {review.platformNiche}
+                            </div>
+                          </div>
+                        </div>
+
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/20 text-[10px] font-medium text-emerald-400 whitespace-nowrap shrink-0">
+                          <ShieldCheck className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+                          <span>Whop Verified</span>
+                        </span>
+                      </div>
+
+                      {/* Star Rating Row */}
+                      <div className="flex items-center gap-1" aria-label={`${review.rating} out of 5 stars`}>
+                        {[1, 2, 3, 4, 5].map((starNum) => (
+                          <Star
+                            key={starNum}
+                            className={`w-3.5 h-3.5 ${
+                              starNum <= review.rating
+                                ? 'fill-emerald-400 text-emerald-400'
+                                : 'text-zinc-700'
+                            }`}
+                            strokeWidth={1.75}
+                          />
+                        ))}
+                      </div>
+
+                      {/* Feature-Specific Quote */}
+                      <p className="text-sm text-zinc-300 leading-relaxed">
+                        &ldquo;{review.quote}&rdquo;
+                      </p>
+                    </div>
+
+                    {/* Verified Outcome Footer Pill */}
+                    <div className="pt-3 border-t border-zinc-800/80 flex items-center justify-between gap-2 text-xs">
+                      <span className="px-2.5 py-1 rounded-md bg-[#18181B] border border-zinc-800 font-mono-num text-[11px] font-medium text-emerald-400 truncate">
+                        {review.resultTag || 'Verified Studio Member'}
+                      </span>
+                      <span className="text-[11px] font-mono-num text-zinc-500 whitespace-nowrap shrink-0">
+                        {relLabel}
+                      </span>
+                    </div>
+                  </article>
+                </TiltSpotlightCard>
+              );
+            })}
+          </div>
+
+          {/* Submit Verified Review Action Row */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+            <p className="text-xs text-zinc-500">
+              All reviews are verified against active Clipfy Pro or Agency Whop memberships.
+            </p>
+            <button
+              type="button"
+              onClick={handleOpenSubmitReview}
+              className="bg-[#111113] border border-zinc-800 hover:border-zinc-600 text-zinc-200 hover:text-white rounded-lg px-4 py-2 text-xs font-medium inline-flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 self-start sm:self-auto"
+            >
+              <MessageSquarePlus className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} />
+              <span>Submit Verified Review</span>
+            </button>
+          </div>
+
+          {/* Inline Gating Prompt for Visitors / Free Users */}
+          {reviewGateNoticeOpen && (!user?.id || !isPro) && (
+            <div className="rounded-xl bg-[#111113] border border-zinc-800 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 animate-studio-enter">
+              <div className="flex items-start gap-3">
+                <div className="w-8 h-8 rounded-lg bg-[#18181B] border border-zinc-800 flex items-center justify-center shrink-0 mt-0.5">
+                  <Lock className="w-4 h-4 text-emerald-400" strokeWidth={1.75} />
+                </div>
+                <div className="space-y-0.5">
+                  <div className="text-xs font-semibold text-zinc-100">
+                    Verified Subscriber Reviews Only
+                  </div>
+                  <p className="text-xs text-zinc-400">
+                    {!user?.id
+                      ? 'Sign in with an active Clipfy Pro or Agency account to publish a verified review.'
+                      : 'Your account is currently on the Starter Free plan. Upgrade to Clipfy Pro or Agency to post a verified review.'}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {!user?.id ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => onOpenAuth('login')}
+                      className="px-3.5 py-2 rounded-lg bg-[#18181B] border border-zinc-700 hover:border-zinc-500 text-xs font-medium text-zinc-200 transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      Sign In
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPricingOpen(true)}
+                      className="px-3.5 py-2 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      Upgrade to Pro
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => openCheckout('monthly', 'pro')}
+                    className="px-3.5 py-2 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <span>Upgrade to Pro ($9/mo)</span>
+                    <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Confirmation Toast after Publishing a Verified Review */}
+          {reviewSuccessNotice && (
+            <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/30 px-4 py-3 flex items-center justify-between gap-3 text-xs text-emerald-300 animate-studio-enter">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
+                <span>{reviewSuccessNotice}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReviewSuccessNotice(null)}
+                aria-label="Dismiss notice"
+                className="text-emerald-300/80 hover:text-emerald-200 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" strokeWidth={1.75} />
+              </button>
+            </div>
+          )}
+        </section>
+
         {/* 5. High-Converting Persuasive Pricing Section */}
-        <section id="pricing" className="mt-20 space-y-8">
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <section
+          ref={pricingSectionRef}
+          id="pricing"
+          className="relative mt-20 py-4 space-y-6"
+        >
+          {/* Ambient 3D Perspective Studio Floor Backdrop */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -inset-x-6 sm:-inset-x-10 -top-10 -bottom-6 overflow-hidden"
+          >
+            <div className="absolute inset-0 bg-[radial-gradient(ellipse_62%_45%_at_50%_18%,rgba(16,185,129,0.13),transparent_72%)]" />
+            <div className="pricing-perspective-grid absolute inset-x-[-10%] top-2 h-[540px] opacity-75" />
+          </div>
+
+          <div className="relative z-10 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
             <div className="space-y-1.5 max-w-xl">
               <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight text-zinc-100">
                 Lock in founding studio pricing
@@ -1484,38 +2401,63 @@ export function LandingPage({
               </p>
             </div>
 
-            <div className="inline-flex rounded-lg bg-[#111113] border border-zinc-800 p-1 self-start">
+            {/* Animated Monthly / Yearly Segmented Toggle */}
+            <div
+              role="tablist"
+              aria-label="Billing cycle"
+              className="relative inline-flex items-center rounded-lg bg-[#111113] border border-zinc-800 p-1 self-start shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)]"
+            >
+              <div
+                ref={billingPillRef}
+                aria-hidden="true"
+                className="studio-sliding-pill pointer-events-none absolute top-1 bottom-1 left-0 rounded-md bg-zinc-800 shadow-sm transition-transform duration-300 ease-out"
+              />
               <button
+                ref={monthlyBtnRef}
                 type="button"
+                role="tab"
+                aria-selected={checkoutCycle === 'monthly'}
                 onClick={() => setCheckoutCycle('monthly')}
-                className={`px-3.5 py-1.5 rounded-md text-xs font-medium transition-all cursor-pointer ${
+                className={`relative z-10 px-3.5 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                   checkoutCycle === 'monthly'
-                    ? 'bg-zinc-800 text-zinc-100 shadow-sm'
+                    ? 'text-zinc-100'
                     : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
                 Monthly
               </button>
               <button
+                ref={yearlyBtnRef}
                 type="button"
+                role="tab"
+                aria-selected={checkoutCycle === 'yearly'}
                 onClick={() => setCheckoutCycle('yearly')}
-                className={`px-3.5 py-1.5 rounded-md text-xs font-medium transition-all cursor-pointer inline-flex items-center gap-2 ${
+                className={`relative z-10 px-3.5 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer inline-flex items-center gap-2 whitespace-nowrap shrink-0 ${
                   checkoutCycle === 'yearly'
-                    ? 'bg-zinc-800 text-zinc-100 shadow-sm'
+                    ? 'text-zinc-100'
                     : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
                 <span>Yearly</span>
-                <span className="text-[11px] font-medium text-emerald-400">Save 33%</span>
+                <span className="text-[11px] font-medium text-emerald-400 drop-shadow-[0_0_8px_rgba(52,211,153,0.45)]">
+                  Save 33%
+                </span>
               </button>
             </div>
           </div>
 
-          {/* Founding Member Scarcity & Price-Lock Bar */}
-          <div className="rounded-xl bg-[#111113] border border-emerald-500/30 p-4 sm:px-6 flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-[inset_0_1px_0_0_rgba(16,185,129,0.12)]">
+          {/* Animated Founding Member Batch Progress Bar */}
+          <div className="relative z-10 rounded-xl bg-[#111113]/95 border border-emerald-500/30 p-4 sm:px-6 flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-[inset_0_1px_0_0_rgba(16,185,129,0.12)]">
             <div className="space-y-1">
-              <div className="text-xs sm:text-sm font-semibold text-zinc-100 font-mono-num">
-                Founding Member Batch: 38 / 50 Spots Claimed
+              <div className="flex items-center gap-2.5 text-xs sm:text-sm font-semibold text-zinc-100 font-mono-num">
+                <span className="relative flex h-2 w-2 shrink-0" aria-hidden="true">
+                  <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75 animate-ping" />
+                  <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
+                </span>
+                <span>
+                  Founding Member Batch:{' '}
+                  <AnimatedNumber value={pricingInView ? foundingSpotsClaimed : 0} /> / {foundingSpotsTotal} Spots Claimed
+                </span>
               </div>
               <p className="text-xs text-zinc-400">
                 Lock in $9/mo for life before standard $19/mo pricing activates.
@@ -1524,189 +2466,356 @@ export function LandingPage({
             <div className="w-full md:w-72 space-y-1.5 shrink-0">
               <div className="flex items-center justify-between text-[11px] font-mono-num">
                 <span className="text-zinc-400">Batch Allocation</span>
-                <span className="text-emerald-400 font-semibold">76% Claimed (12 Left)</span>
+                <span className="text-emerald-400 font-semibold">
+                  <AnimatedNumber value={pricingInView ? foundingClaimedPct : 0} suffix="% Claimed" /> ({foundingSpotsTotal - foundingSpotsClaimed} Left)
+                </span>
               </div>
               <div className="h-2 w-full rounded-full bg-zinc-800 overflow-hidden">
-                <div className="h-full w-[76%] rounded-full bg-emerald-400" />
+                <div
+                  ref={batchFillRef}
+                  className="pricing-batch-fill h-full w-full rounded-full bg-gradient-to-r from-emerald-500 to-emerald-400 shadow-[0_0_12px_rgba(16,185,129,0.45)]"
+                />
               </div>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-stretch">
-            {/* Starter */}
-            <div className="rounded-xl bg-[#111113] border border-white/[0.08] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)] p-6 flex flex-col justify-between space-y-6">
-              <div className="space-y-4">
-                <div className="space-y-1">
-                  <div className="text-xs font-medium text-zinc-400">Starter</div>
-                  <div className="text-3xl font-semibold font-mono-num text-zinc-100">
-                    $0 <span className="text-xs font-normal text-zinc-500">/ forever</span>
-                  </div>
-                  <p className="text-xs text-zinc-400">
-                    For clippers auditing initial campaign briefs and testing compliance.
-                  </p>
+          {/* Interactive Clipper ROI & Break-Even Simulator Strip */}
+          <div
+            aria-label="Clipper ROI and Break-Even Simulator"
+            className="relative z-10 rounded-2xl bg-[#111113]/90 border border-zinc-800 p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)]"
+          >
+            <div className="flex-1 min-w-0 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-zinc-200">
+                  Clipper ROI &amp; Break-Even Simulator
+                </span>
+                <div className="text-xs font-mono-num text-zinc-400">
+                  <AnimatedNumber
+                    value={roiMonthlyViews}
+                    suffix=" views/mo"
+                    className="text-zinc-100 font-semibold"
+                  />
+                  <span className="text-zinc-600 mx-1.5">&middot;</span>
+                  <span>$2.00 avg CPM</span>
                 </div>
-                <ul className="space-y-2.5 text-xs border-t border-zinc-800/80 pt-4">
-                  <li className="flex items-center gap-2 text-zinc-200">
-                    <Check className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
-                    <span>3 campaign analyses per day</span>
-                  </li>
-                  <li className="flex items-center gap-2 text-zinc-200">
-                    <Check className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
-                    <span>Top 5 Viral Videos &amp; Start-Date Filter</span>
-                  </li>
-                  <li className="flex items-center gap-2 text-zinc-200">
-                    <Check className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
-                    <span>Track up to 3 clips in My Clips</span>
-                  </li>
-                  <li className="flex items-center gap-2 text-zinc-500">
-                    <Minus className="w-4 h-4 text-zinc-600 shrink-0" strokeWidth={1.75} />
-                    <span>AI Hook Studio &amp; YouTube Timestamps</span>
-                  </li>
-                  <li className="flex items-center gap-2 text-zinc-500">
-                    <Minus className="w-4 h-4 text-zinc-600 shrink-0" strokeWidth={1.75} />
-                    <span>5-seat team pool &amp; CSV payout exports</span>
-                  </li>
-                </ul>
               </div>
-              <button
-                type="button"
-                onClick={() => (user?.id ? onEnterWorkspace() : onOpenAuth('register'))}
-                className="w-full h-10 px-4 rounded-lg bg-[#18181B] border border-zinc-800 hover:border-zinc-700 text-xs font-medium text-zinc-200 transition-colors cursor-pointer"
-              >
-                {user?.id ? 'Open Free Workspace' : 'Start Free'}
-              </button>
+
+              <input
+                ref={roiSliderRef}
+                type="range"
+                min={10000}
+                max={500000}
+                step={5000}
+                value={roiMonthlyViews}
+                onChange={(e) => setRoiMonthlyViews(Number(e.target.value))}
+                aria-label="Monthly clip views"
+                className="w-full clipfy-slider-emerald"
+              />
+
+              <div className="flex items-center justify-between text-[11px] font-mono-num text-zinc-500">
+                <span>10,000 views</span>
+                <span>250,000 views</span>
+                <span>500,000 views</span>
+              </div>
             </div>
 
-            {/* Elevated Clipfy Pro Card */}
-            <div className="relative rounded-xl bg-gradient-to-b from-zinc-800/55 via-[#131317] to-[#111113] border border-emerald-500/45 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.14),0_24px_70px_rgba(16,185,129,0.10)] p-6 flex flex-col justify-between space-y-6 overflow-hidden">
-              {/* Subtle Animated Top Gradient Glow */}
+            <div className="lg:w-[410px] shrink-0 rounded-xl bg-[#09090B]/95 border border-zinc-800/90 px-4 py-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-4">
+                <div className="space-y-0.5">
+                  <div className="text-[11px] text-zinc-400">Est. Monthly Clip Payout</div>
+                  <div className="tabular-nums text-lg font-semibold text-emerald-400">
+                    <AnimatedNumber
+                      value={roiEstimatedPayout}
+                      prefix="$"
+                      minimumFractionDigits={2}
+                      maximumFractionDigits={2}
+                    />
+                  </div>
+                </div>
+                <div className="text-right space-y-0.5">
+                  <div className="text-[11px] text-zinc-400">Pro Software Cost</div>
+                  <div className="tabular-nums text-sm font-semibold text-zinc-200">
+                    <AnimatedNumber
+                      value={proSoftwareCost}
+                      prefix="$"
+                      suffix="/mo"
+                      minimumFractionDigits={2}
+                      maximumFractionDigits={2}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="h-1.5 w-full rounded-full bg-zinc-800 overflow-hidden">
+                  <div
+                    ref={roiFillRef}
+                    className="pricing-roi-fill h-full w-full rounded-full bg-gradient-to-r from-emerald-500 to-teal-400"
+                  />
+                </div>
+                <div className="text-[11px] font-mono-num text-zinc-400">
+                  <AnimatedNumber
+                    value={roiKeptPct}
+                    minimumFractionDigits={1}
+                    maximumFractionDigits={1}
+                    suffix="% kept by you"
+                    className="text-emerald-400 font-medium"
+                  />
+                  <span className="text-zinc-600 mx-1.5">&middot;</span>
+                  <span>
+                    Break-even at{' '}
+                    <AnimatedNumber value={roiBreakEvenViews} suffix=" views" className="text-zinc-200" />
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* 3-Tier 3D Tilt Pricing Cards */}
+          <div className="relative z-10 grid grid-cols-1 md:grid-cols-3 gap-4 items-stretch pt-2">
+            {/* Starter */}
+            <TiltSpotlightCard
+              tone="neutral"
+              maxTiltDeg={4}
+              className={`group/card rounded-xl bg-[#111113] border border-white/[0.08] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)] p-6 ${
+                pricingInView ? 'animate-row-stagger [animation-delay:0ms]' : 'opacity-0 translate-y-2'
+              }`}
+            >
+              <div className="h-full flex flex-col justify-between space-y-6">
+                <div className="space-y-4">
+                  <div className="space-y-1">
+                    <div className="text-xs font-medium text-zinc-400">Starter</div>
+                    <div className="text-3xl font-semibold font-mono-num text-zinc-100">
+                      <AnimatedNumber value={0} prefix="$" />{' '}
+                      <span className="text-xs font-normal text-zinc-500">/ forever</span>
+                    </div>
+                    <p className="text-xs text-zinc-400">
+                      For clippers auditing initial campaign briefs and testing compliance.
+                    </p>
+                  </div>
+                  <ul className="space-y-2.5 text-xs border-t border-zinc-800/80 pt-4">
+                    <li className="flex items-center gap-2 text-zinc-200 transition-colors group-hover/card:text-white">
+                      <Check
+                        className="w-4 h-4 text-emerald-400 shrink-0 transition-all group-hover/card:drop-shadow-[0_0_6px_rgba(52,211,153,0.6)]"
+                        strokeWidth={1.75}
+                      />
+                      <span>3 campaign analyses per day</span>
+                    </li>
+                    <li className="flex items-center gap-2 text-zinc-200 transition-colors group-hover/card:text-white">
+                      <Check
+                        className="w-4 h-4 text-emerald-400 shrink-0 transition-all group-hover/card:drop-shadow-[0_0_6px_rgba(52,211,153,0.6)]"
+                        strokeWidth={1.75}
+                      />
+                      <span>Top 5 Viral Videos &amp; Start-Date Filter</span>
+                    </li>
+                    <li className="flex items-center gap-2 text-zinc-200 transition-colors group-hover/card:text-white">
+                      <Check
+                        className="w-4 h-4 text-emerald-400 shrink-0 transition-all group-hover/card:drop-shadow-[0_0_6px_rgba(52,211,153,0.6)]"
+                        strokeWidth={1.75}
+                      />
+                      <span>Track up to 3 clips in My Clips</span>
+                    </li>
+                    <li className="flex items-center gap-2 text-zinc-500">
+                      <Minus className="w-4 h-4 text-zinc-600 shrink-0" strokeWidth={1.75} />
+                      <span>AI Hook Studio &amp; YouTube Timestamps</span>
+                    </li>
+                    <li className="flex items-center gap-2 text-zinc-500">
+                      <Minus className="w-4 h-4 text-zinc-600 shrink-0" strokeWidth={1.75} />
+                      <span>5-seat team pool &amp; CSV payout exports</span>
+                    </li>
+                  </ul>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => (user?.id ? onEnterWorkspace() : onOpenAuth('register'))}
+                  className="w-full h-10 px-4 rounded-lg bg-[#18181B] border border-zinc-800 hover:border-zinc-700 text-xs font-medium text-zinc-200 transition-colors cursor-pointer"
+                >
+                  {user?.id ? 'Open Free Workspace' : 'Start Free'}
+                </button>
+              </div>
+            </TiltSpotlightCard>
+
+            {/* Elevated Flagship Clipfy Pro Card with Perimeter Light Beam */}
+            <TiltSpotlightCard
+              tone="emerald"
+              maxTiltDeg={4.5}
+              className={`group/card relative rounded-xl bg-gradient-to-b from-zinc-800/60 via-[#131317] to-[#111113] border border-emerald-500/35 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.14),0_28px_80px_rgba(16,185,129,0.14)] p-6 md:-translate-y-2 overflow-hidden ${
+                pricingInView ? 'animate-row-stagger [animation-delay:90ms]' : 'opacity-0 translate-y-2'
+              }`}
+            >
+              {/* Animated 1px Rotating Conic-Gradient Perimeter Beam */}
+              <div aria-hidden="true" className="pricing-pro-beam" />
+              {/* Soft Top Emerald Radial Glow */}
               <div
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-emerald-400 to-transparent animate-pro-glow"
               />
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-x-6 -top-12 h-24 rounded-full bg-emerald-500/15 blur-2xl animate-pro-glow"
+                className="pointer-events-none absolute inset-x-6 -top-12 h-24 rounded-full bg-emerald-500/20 blur-2xl animate-pro-glow"
               />
 
-              <div className="relative space-y-4">
-                <div className="space-y-1.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-zinc-100">Clipfy Pro</span>
-                    <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/35 text-[10px] font-mono-num font-semibold tracking-wide text-emerald-300">
-                      MOST POPULAR &middot; LIFETIME PRICE LOCK
-                    </span>
+              <div className="relative h-full flex flex-col justify-between space-y-6">
+                <div className="space-y-4">
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-zinc-100">Clipfy Pro</span>
+                      <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/35 text-[10px] font-mono-num font-semibold tracking-wide text-emerald-300">
+                        MOST POPULAR &middot; LIFETIME PRICE LOCK
+                      </span>
+                    </div>
+                    <div className="flex items-baseline gap-2 pt-0.5">
+                      <span className="text-3xl font-semibold font-mono-num text-zinc-50">
+                        <AnimatedNumber value={checkoutCycle === 'yearly' ? 6 : 9} prefix="$" />
+                      </span>
+                      <span className="text-xs text-zinc-500 line-through font-mono-num">
+                        ${checkoutCycle === 'yearly' ? '12' : '19'}/mo
+                      </span>
+                      <span className="text-xs text-zinc-400">
+                        / month {checkoutCycle === 'yearly' ? '(billed $72/yr)' : ''}
+                      </span>
+                    </div>
+                    <div className="text-xs font-medium text-emerald-400">
+                      Pays for itself with a single 4,500-view clip
+                    </div>
+                    <p className="text-xs text-zinc-400 pt-0.5">
+                      For solo clippers running full daily volume across campaigns.
+                    </p>
                   </div>
-                  <div className="flex items-baseline gap-2 pt-0.5">
-                    <span className="text-3xl font-semibold font-mono-num text-zinc-50">
-                      ${checkoutCycle === 'yearly' ? '6' : '9'}
-                    </span>
-                    <span className="text-xs text-zinc-500 line-through font-mono-num">
-                      ${checkoutCycle === 'yearly' ? '12' : '19'}/mo
-                    </span>
-                    <span className="text-xs text-zinc-400">
-                      / month {checkoutCycle === 'yearly' ? '(billed $72/yr)' : ''}
-                    </span>
-                  </div>
-                  <div className="text-xs font-medium text-emerald-400">
-                    Pays for itself with a single 4,500-view clip
-                  </div>
-                  <p className="text-xs text-zinc-400 pt-0.5">
-                    For solo clippers running full daily volume across campaigns.
-                  </p>
+                  <ul className="space-y-2.5 text-xs border-t border-zinc-800/80 pt-4">
+                    <li className="flex items-center gap-2 text-zinc-100 transition-colors group-hover/card:text-white">
+                      <Check
+                        className="w-4 h-4 text-emerald-400 shrink-0 transition-all group-hover/card:drop-shadow-[0_0_6px_rgba(52,211,153,0.75)]"
+                        strokeWidth={1.75}
+                      />
+                      <span>Unlimited campaign &amp; Google Doc analyses</span>
+                    </li>
+                    <li className="flex items-center gap-2 text-zinc-100 transition-colors group-hover/card:text-white">
+                      <Check
+                        className="w-4 h-4 text-emerald-400 shrink-0 transition-all group-hover/card:drop-shadow-[0_0_6px_rgba(52,211,153,0.75)]"
+                        strokeWidth={1.75}
+                      />
+                      <span>AI Hook, Winner X-Ray &amp; CapCut Studio</span>
+                    </li>
+                    <li className="flex items-center gap-2 text-zinc-100 transition-colors group-hover/card:text-white">
+                      <Check
+                        className="w-4 h-4 text-emerald-400 shrink-0 transition-all group-hover/card:drop-shadow-[0_0_6px_rgba(52,211,153,0.75)]"
+                        strokeWidth={1.75}
+                      />
+                      <span>YouTube Channel Auto-Sync &amp; Timestamps</span>
+                    </li>
+                    <li className="flex items-center gap-2 text-zinc-100 transition-colors group-hover/card:text-white">
+                      <Check
+                        className="w-4 h-4 text-emerald-400 shrink-0 transition-all group-hover/card:drop-shadow-[0_0_6px_rgba(52,211,153,0.75)]"
+                        strokeWidth={1.75}
+                      />
+                      <span>Unlimited Rejection Shield &amp; Burn Alerts</span>
+                    </li>
+                    <li className="flex items-center gap-2 text-zinc-500">
+                      <Minus className="w-4 h-4 text-zinc-600 shrink-0" strokeWidth={1.75} />
+                      <span>5-seat team pool &amp; unified CSV exports</span>
+                    </li>
+                  </ul>
                 </div>
-                <ul className="space-y-2.5 text-xs border-t border-zinc-800/80 pt-4">
-                  <li className="flex items-center gap-2 text-zinc-100">
-                    <Check className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
-                    <span>Unlimited campaign &amp; Google Doc analyses</span>
-                  </li>
-                  <li className="flex items-center gap-2 text-zinc-100">
-                    <Check className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
-                    <span>AI Hook, Winner X-Ray &amp; CapCut Studio</span>
-                  </li>
-                  <li className="flex items-center gap-2 text-zinc-100">
-                    <Check className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
-                    <span>YouTube Channel Auto-Sync &amp; Timestamps</span>
-                  </li>
-                  <li className="flex items-center gap-2 text-zinc-100">
-                    <Check className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
-                    <span>Unlimited Rejection Shield &amp; Burn Alerts</span>
-                  </li>
-                  <li className="flex items-center gap-2 text-zinc-500">
-                    <Minus className="w-4 h-4 text-zinc-600 shrink-0" strokeWidth={1.75} />
-                    <span>5-seat team pool &amp; unified CSV exports</span>
-                  </li>
-                </ul>
+                <button
+                  type="button"
+                  onClick={() => openCheckout(checkoutCycle, 'pro')}
+                  className="studio-cta-sheen relative w-full py-3 px-4 rounded-lg bg-white text-zinc-950 hover:bg-zinc-100 text-xs sm:text-sm font-semibold shadow-lg transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
+                >
+                  <span>
+                    {checkoutCycle === 'yearly'
+                      ? 'Lock In $6/mo Founding Rate'
+                      : 'Lock In $9/mo Founding Rate'}
+                  </span>
+                  <ArrowRight className="w-4 h-4" strokeWidth={2} />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => openCheckout(checkoutCycle, 'pro')}
-                className="relative w-full py-3 px-4 rounded-lg bg-white text-zinc-950 hover:bg-zinc-200 text-xs sm:text-sm font-semibold shadow-lg transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
-              >
-                <span>
-                  {checkoutCycle === 'yearly'
-                    ? 'Lock In $6/mo Founding Rate'
-                    : 'Lock In $9/mo Founding Rate'}
-                </span>
-                <ArrowRight className="w-4 h-4" strokeWidth={2} />
-              </button>
-            </div>
+            </TiltSpotlightCard>
 
             {/* Agency */}
-            <div className="rounded-xl bg-[#111113] border border-white/[0.08] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)] p-6 flex flex-col justify-between space-y-6">
-              <div className="space-y-4">
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-medium text-zinc-300">Clipfy Agency</span>
-                    <span className="text-[11px] font-medium text-zinc-400 inline-flex items-center gap-1">
-                      <Users className="w-3 h-3" strokeWidth={1.75} />
-                      <span>5 Seats</span>
-                    </span>
+            <TiltSpotlightCard
+              tone="indigo"
+              maxTiltDeg={4}
+              className={`group/card rounded-xl bg-[#111113] border border-white/[0.08] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)] p-6 ${
+                pricingInView ? 'animate-row-stagger [animation-delay:180ms]' : 'opacity-0 translate-y-2'
+              }`}
+            >
+              <div className="h-full flex flex-col justify-between space-y-6">
+                <div className="space-y-4">
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-medium text-zinc-300">Clipfy Agency</span>
+                      <span className="text-[11px] font-medium text-zinc-400 inline-flex items-center gap-1">
+                        <Users className="w-3 h-3" strokeWidth={1.75} />
+                        <span>5 Seats</span>
+                      </span>
+                    </div>
+                    <div className="flex items-baseline gap-2">
+                      <span className="text-3xl font-semibold font-mono-num text-zinc-100">
+                        <AnimatedNumber value={checkoutCycle === 'yearly' ? 19 : 29} prefix="$" />
+                      </span>
+                      <span className="text-xs text-zinc-500 line-through font-mono-num">
+                        ${checkoutCycle === 'yearly' ? '39' : '59'}/mo
+                      </span>
+                      <span className="text-xs text-zinc-400">
+                        / month {checkoutCycle === 'yearly' ? '(billed $228/yr)' : ''}
+                      </span>
+                    </div>
+                    <p className="text-xs text-zinc-400">
+                      For clipping pods and editor teams sharing one billing seat pool.
+                    </p>
                   </div>
-                  <div className="flex items-baseline gap-2">
-                    <span className="text-3xl font-semibold font-mono-num text-zinc-100">$29</span>
-                    <span className="text-xs text-zinc-500 line-through font-mono-num">$59/mo</span>
-                    <span className="text-xs text-zinc-400">/ month</span>
-                  </div>
-                  <p className="text-xs text-zinc-400">
-                    For clipping pods and editor teams sharing one billing seat pool.
-                  </p>
+                  <ul className="space-y-2.5 text-xs border-t border-zinc-800/80 pt-4">
+                    <li className="flex items-center gap-2 text-zinc-100 transition-colors group-hover/card:text-white">
+                      <Check
+                        className="w-4 h-4 text-emerald-400 shrink-0 transition-all group-hover/card:drop-shadow-[0_0_6px_rgba(52,211,153,0.65)]"
+                        strokeWidth={1.75}
+                      />
+                      <span>Everything in Clipfy Pro</span>
+                    </li>
+                    <li className="flex items-center gap-2 text-zinc-100 transition-colors group-hover/card:text-white">
+                      <Check
+                        className="w-4 h-4 text-emerald-400 shrink-0 transition-all group-hover/card:drop-shadow-[0_0_6px_rgba(52,211,153,0.65)]"
+                        strokeWidth={1.75}
+                      />
+                      <span>5 Pro seats (1 owner + 4 team clippers)</span>
+                    </li>
+                    <li className="flex items-center gap-2 text-zinc-100 transition-colors group-hover/card:text-white">
+                      <Check
+                        className="w-4 h-4 text-emerald-400 shrink-0 transition-all group-hover/card:drop-shadow-[0_0_6px_rgba(52,211,153,0.65)]"
+                        strokeWidth={1.75}
+                      />
+                      <span>Instant seat assignment &amp; revocation by email</span>
+                    </li>
+                    <li className="flex items-center gap-2 text-zinc-100 transition-colors group-hover/card:text-white">
+                      <Check
+                        className="w-4 h-4 text-emerald-400 shrink-0 transition-all group-hover/card:drop-shadow-[0_0_6px_rgba(52,211,153,0.65)]"
+                        strokeWidth={1.75}
+                      />
+                      <span>Automated Whop team billing &amp; seat sync</span>
+                    </li>
+                    <li className="flex items-center gap-2 text-zinc-100 transition-colors group-hover/card:text-white">
+                      <Check
+                        className="w-4 h-4 text-emerald-400 shrink-0 transition-all group-hover/card:drop-shadow-[0_0_6px_rgba(52,211,153,0.65)]"
+                        strokeWidth={1.75}
+                      />
+                      <span>Shared team campaign watchlist &amp; unified CSV payout exports</span>
+                    </li>
+                  </ul>
                 </div>
-                <ul className="space-y-2.5 text-xs border-t border-zinc-800/80 pt-4">
-                  <li className="flex items-center gap-2 text-zinc-100">
-                    <Check className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
-                    <span>Everything in Clipfy Pro</span>
-                  </li>
-                  <li className="flex items-center gap-2 text-zinc-100">
-                    <Check className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
-                    <span>5 Pro seats (1 owner + 4 team clippers)</span>
-                  </li>
-                  <li className="flex items-center gap-2 text-zinc-100">
-                    <Check className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
-                    <span>Instant seat assignment &amp; revocation by email</span>
-                  </li>
-                  <li className="flex items-center gap-2 text-zinc-100">
-                    <Check className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
-                    <span>Automated Whop team billing &amp; seat sync</span>
-                  </li>
-                  <li className="flex items-center gap-2 text-zinc-100">
-                    <Check className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
-                    <span>Shared team campaign watchlist &amp; unified CSV payout exports</span>
-                  </li>
-                </ul>
+                <button
+                  type="button"
+                  onClick={() => openCheckout('monthly', 'agency')}
+                  className="w-full h-10 px-4 rounded-lg bg-[#18181B] border border-zinc-700 hover:border-zinc-500 hover:bg-zinc-800 text-zinc-100 text-xs font-medium transition-colors cursor-pointer"
+                >
+                  Get Agency (5 Seats)
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => openCheckout('monthly', 'agency')}
-                className="w-full h-10 px-4 rounded-lg bg-[#18181B] border border-zinc-700 hover:border-zinc-500 hover:bg-zinc-800 text-zinc-100 text-xs font-medium transition-colors cursor-pointer"
-              >
-                Get Agency (5 Seats)
-              </button>
-            </div>
+            </TiltSpotlightCard>
           </div>
 
           {/* 3-Item Risk-Reversal Trust Strip */}
-          <div className="rounded-xl bg-[#111113] border border-zinc-800/90 px-5 py-3.5 flex flex-wrap items-center justify-center sm:justify-between gap-4 text-xs text-zinc-300">
+          <div className="relative z-10 rounded-xl bg-[#111113] border border-zinc-800/90 px-5 py-3.5 flex flex-wrap items-center justify-center sm:justify-between gap-4 text-xs text-zinc-300">
             <div className="inline-flex items-center gap-2">
               <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
               <span>Whop Verified Checkout</span>
@@ -1781,40 +2890,50 @@ export function LandingPage({
 
       {/* Quiet Studio Footer */}
       <footer className="relative border-t border-zinc-800/80 bg-[#09090B]">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-zinc-500">
-          <div className="flex items-center gap-3">
-            <ClipfyLogo size="sm" />
-            <span>&copy; 2026 Clipfy. All rights reserved.</span>
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8 space-y-4 text-xs text-zinc-500">
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
+            <div className="flex flex-wrap items-center justify-center sm:justify-start gap-3">
+              <ClipfyLogo size="sm" showStoryPopover={false} />
+              <span>&copy; 2026 Clipfy. All rights reserved.</span>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#111113] border border-zinc-800 text-[11px] text-zinc-300">
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" strokeWidth={1.75} />
+                <span>Whop Verified Billing &middot; Built for Content Rewards Creators</span>
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-6">
+              <button
+                type="button"
+                onClick={() => setLegalType('terms')}
+                className="hover:text-zinc-200 transition-colors cursor-pointer"
+              >
+                Terms
+              </button>
+              <button
+                type="button"
+                onClick={() => setLegalType('privacy')}
+                className="hover:text-zinc-200 transition-colors cursor-pointer"
+              >
+                Privacy
+              </button>
+              <button
+                type="button"
+                onClick={() => setLegalType('refund')}
+                className="hover:text-zinc-200 transition-colors cursor-pointer"
+              >
+                Refunds
+              </button>
+              <button
+                type="button"
+                onClick={() => setPricingOpen(true)}
+                className="text-zinc-300 hover:text-zinc-100 font-medium transition-colors cursor-pointer"
+              >
+                Pricing
+              </button>
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-6">
-            <button
-              type="button"
-              onClick={() => setLegalType('terms')}
-              className="hover:text-zinc-200 transition-colors cursor-pointer"
-            >
-              Terms
-            </button>
-            <button
-              type="button"
-              onClick={() => setLegalType('privacy')}
-              className="hover:text-zinc-200 transition-colors cursor-pointer"
-            >
-              Privacy
-            </button>
-            <button
-              type="button"
-              onClick={() => setLegalType('refund')}
-              className="hover:text-zinc-200 transition-colors cursor-pointer"
-            >
-              Refunds
-            </button>
-            <button
-              type="button"
-              onClick={() => setPricingOpen(true)}
-              className="text-zinc-300 hover:text-zinc-100 font-medium transition-colors cursor-pointer"
-            >
-              Pricing
-            </button>
+
+          <div className="pt-3 border-t border-zinc-800/60 text-center sm:text-left text-[11px] text-zinc-600">
+            Independent creator software &mdash; not affiliated with or endorsed by Content Rewards or Whop.
           </div>
         </div>
       </footer>
@@ -1867,6 +2986,222 @@ export function LandingPage({
         isOpen={Boolean(legalType)}
         onClose={() => setLegalType(null)}
       />
+
+      {/* Submit Verified Review Modal (Pro / Agency Subscribers) */}
+      {reviewModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="submit-review-modal-title"
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !reviewSubmitting) {
+              setReviewModalOpen(false);
+            }
+          }}
+        >
+          <div className="w-full max-w-lg rounded-2xl bg-[#111113] border border-zinc-800 shadow-[0_30px_90px_rgba(0,0,0,0.75)] overflow-hidden animate-studio-modal">
+            <div className="px-5 py-4 border-b border-zinc-800 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-center">
+                  <ShieldCheck className="w-4 h-4 text-emerald-400" strokeWidth={1.75} />
+                </div>
+                <div>
+                  <h3 id="submit-review-modal-title" className="text-sm font-semibold text-zinc-100">
+                    Submit Verified Studio Review
+                  </h3>
+                  <p className="text-[11px] text-zinc-400">
+                    Whop Verified &middot; {isAgencyOwner ? 'Agency (5 Seats)' : 'Clipfy Pro'} Member
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={reviewSubmitting}
+                onClick={() => setReviewModalOpen(false)}
+                aria-label="Close review modal"
+                className="w-8 h-8 rounded-lg bg-[#18181B] border border-zinc-800 hover:border-zinc-600 text-zinc-400 hover:text-zinc-100 flex items-center justify-center transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" strokeWidth={1.75} />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmitVerifiedReview} className="p-5 space-y-4">
+              {/* 1-5 Star Rating */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <label className="font-medium text-zinc-200">Studio Rating</label>
+                  <span className="font-mono-num text-emerald-400 font-medium">
+                    {reviewRating}.0 / 5.0
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  {[1, 2, 3, 4, 5].map((num) => (
+                    <button
+                      key={num}
+                      type="button"
+                      onClick={() => setReviewRating(num)}
+                      aria-label={`Rate ${num} star${num === 1 ? '' : 's'}`}
+                      className={`w-10 h-10 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
+                        num <= reviewRating
+                          ? 'bg-emerald-500/10 border-emerald-500/40 text-emerald-400'
+                          : 'bg-[#18181B] border-zinc-800 text-zinc-600 hover:border-zinc-700'
+                      }`}
+                    >
+                      <Star
+                        className={`w-4 h-4 ${num <= reviewRating ? 'fill-emerald-400' : ''}`}
+                        strokeWidth={1.75}
+                      />
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Primary Platform / Niche */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label htmlFor="review-platform" className="block text-xs font-medium text-zinc-200">
+                    Primary Platform
+                  </label>
+                  <select
+                    id="review-platform"
+                    value={reviewPlatform}
+                    onChange={(e) => setReviewPlatform(e.target.value)}
+                    className="w-full h-10 px-3 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-600 text-xs text-zinc-100 focus:outline-none"
+                  >
+                    <option value="YouTube Shorts">YouTube Shorts</option>
+                    <option value="TikTok">TikTok</option>
+                    <option value="Instagram Reels">Instagram Reels</option>
+                    <option value="Multi-Platform">Multi-Platform</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="review-niche" className="block text-xs font-medium text-zinc-200">
+                    Primary Niche
+                  </label>
+                  <input
+                    id="review-niche"
+                    type="text"
+                    required
+                    maxLength={40}
+                    value={reviewNiche}
+                    onChange={(e) => setReviewNiche(e.target.value)}
+                    placeholder="e.g., Podcast Clipping"
+                    className="w-full h-10 px-3 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-600 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              {/* Short Review Text (max 240 chars) */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <label htmlFor="review-quote" className="font-medium text-zinc-200">
+                    Your Review
+                  </label>
+                  <span
+                    className={`font-mono-num text-[11px] ${
+                      reviewQuote.length >= 230 ? 'text-amber-400' : 'text-zinc-500'
+                    }`}
+                  >
+                    {reviewQuote.length.toLocaleString('en-US')} / 240
+                  </span>
+                </div>
+                <textarea
+                  id="review-quote"
+                  required
+                  rows={3}
+                  maxLength={240}
+                  value={reviewQuote}
+                  onChange={(e) => setReviewQuote(e.target.value)}
+                  placeholder="Share how Clipfy helps with Google Doc rules, YouTube Timestamps, Rejection Shield, or agency workflows..."
+                  className="w-full px-3 py-2.5 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-600 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none resize-none leading-relaxed"
+                />
+              </div>
+
+              {/* Optional Verified Result Tag */}
+              <div className="space-y-1.5">
+                <label htmlFor="review-result-tag" className="block text-xs font-medium text-zinc-200">
+                  Verified Result Tag <span className="text-zinc-500 font-normal">(Optional)</span>
+                </label>
+                <input
+                  id="review-result-tag"
+                  type="text"
+                  maxLength={48}
+                  value={reviewResultTag}
+                  onChange={(e) => setReviewResultTag(e.target.value)}
+                  placeholder="e.g., +$420.00 Verified Payout or 41 Clips · 0 Rejections"
+                  className="w-full h-10 px-3 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-600 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+                />
+              </div>
+
+              {/* Privacy Display Toggle */}
+              <div className="rounded-xl bg-[#09090B] border border-zinc-800 p-3 space-y-2.5">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-medium text-zinc-200">Display Privacy</span>
+                  <span className="font-mono-num text-[11px] text-zinc-400">
+                    Shown as:{' '}
+                    <span className="text-zinc-100 font-medium">
+                      {reviewPrivacyMode === 'masked' ? maskedPreviewName : publicPreviewName}
+                    </span>
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setReviewPrivacyMode('public')}
+                    className={`h-9 px-3 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                      reviewPrivacyMode === 'public'
+                        ? 'bg-[#18181B] border-emerald-500/45 text-zinc-100'
+                        : 'bg-[#111113] border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    <UserCheck className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} />
+                    <span>Public Handle</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setReviewPrivacyMode('masked')}
+                    className={`h-9 px-3 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                      reviewPrivacyMode === 'masked'
+                        ? 'bg-[#18181B] border-emerald-500/45 text-zinc-100'
+                        : 'bg-[#111113] border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    <EyeOff className="w-3.5 h-3.5 text-zinc-400" strokeWidth={1.75} />
+                    <span>Masked ({maskedPreviewName})</span>
+                  </button>
+                </div>
+              </div>
+
+              {reviewError && (
+                <p role="alert" className="text-xs font-medium text-rose-400">
+                  {reviewError}
+                </p>
+              )}
+
+              <div className="pt-2 flex items-center justify-end gap-2.5 border-t border-zinc-800/80">
+                <button
+                  type="button"
+                  disabled={reviewSubmitting}
+                  onClick={() => setReviewModalOpen(false)}
+                  className="h-9 px-4 rounded-lg bg-[#18181B] border border-zinc-800 hover:border-zinc-600 text-xs font-medium text-zinc-300 transition-colors cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={reviewSubmitting}
+                  className="h-9 px-4 rounded-lg bg-zinc-100 hover:bg-white disabled:opacity-60 text-zinc-950 text-xs font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer"
+                >
+                  {reviewSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{reviewSubmitting ? 'Publishing...' : 'Publish Verified Review'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

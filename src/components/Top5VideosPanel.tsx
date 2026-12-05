@@ -49,7 +49,7 @@ const SORT_OPTIONS: {
 ];
 
 function formatExactViews(views: number): string {
-  return Math.max(0, Math.round(views)).toLocaleString();
+  return Math.max(0, Math.round(views)).toLocaleString('en-US');
 }
 
 function formatPublishDate(iso: string): string {
@@ -192,7 +192,7 @@ export function Top5VideosPanel({
       aria-labelledby="top-5-videos-heading"
       className="rounded-xl studio-card p-5 sm:p-6 space-y-5"
     >
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-zinc-800/80">
+      <div className="pb-4 border-b border-zinc-800/80">
         <div className="space-y-1">
           <div className="flex items-center gap-2">
             <Trophy className="w-4 h-4 text-amber-400" strokeWidth={1.75} />
@@ -210,36 +210,6 @@ export function Top5VideosPanel({
               : ''}
             .
           </p>
-        </div>
-
-        {/* Platform Coverage Summary */}
-        <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono-num text-zinc-400">
-          {(campaign.platformStats || []).map((stat) => {
-            const isQuotaLimit =
-              Boolean(stat.quotaLimited) ||
-              stat.fallbackReason === 'Quota Limit' ||
-              (stat.errorMessage
-                ? RAW_BILLING_ERROR_RE.test(stat.errorMessage)
-                : false);
-            return (
-              <span
-                key={stat.platform}
-                className="px-2.5 py-1 rounded-md bg-[#09090B] border border-zinc-800/80 inline-flex items-center gap-1.5"
-              >
-                <span className="font-medium text-zinc-200">
-                  {stat.platform}
-                </span>
-                <span className="text-zinc-500">
-                  {stat.status === 'done'
-                    ? `${stat.matchedTagsDateCount}/${stat.foundCount}`
-                    : stat.status}
-                </span>
-                {isQuotaLimit && (
-                  <span className="text-amber-400 font-medium">&middot; Quota Limit</span>
-                )}
-              </span>
-            );
-          })}
         </div>
       </div>
 
@@ -401,7 +371,7 @@ export function Top5VideosPanel({
                     </div>
                     <div className="flex items-center md:justify-end gap-1 text-[11px] font-mono-num text-zinc-400">
                       <Zap className="w-3 h-3 text-amber-400" strokeWidth={1.75} />
-                      <span>{viewsPerDay.toLocaleString()} views/day</span>
+                      <span>{Number(viewsPerDay).toLocaleString('en-US')} views/day</span>
                     </div>
                   </div>
 

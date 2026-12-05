@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import type { PublicUser } from '../../shared/types';
 import { api, setAuthToken } from '../lib/api';
+import { ClipfyLogo } from './BrandMark';
 
 interface AuthScreenProps {
   initialError?: string | null;
@@ -119,13 +120,16 @@ export function AuthScreen({
       className="animate-studio-modal w-full max-w-md rounded-xl bg-[#111113] border border-white/[0.08] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06),0_28px_80px_rgba(0,0,0,0.85)] p-6 sm:p-7 space-y-5"
     >
       <div className="flex items-start justify-between gap-4">
-        <div className="space-y-1">
-          <h2 className="text-lg font-semibold tracking-tight text-zinc-100">
-            {mode === 'register' ? 'Create your Clipfy account' : 'Sign in to Clipfy'}
-          </h2>
-          <p className="text-xs text-zinc-400">
-            Extract campaign rules and inspect the Top 5 matching clips.
-          </p>
+        <div className="space-y-3">
+          <ClipfyLogo size="md" showStoryPopover={false} />
+          <div className="space-y-1">
+            <h2 className="text-lg font-semibold tracking-tight text-zinc-100">
+              {mode === 'register' ? 'Create your Clipfy account' : 'Sign in to Clipfy'}
+            </h2>
+            <p className="text-xs text-zinc-400">
+              Extract campaign rules and inspect the Top 5 matching clips.
+            </p>
+          </div>
         </div>
 
         {onClose && (
@@ -143,7 +147,7 @@ export function AuthScreen({
       {pendingCampaignUrl && (
         <div className="p-3 rounded-lg bg-[#09090B] border border-zinc-800 text-xs space-y-1">
           <div className="flex items-center gap-1.5 font-medium text-zinc-200">
-            <Link2 className="w-3.5 h-3.5 text-indigo-400 shrink-0" strokeWidth={1.75} />
+            <Link2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" strokeWidth={1.75} />
             <span>Campaign queued for analysis</span>
           </div>
           <div className="font-code text-[11px] truncate text-zinc-400">

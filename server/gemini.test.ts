@@ -266,3 +266,67 @@ test('applyUniversalVideoGate enforces publishedAt >= startDate and strictMatchT
   assert.equal(gated.kpis.bestVideoViews, 420_000);
   assert.equal(gated.kpis.viewsToBeat5th, 92_000);
 });
+
+test('applyUniversalVideoGate excludes official brand handle and domain-slug accounts from Top 5 and Top-5 Entry Bar', () => {
+  const gated = applyUniversalVideoGate({
+    candidates: [
+      {
+        id: 'brand_official_1',
+        campaignId: 'c_apex',
+        platform: 'TikTok',
+        authorHandle: '@apexhabitsapp',
+        channelName: 'apexhabits.app',
+        videoUrl: 'https://www.tiktok.com/@apexhabitsapp/video/7445000000001',
+        title: 'ApexHabits official launch demo',
+        description: 'Official ApexHabits app overview #useapexhabits #apexhabits',
+        tags: ['#useapexhabits', '#apexhabits'],
+        caption: 'Official ApexHabits app overview #useapexhabits #apexhabits',
+        hashtags: ['#useapexhabits', '#apexhabits'],
+        publishedAt: '2026-12-02T10:00:00Z',
+        views: 1_500_000,
+        likes: 90_000,
+        comments: 1_200,
+      },
+      {
+        id: 'clipper_third_party_1',
+        campaignId: 'c_apex',
+        platform: 'TikTok',
+        authorHandle: '@productivity_clips',
+        channelName: 'Productivity Clips',
+        videoUrl: 'https://www.tiktok.com/@productivity_clips/video/7445000000002',
+        title: '3 daily habits that stuck with ApexHabits',
+        description: 'Built my routine with #useapexhabits #apexhabits',
+        tags: ['#useapexhabits', '#apexhabits'],
+        caption: '3 daily habits that stuck with ApexHabits #useapexhabits #apexhabits',
+        hashtags: ['#useapexhabits', '#apexhabits'],
+        publishedAt: '2026-12-03T10:00:00Z',
+        views: 84_000,
+        likes: 3_100,
+        comments: 65,
+      },
+    ],
+    startDate: '2026-12-01',
+    strictMatchTerms: ['ApexHabits', '#useapexhabits', '#apexhabits'],
+    rules: {
+      aiBanned: false,
+      aiBanReasons: [],
+      mandatoryHashtags: ['#useapexhabits'],
+      requiredPhrases: [],
+      requiredHandles: ['@apexhabitsapp'],
+      requiredBioUrls: [{ url: 'https://apexhabits.app', source: 'Campaign page' }],
+      contentRules: [],
+      prohibitedContent: [],
+      otherRequirements: [],
+    },
+    campaignContext: {
+      title: 'ApexHabits UGC',
+      summary: 'Clip UGC reactions for apexhabits.app',
+    },
+  });
+
+  assert.equal(gated.videos.length, 1);
+  assert.equal(gated.videos[0].id, 'clipper_third_party_1');
+  assert.equal(gated.kpis.bestVideoViews, 84_000);
+  assert.equal(gated.kpis.viewsToBeat5th, 84_000);
+});
+

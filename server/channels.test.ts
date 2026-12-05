@@ -135,6 +135,24 @@ test('checkChannelBioCompliance verifies required campaign bio URLs', () => {
     })
   );
   assert.equal(noneRequired.status, 'not_required');
+
+  const multiUrlCampaign = makeSampleCampaign({
+    rules: {
+      ...makeSampleCampaign().rules,
+      requiredBioUrls: [
+        { url: 'https://apps.apple.com/app/apexhabits/id123', source: 'Campaign page' },
+        { url: 'https://www.tiktok.com/@apexhabitsapp', source: 'Campaign page' },
+        { url: 'https://www.apexhabits.app/', source: 'Campaign page' },
+      ],
+    },
+  });
+  const primaryOnlyCompliant = checkChannelBioCompliance(
+    'Habit clips daily — try apexhabits.app',
+    multiUrlCampaign
+  );
+  assert.equal(primaryOnlyCompliant.status, 'compliant');
+  assert.deepEqual(primaryOnlyCompliant.requiredUrls, ['https://www.apexhabits.app/']);
+  assert.deepEqual(primaryOnlyCompliant.missingUrls, []);
 });
 
 test('extractMandatoryCaptionTokens and enforceRequiredTokensOnCaption strip emojis and enforce tokens', () => {

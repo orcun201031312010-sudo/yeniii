@@ -32,6 +32,7 @@ import { api, getAuthToken, setAuthToken, type TrackerPayload } from './lib/api'
 import { AdminAccessModal } from './components/AdminAccessModal';
 import { AdminPanelModal } from './components/AdminPanelModal';
 import { AuthScreen } from './components/AuthScreen';
+import { SliceOnboardingModal } from './components/SliceOnboardingModal';
 import { CampaignRadarTab } from './components/CampaignRadarTab';
 import { CampaignRulesPanel } from './components/CampaignRulesPanel';
 import { ConnectedChannelsTab } from './components/ConnectedChannelsTab';
@@ -54,6 +55,10 @@ import { CommandPalette } from './components/CommandPalette';
 import { CookieConsent } from './components/CookieConsent';
 import { SupportWidget } from './components/SupportWidget';
 import { ToastProvider, useToast } from './components/ui/ToastStack';
+import { AnimatedNumber, TiltSpotlightCard } from './components/MotionPrimitives';
+import { PublicBriefView } from './components/PublicBriefView';
+import { SliceCopilotDock } from './components/SliceCopilotDock';
+import { playScanComplete } from './utils/studioSound';
 
 type WorkspaceTab =
   | 'brief'
@@ -155,6 +160,11 @@ function ClipfyWorkspace() {
     'login'
   );
   const [pendingHeroUrl, setPendingHeroUrl] = useState<string | null>(null);
+  const [briefToken, setBriefToken] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const raw = new URLSearchParams(window.location.search).get('brief');
+    return raw && raw.trim() ? raw.trim() : null;
+  });
 
   const loadWorkspaceData = useCallback(async () => {
     try {
@@ -339,7 +349,11 @@ function ClipfyWorkspace() {
       setAnalyzing(true);
       try {
         const res = await api.analyzeCampaign(targetUrl, false);
+        if (res?.user?.id) {
+          setUser(res.user);
+        }
         if (res?.campaign?.id) {
+          playScanComplete();
           setCampaigns((prev) => {
             const exists = prev.some((c) => c.id === res.campaign.id);
             return exists
@@ -630,6 +644,27 @@ function ClipfyWorkspace() {
     }
   }
 
+  const handleTrackerUpdated = useCallback((payload: TrackerPayload) => {
+    setTrackerPayload(payload);
+  }, []);
+
+  const handleBatchCampaignsAnalyzed = useCallback((scanned: Campaign[]) => {
+    if (!Array.isArray(scanned) || scanned.length === 0) return;
+    setCampaigns((prev) => {
+      const byId = new Map(prev.map((c) => [c.id, c]));
+      for (const camp of scanned) {
+        if (camp?.id) {
+          byId.set(camp.id, camp);
+        }
+      }
+      return Array.from(byId.values()).sort((a, b) => {
+        const pinDiff = (b.isPinned ? 1 : 0) - (a.isPinned ? 1 : 0);
+        if (pinDiff !== 0) return pinDiff;
+        return Date.parse(b.updatedAt || '') - Date.parse(a.updatedAt || '');
+      });
+    });
+  }, []);
+
   function handleSignOut() {
     setAuthToken(null);
     setAuthError(null);
@@ -664,6 +699,42 @@ function ClipfyWorkspace() {
     );
   }
 
+  if (briefToken) {
+    const clearBriefQueryParam = () => {
+      try {
+        const nextUrl = new URL(window.location.href);
+        nextUrl.searchParams.delete('brief');
+        window.history.replaceState({}, '', `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`);
+      } catch {
+        // Ignore history state issues
+      }
+      setBriefToken(null);
+    };
+
+    return (
+      <PublicBriefView
+        token={briefToken}
+        onOpenLanding={() => {
+          clearBriefQueryParam();
+          setViewingLanding(true);
+        }}
+        onRunFullAudit={(targetUrl) => {
+          clearBriefQueryParam();
+          setCampaignUrl(targetUrl);
+          if (user?.id) {
+            setViewingLanding(false);
+            void analyzeCampaignUrl(targetUrl);
+          } else {
+            setPendingHeroUrl(targetUrl);
+            setAuthModalMode('register');
+            setAuthModalOpen(true);
+            setViewingLanding(true);
+          }
+        }}
+      />
+    );
+  }
+
   if (!user?.id || viewingLanding) {
     return (
       <>
@@ -692,10 +763,8 @@ function ClipfyWorkspace() {
         />
 
         {authModalOpen && !user?.id && (
-          <AuthScreen
-            isModal
+          <SliceOnboardingModal
             initialMode={authModalMode}
-            initialError={authError}
             pendingCampaignUrl={pendingHeroUrl}
             onClose={() => setAuthModalOpen(false)}
             onAuthenticated={(u) => {
@@ -708,6 +777,7 @@ function ClipfyWorkspace() {
             }}
           />
         )}
+        <CookieConsent />
       </>
     );
   }
@@ -780,7 +850,7 @@ function ClipfyWorkspace() {
       {!isPro && (
         <div className="relative bg-[#111113] border-b border-zinc-800/80 px-4 py-2 text-xs text-zinc-300 flex flex-wrap items-center justify-center gap-3 z-30">
           <div className="inline-flex items-center gap-2">
-            <Sparkles className="w-3.5 h-3.5 text-indigo-400 shrink-0" strokeWidth={1.75} />
+            <Sparkles className="w-3.5 h-3.5 text-emerald-400 shrink-0" strokeWidth={1.75} />
             <span>
               <span className="font-medium text-zinc-100">Founder&apos;s Offer</span>
               <span className="text-zinc-600 mx-1.5">/</span>
@@ -996,11 +1066,8 @@ function ClipfyWorkspace() {
                 ? radarCount
                 : tab.id === 'channels' && connectedChannelsCount > 0
                 ? connectedChannelsCount
-                : tab.id === 'my_clips' &&
-                  (trackedClipsCount > 0 || campaigns.length > 0)
-                ? trackedClipsCount > 0
-                  ? trackedClipsCount
-                  : campaigns.length
+                : tab.id === 'my_clips' && trackedClipsCount > 0
+                ? trackedClipsCount
                 : null;
             return (
               <button
@@ -1011,11 +1078,14 @@ function ClipfyWorkspace() {
                 onClick={() => setActiveTab(tab.id)}
                 className={`relative pb-3 pt-1 text-xs sm:text-sm font-medium inline-flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap shrink-0 border-b-2 -mb-px ${
                   isActive
-                    ? 'border-zinc-100 text-zinc-100'
+                    ? 'border-emerald-400 text-zinc-100'
                     : 'border-transparent text-zinc-400 hover:text-zinc-200'
                 }`}
               >
-                <Icon className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                <Icon
+                  className={`w-4 h-4 shrink-0 ${isActive ? 'text-emerald-400' : ''}`}
+                  strokeWidth={1.75}
+                />
                 <span>{tab.label}</span>
                 {countBadge !== null && (
                   <span
@@ -1057,47 +1127,63 @@ function ClipfyWorkspace() {
                       aria-label="Portfolio Snapshot"
                       className="grid grid-cols-1 sm:grid-cols-3 gap-3.5"
                     >
-                      <div className="rounded-xl studio-card p-4 space-y-1">
-                        <div className="text-[11px] font-medium text-zinc-400">
-                          Tracked Clips
+                      <TiltSpotlightCard
+                        tone="neutral"
+                        className="rounded-xl studio-card p-4"
+                      >
+                        <div className="space-y-1">
+                          <div className="text-[11px] font-medium text-zinc-400">
+                            Tracked Clips
+                          </div>
+                          <div className="text-2xl font-semibold font-mono-num text-zinc-100">
+                            <AnimatedNumber value={trackedClipsCount} />
+                          </div>
                         </div>
-                        <div className="text-2xl font-semibold font-mono-num text-zinc-100">
-                          {trackedClipsCount}
-                        </div>
-                      </div>
+                      </TiltSpotlightCard>
 
-                      <div className="rounded-xl studio-card p-4 space-y-1 border-emerald-500/20">
-                        <div className="text-[11px] font-medium text-emerald-400">
-                          Live Portfolio Earnings
+                      <TiltSpotlightCard
+                        tone="emerald"
+                        className="rounded-xl studio-card p-4 border-emerald-500/20"
+                      >
+                        <div className="space-y-1">
+                          <div className="text-[11px] font-medium text-emerald-400">
+                            Live Portfolio Earnings
+                          </div>
+                          <div className="text-2xl font-semibold font-mono-num text-emerald-400">
+                            <AnimatedNumber
+                              value={Number(livePortfolioEarnings)}
+                              prefix="$"
+                              minimumFractionDigits={2}
+                              maximumFractionDigits={2}
+                            />
+                          </div>
                         </div>
-                        <div className="text-2xl font-semibold font-mono-num text-emerald-400">
-                          $
-                          {livePortfolioEarnings.toLocaleString(undefined, {
-                            minimumFractionDigits: 2,
-                            maximumFractionDigits: 2,
-                          })}
-                        </div>
-                      </div>
+                      </TiltSpotlightCard>
 
-                      <div className="rounded-xl studio-card p-4 space-y-1">
-                        <div className="text-[11px] font-medium text-zinc-400">
-                          Plan Status
+                      <TiltSpotlightCard
+                        tone="indigo"
+                        className="rounded-xl studio-card p-4"
+                      >
+                        <div className="space-y-1">
+                          <div className="text-[11px] font-medium text-zinc-400">
+                            Plan Status
+                          </div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xl font-semibold text-zinc-100">
+                              {planStatusLabel}
+                            </span>
+                            {!isPro && (
+                              <button
+                                type="button"
+                                onClick={() => setPricingModalOpen(true)}
+                                className="text-[11px] font-medium text-indigo-400 hover:text-indigo-300 cursor-pointer"
+                              >
+                                Upgrade
+                              </button>
+                            )}
+                          </div>
                         </div>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xl font-semibold text-zinc-100">
-                            {planStatusLabel}
-                          </span>
-                          {!isPro && (
-                            <button
-                              type="button"
-                              onClick={() => setPricingModalOpen(true)}
-                              className="text-[11px] font-medium text-indigo-400 hover:text-indigo-300 cursor-pointer"
-                            >
-                              Upgrade
-                            </button>
-                          )}
-                        </div>
-                      </div>
+                      </TiltSpotlightCard>
                     </section>
 
                     {/* 2. Saved & Watched Briefs Grid */}
@@ -1149,7 +1235,10 @@ function ClipfyWorkspace() {
                                   <div className="flex items-center justify-between gap-2">
                                     <span className="font-mono-num text-xs font-semibold text-emerald-400">
                                       {typeof c.cpmRate === 'number' && c.cpmRate > 0
-                                        ? `$${c.cpmRate.toFixed(2)} CPM`
+                                        ? `$${Number(c.cpmRate).toLocaleString('en-US', {
+                                            minimumFractionDigits: 2,
+                                            maximumFractionDigits: 2,
+                                          })} CPM`
                                         : 'CPM N/A'}
                                     </span>
                                     <div className="flex items-center gap-1">
@@ -1333,6 +1422,7 @@ function ClipfyWorkspace() {
                     setCampaignUrl(url);
                     void analyzeCampaignUrl(url);
                   }}
+                  onBatchCampaignsAnalyzed={handleBatchCampaignsAnalyzed}
                 />
               )}
 
@@ -1345,9 +1435,7 @@ function ClipfyWorkspace() {
                   onUserUpdated={(u) => {
                     if (u?.id) setUser(u);
                   }}
-                  onClipImported={(payload) => {
-                    setTrackerPayload(payload);
-                  }}
+                  onClipImported={handleTrackerUpdated}
                   onOpenUpgrade={() => setPricingModalOpen(true)}
                 />
               )}
@@ -1358,6 +1446,7 @@ function ClipfyWorkspace() {
                   activeCampaign={activeCampaign}
                   user={user}
                   hasConnectedYouTube={linkedYoutubeChannels.length > 0}
+                  initialTracker={trackerPayload}
                   onUserUpdated={(u) => {
                     if (u?.id) setUser(u);
                   }}
@@ -1375,9 +1464,7 @@ function ClipfyWorkspace() {
                       setActiveCampaignId(updatedList[0]?.id || null);
                     }
                   }}
-                  onTrackerUpdated={(payload) => {
-                    setTrackerPayload(payload);
-                  }}
+                  onTrackerUpdated={handleTrackerUpdated}
                 />
               )}
             </div>
@@ -1459,6 +1546,12 @@ function ClipfyWorkspace() {
         onUserUpdated={(u) => {
           if (u?.id) setUser(u);
         }}
+        tracker={trackerPayload}
+        onLogNewClip={() => {
+          setLeaderboardModalOpen(false);
+          setViewingLanding(false);
+          setActiveTab('my_clips');
+        }}
       />
 
       {user && (
@@ -1498,7 +1591,6 @@ function ClipfyWorkspace() {
         onOpenAccount={() => setAccountModalOpen(true)}
         onOpenSupport={() => setSupportWidgetOpen(true)}
       />
-      <CookieConsent />
       <SupportWidget
         user={user}
         isOpen={supportWidgetOpen}
@@ -1524,6 +1616,19 @@ function ClipfyWorkspace() {
         onClose={() => setXrayOpen(false)}
         onSendToHookStudio={handleSendXRayToHookStudio}
         onOpenUpgrade={() => setPricingModalOpen(true)}
+      />
+
+      <SliceCopilotDock
+        user={user}
+        activeTab={activeTab}
+        activeCampaign={activeCampaign}
+        trackerPayload={trackerPayload}
+        onNavigateTab={(tabId) => {
+          setActiveTab(tabId);
+        }}
+        onRunAuditQuick={() => setActiveTab('shield')}
+        onGenerateHooksQuick={handleInstantGenerateViralHooks}
+        onOpenPricing={() => setPricingModalOpen(true)}
       />
     </div>
   );

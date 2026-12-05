@@ -5,23 +5,35 @@ import {
   buildCrayoProjectPayload,
   buildDiscoveryQueries,
   buildReadyToPostCaption,
+  checkPrimaryBioUrlCompliance,
   classifyMaterialUrl,
   cleanDiscoveryKeyword,
   computeCampaignChannelFit,
   computeCampaignRulesCount,
   computeEnhancedOpportunityScore,
+  computeLeaderboardStanding,
   computeMonthlyPayoutSummary,
   computeVideoViewsPerDay,
+  dedupeNormalizedHandles,
   DEFAULT_CRAYO_BASE_URL,
   extractInstagramEmbedMp4Url,
   extractInstagramShortcode,
   extractMaterialsFromHtml,
+  extractOfficialBrandSlugs,
   extractRulesDeterministically,
   extractYouTubeVideoId,
   findSourceFootageAssets,
+  formatSeasonCountdown,
+  getNextSundayResetIso,
+  getRejectionShieldPlatformSpec,
+  inferRecurringHashtagsFromClips,
   inspectCrJwtExpiry,
+  isOfficialBrandCreatorHandle,
+  isSecondaryStoreOrSocialUrl,
+  isShortPostCutoffEligible,
   isSocialWebpageUrl,
   isValidVideoPostUrl,
+  maskLeaderboardHandle,
   normalizeApifyActorId,
   normalizeClipPayoutStage,
   normalizeContentRewardsUrl,
@@ -34,12 +46,14 @@ import {
   pickTikwmMp4Url,
   resolveVideoThumbnailUrl,
   runPreflightCheck,
+  selectPrimaryRequiredBioUrl,
   shouldUseCrayoAutoClip,
+  sortLeaderboardEntries,
   stripAgencyNoiseFromTitle,
   unwrapGoogleRedirectUrl,
   verifyAndRankVideos,
 } from './engine';
-import type { Campaign, CampaignRules, ClipperDNA } from './types';
+import type { Campaign, CampaignRules, ClipperDNA, LeaderboardEntry } from './types';
 
 test('normalizeContentRewardsUrl enforces apex host and extracts campaign ID', () => {
   const res = normalizeContentRewardsUrl('https://www.contentrewards.com/c/campaigns/abc_123?ref=1');
@@ -47,19 +61,22 @@ test('normalizeContentRewardsUrl enforces apex host and extracts campaign ID', (
   assert.equal(res.crCampaignId, 'abc_123');
 });
 
-test('parseCookieInput supports Cookie-Editor JSON and raw Cookie headers while preserving __Host- cookies', () => {
+test('parseCookieInput supports Cookie-Editor JSON and raw Cookie headers while preserving __Host- cookies and filtering empty values', () => {
   const jsonCookies = JSON.stringify([
     { name: '__Host-cr-access-token', value: 'header.eyJleHAiOjk5OTk5OTk5OTl9.sig', domain: 'contentrewards.com' },
+    { name: 'empty_cookie', value: '', domain: 'contentrewards.com' },
     { name: '__Secure-cr-session', value: 'sess_123', domain: '.contentrewards.com' },
   ]);
   const parsedJson = parseCookieInput(jsonCookies);
   assert.equal(parsedJson.count, 2);
   assert.ok(parsedJson.cookieHeader.includes('__Host-cr-access-token='));
+  assert.equal(parsedJson.cookieHeader.includes('empty_cookie'), false);
   assert.equal(inspectCrJwtExpiry(parsedJson.cookieMap).status, 'active');
 
-  const rawParsed = parseCookieInput('Cookie: cr_aid=abc; __Host-cr-device=xyz');
+  const rawParsed = parseCookieInput('Cookie: cr_aid=abc; empty_raw=; __Host-cr-device=xyz');
   assert.equal(rawParsed.cookieMap.cr_aid, 'abc');
   assert.equal(rawParsed.cookieMap['__Host-cr-device'], 'xyz');
+  assert.equal('empty_raw' in rawParsed.cookieMap, false);
 });
 
 test('inspectCrJwtExpiry detects expired __Host-cr-access-token JWT', () => {
@@ -856,6 +873,302 @@ test('computeCampaignChannelFit scores matching Clipper DNA higher than unrelate
   assert.ok(!/\p{Extended_Pictographic}/u.test(lowFit.reason));
 });
 
+test('dedupeNormalizedHandles, official brand exclusion helpers, clean caption assembly, and top-clip hashtag fallback work for ApexHabits UGC', () => {
+  assert.deepEqual(
+    dedupeNormalizedHandles([
+      '@apexhabitsapp',
+      '@apexhabitsapp (Instagram)',
+      '@ApexHabitsApp',
+      '@creator',
+    ]),
+    ['@apexhabitsapp']
+  );
 
+  const slugs = extractOfficialBrandSlugs(
+    {
+      requiredHandles: ['@apexhabitsapp'],
+      requiredBioUrls: [{ url: 'https://apexhabits.app', source: 'Campaign page' }],
+    },
+    { title: 'ApexHabits UGC', summary: 'Promote apexhabits.app habits tracker' }
+  );
+  assert.equal(
+    isOfficialBrandCreatorHandle(
+      { authorHandle: '@apexhabitsapp', channelName: 'ApexHabits Official' },
+      slugs
+    ),
+    true
+  );
+  assert.equal(
+    isOfficialBrandCreatorHandle(
+      { authorHandle: '@apexhabits_clipper', channelName: 'Habit Clips Daily' },
+      slugs
+    ),
+    false
+  );
 
+  const apexCampaign: Campaign = {
+    id: 'c_apex_ugc',
+    userId: 'u_1',
+    crCampaignId: 'apexhabits-ugc',
+    url: 'https://contentrewards.com/c/campaigns/apexhabits-ugc',
+    title: 'ApexHabits UGC',
+    summary: 'Create UGC clips for ApexHabits app.',
+    status: 'done',
+    startDateIsApprox: false,
+    materialsLocked: false,
+    cookieBlocked: false,
+    diagnostics: [],
+    rules: {
+      aiBanned: false,
+      aiBanReasons: [],
+      mandatoryHashtags: [],
+      requiredPhrases: [
+        { text: '- · Add https://apexhabits.app to your bio', source: 'Campaign page' },
+        { text: 'Track every habit in 60 seconds', source: 'Campaign page' },
+      ],
+      requiredHandles: ['@apexhabitsapp', '@apexhabitsapp (Instagram)'],
+      requiredBioUrls: [{ url: 'https://apexhabits.app', source: 'Campaign page' }],
+      contentRules: [],
+      prohibitedContent: [],
+      otherRequirements: [],
+    },
+    materials: [],
+    platformStats: [],
+    videos: [],
+    topVideos: [
+      {
+        id: 't1',
+        campaignId: 'c_apex_ugc',
+        platform: 'TikTok',
+        authorHandle: '@dailyhabits',
+        videoUrl: 'https://www.tiktok.com/@dailyhabits/video/7440000001',
+        caption: 'Morning routine reset #useapexhabits #apexhabits #viral',
+        hashtags: ['#useapexhabits', '#apexhabits', '#viral'],
+        publishedAt: '2026-12-01T10:00:00Z',
+        views: 42_000,
+        likes: 2100,
+        comments: 45,
+        engagementRate: 5.1,
+        verificationTier: 'full_brief_match',
+        matchExplanation: 'Matched',
+      },
+      {
+        id: 't2',
+        campaignId: 'c_apex_ugc',
+        platform: 'Instagram Reels',
+        authorHandle: '@lockin_clipper',
+        videoUrl: 'https://www.instagram.com/reel/DCxApex1/',
+        caption: 'How I stopped procrastinating #useapexhabits #apexhabits #fyp',
+        hashtags: ['#useapexhabits', '#apexhabits', '#fyp'],
+        publishedAt: '2026-12-02T10:00:00Z',
+        views: 19_000,
+        likes: 900,
+        comments: 20,
+        engagementRate: 4.8,
+        verificationTier: 'full_brief_match',
+        matchExplanation: 'Matched',
+      },
+    ],
+    kpis: { viewsToBeat5th: 19_000, medianViews: 30_500, bestVideoViews: 42_000, avgEngagement: 5.0 },
+    updatedAt: '2026-12-04T00:00:00.000Z',
+  };
+
+  assert.deepEqual(
+    inferRecurringHashtagsFromClips(apexCampaign.topVideos || [], 2),
+    ['#useapexhabits', '#apexhabits']
+  );
+
+  const kit = buildReadyToPostCaption(apexCampaign, 'TikTok');
+  assert.ok(!kit.caption.includes('Add https://apexhabits.app'));
+  assert.ok(!kit.caption.includes('- ·'));
+  assert.ok(kit.caption.includes('Track every habit in 60 seconds'));
+  assert.ok(kit.caption.includes('@apexhabitsapp'));
+  assert.ok(!kit.caption.includes('(Instagram)'));
+  assert.ok(kit.caption.includes('#useapexhabits'));
+  assert.ok(kit.caption.includes('#apexhabits'));
+});
+
+test('selectPrimaryRequiredBioUrl and checkPrimaryBioUrlCompliance verify only the primary website URL', () => {
+  const mixedUrls = [
+    { url: 'https://apps.apple.com/app/apexhabits/id123456', source: 'Campaign page' },
+    { url: 'https://play.google.com/store/apps/details?id=app.apex', source: 'Campaign page' },
+    { url: 'https://www.tiktok.com/@apexhabitsapp', source: 'Campaign page' },
+    { url: 'https://www.instagram.com/apexhabitsapp', source: 'Campaign page' },
+    { url: 'https://www.apexhabits.app/', source: 'Campaign page' },
+  ];
+
+  assert.equal(isSecondaryStoreOrSocialUrl('https://apps.apple.com/app/x'), true);
+  assert.equal(isSecondaryStoreOrSocialUrl('https://www.apexhabits.app/'), false);
+  assert.equal(selectPrimaryRequiredBioUrl(mixedUrls), 'https://www.apexhabits.app/');
+
+  const compliantRes = checkPrimaryBioUrlCompliance('Check out apexhabits.app for daily habit streaks.', {
+    rules: {
+      aiBanned: false,
+      aiBanReasons: [],
+      mandatoryHashtags: [],
+      requiredPhrases: [],
+      requiredBioUrls: mixedUrls,
+      contentRules: [],
+      prohibitedContent: [],
+      otherRequirements: [],
+    },
+  });
+  assert.equal(compliantRes.status, 'compliant');
+  assert.deepEqual(compliantRes.requiredUrls, ['https://www.apexhabits.app/']);
+  assert.deepEqual(compliantRes.missingUrls, []);
+
+  const missingRes = checkPrimaryBioUrlCompliance('Daily self-improvement clips.', {
+    rules: {
+      aiBanned: false,
+      aiBanReasons: [],
+      mandatoryHashtags: [],
+      requiredPhrases: [],
+      requiredBioUrls: mixedUrls,
+      contentRules: [],
+      prohibitedContent: [],
+      otherRequirements: [],
+    },
+  });
+  assert.equal(missingRes.status, 'missing');
+  assert.deepEqual(missingRes.missingUrls, ['https://www.apexhabits.app/']);
+
+  const linkHubMissing = checkPrimaryBioUrlCompliance('See my linktr.ee/othercreator', {
+    rules: {
+      aiBanned: false,
+      aiBanReasons: [],
+      mandatoryHashtags: [],
+      requiredPhrases: [],
+      requiredBioUrls: [{ url: 'https://linktr.ee/apexhabits', source: 'Brief' }],
+      contentRules: [],
+      prohibitedContent: [],
+      otherRequirements: [],
+    },
+  });
+  assert.equal(linkHubMissing.status, 'missing');
+});
+
+test('isShortPostCutoffEligible enforces UTC startDate cutoff and getRejectionShieldPlatformSpec returns platform specs', () => {
+  assert.equal(isShortPostCutoffEligible('2026-12-01T00:00:00.000Z', '2026-12-01'), true);
+  assert.equal(isShortPostCutoffEligible('2026-12-03T15:30:00.000Z', '2026-12-01'), true);
+  assert.equal(isShortPostCutoffEligible('2026-11-30T23:59:59.000Z', '2026-12-01'), false);
+  assert.equal(isShortPostCutoffEligible(undefined, '2026-12-01'), false);
+  assert.equal(isShortPostCutoffEligible('2026-12-03T15:30:00.000Z', undefined), false);
+
+  const tt = getRejectionShieldPlatformSpec('TikTok');
+  assert.equal(tt.captionCharLimit, 2200);
+  assert.equal(tt.titleCharLimit, undefined);
+
+  const yt = getRejectionShieldPlatformSpec('YouTube Shorts');
+  assert.equal(yt.captionCharLimit, 5000);
+  assert.equal(yt.titleCharLimit, 100);
+  assert.equal(yt.recommendedTag, '#shorts');
+
+  const ig = getRejectionShieldPlatformSpec('Instagram Reels');
+  assert.equal(ig.captionCharLimit, 2200);
+  assert.equal(ig.recommendedTag, '#reels');
+
+  for (const spec of [tt, yt, ig]) {
+    assert.ok(!/\p{Extended_Pictographic}/u.test(spec.bioRuleSummary));
+    assert.ok(!/\p{Extended_Pictographic}/u.test(spec.captionRuleSummary));
+  }
+});
+
+test('leaderboard helpers compute Sunday 23:59 UTC countdown, mask handles, sort 3 leagues, and calculate overtake progress', () => {
+  // Saturday 2026-12-05T09:07:59Z -> Sunday 2026-12-06T23:59:59Z = 1d 14h 52m
+  const sat = new Date('2026-12-05T09:07:59Z');
+  const resetIso = getNextSundayResetIso(sat);
+  assert.equal(resetIso, '2026-12-06T23:59:59.000Z');
+  assert.equal(formatSeasonCountdown(resetIso, sat.getTime()), '1d 14h 52m');
+
+  assert.equal(maskLeaderboardHandle('Orcun'), 'o****');
+  assert.equal(maskLeaderboardHandle('@ClipMaster'), 'c****');
+  assert.equal(maskLeaderboardHandle('orco4604@gmail.com'), 'o****');
+  assert.equal(maskLeaderboardHandle(''), 'u****');
+
+  const entries: LeaderboardEntry[] = [
+    {
+      id: 'u1',
+      name: 'Alpha Clips',
+      planTier: 'pro',
+      primaryPlatform: 'TikTok',
+      niche: 'Podcasts',
+      weeklyViews: 500_000,
+      weeklyEarnings: 900,
+      totalViews: 1_200_000,
+      estimatedEarnings: 2400,
+      clipsCount: 20,
+      referredCount: 2,
+      referralRewardsUsd: 30,
+      avgCpm: 2.0,
+      rankDelta: 1,
+    },
+    {
+      id: 'u2',
+      name: 'Beta Shorts',
+      planTier: 'agency',
+      primaryPlatform: 'YouTube Shorts',
+      niche: 'UGC Apps',
+      weeklyViews: 300_000,
+      weeklyEarnings: 650,
+      totalViews: 3_000_000,
+      estimatedEarnings: 6000,
+      clipsCount: 42,
+      referredCount: 10,
+      referralRewardsUsd: 150,
+      avgCpm: 2.0,
+      rankDelta: 2,
+    },
+    {
+      id: 'me',
+      name: 'o****',
+      isCurrentUser: true,
+      isMasked: true,
+      planTier: 'pro',
+      primaryPlatform: 'TikTok',
+      niche: 'Comedy',
+      weeklyViews: 200_000,
+      weeklyEarnings: 400,
+      totalViews: 400_000,
+      estimatedEarnings: 800,
+      clipsCount: 8,
+      referredCount: 5,
+      referralRewardsUsd: 75,
+      avgCpm: 2.0,
+      rankDelta: 0,
+    },
+  ];
+
+  assert.deepEqual(
+    sortLeaderboardEntries(entries, 'weekly').map((e) => e.id),
+    ['u1', 'u2', 'me']
+  );
+  assert.deepEqual(
+    sortLeaderboardEntries(entries, 'all_time').map((e) => e.id),
+    ['u2', 'u1', 'me']
+  );
+  assert.deepEqual(
+    sortLeaderboardEntries(entries, 'referrers').map((e) => e.id),
+    ['u2', 'me', 'u1']
+  );
+
+  const weeklyStanding = computeLeaderboardStanding({
+    entries,
+    currentUserId: 'me',
+    league: 'weekly',
+  });
+  assert.equal(weeklyStanding?.rank, 3);
+  assert.equal(weeklyStanding?.overtakeTargetRank, 2);
+  assert.equal(weeklyStanding?.viewsToOvertake, 100_001);
+  assert.equal(weeklyStanding?.progressPercent, 67);
+
+  const refStanding = computeLeaderboardStanding({
+    entries,
+    currentUserId: 'me',
+    league: 'referrers',
+  });
+  assert.equal(refStanding?.rank, 2);
+  assert.equal(refStanding?.overtakeTargetRank, 1);
+  assert.equal(refStanding?.referralsToOvertake, 6);
+  assert.equal(refStanding?.progressPercent, 50);
+});
 

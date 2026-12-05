@@ -11,6 +11,7 @@ import {
   getDbSnapshot,
   mutateDb,
   recordTrackedPayoutAuditFeedEntry,
+  recordUserClipperStreak,
   toPublicUser,
 } from '../db';
 import { type AuthedRequest, requireAuth } from '../middleware/auth';
@@ -221,6 +222,9 @@ trackerRouter.post('/clips', async (req: AuthedRequest, res) => {
     });
 
     const user = db.users.find((u) => u.id === req.user!.id);
+    if (user) {
+      recordUserClipperStreak(db, user.id);
+    }
     if (newClip.estimatedEarnings > 0) {
       recordTrackedPayoutAuditFeedEntry(db, {
         campaign,
@@ -229,7 +233,10 @@ trackerRouter.post('/clips', async (req: AuthedRequest, res) => {
       });
     }
     const userClips = db.publishedClips.filter((c) => c.userId === req.user!.id);
-    return enrichTrackerPayload(userClips, db.campaigns, user?.monthlyGoalUsd);
+    return {
+      ...enrichTrackerPayload(userClips, db.campaigns, user?.monthlyGoalUsd),
+      ...(user ? { user: toPublicUser(user, db) } : {}),
+    };
   });
 
   res.status(201).json(payload);
@@ -471,6 +478,10 @@ trackerRouter.post('/sync-youtube', async (req: AuthedRequest, res) => {
       });
     }
 
+    if (autoImportedCount > 0 && dbUser) {
+      recordUserClipperStreak(db, dbUser.id);
+    }
+
     const updatedUserClips = db.publishedClips
       .filter((c) => c.userId === req.user!.id)
       .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
@@ -479,6 +490,7 @@ trackerRouter.post('/sync-youtube', async (req: AuthedRequest, res) => {
       ...enrichTrackerPayload(updatedUserClips, db.campaigns, dbUser?.monthlyGoalUsd),
       syncedCount,
       autoImportedCount,
+      ...(dbUser ? { user: toPublicUser(dbUser, db) } : {}),
     };
   });
 

@@ -10,9 +10,23 @@ import {
   XCircle,
 } from 'lucide-react';
 import type { Campaign, RejectionShieldResult } from '../../shared/types';
-import { buildReadyToPostCaption } from '../../shared/engine';
+import {
+  buildReadyToPostCaption,
+  getRejectionShieldPlatformSpec,
+  selectPrimaryRequiredBioUrl,
+  type ShieldPlatform,
+} from '../../shared/engine';
 import { api } from '../lib/api';
 import { CelebrationBurst } from './ui/CelebrationBurst';
+import { SliceMascot3D } from './BrandMark';
+import { VerticalSafeZonePreview } from './VerticalSafeZonePreview';
+import { playShieldVerified } from '../utils/studioSound';
+
+const SHIELD_PLATFORMS: ShieldPlatform[] = [
+  'TikTok',
+  'YouTube Shorts',
+  'Instagram Reels',
+];
 
 interface RejectionShieldTabProps {
   campaign: Campaign | null;
@@ -25,6 +39,7 @@ export function RejectionShieldTab({
   isPro = false,
   onOpenUpgrade,
 }: RejectionShieldTabProps) {
+  const [selectedPlatform, setSelectedPlatform] = useState<ShieldPlatform>('TikTok');
   const [draftCaption, setDraftCaption] = useState('');
   const [bioUrl, setBioUrl] = useState('');
   const [durationAndFormatNotes, setDurationAndFormatNotes] = useState(
@@ -39,16 +54,16 @@ export function RejectionShieldTab({
 
   useEffect(() => {
     if (!campaign) return;
-    setBioUrl(campaign.rules?.requiredBioUrls?.[0]?.url || '');
+    setBioUrl(selectPrimaryRequiredBioUrl(campaign.rules?.requiredBioUrls) || '');
     setError(null);
     setPassBurst(false);
   }, [campaign?.id]);
 
   if (!campaign) {
     return (
-      <section className="rounded-xl studio-card p-10 sm:p-12 text-center space-y-3 animate-studio-enter">
-        <div className="w-10 h-10 rounded-lg bg-[#18181B] border border-zinc-800 flex items-center justify-center mx-auto text-emerald-400">
-          <ShieldCheck className="w-5 h-5" strokeWidth={1.75} />
+      <section className="rounded-xl studio-card p-10 sm:p-12 text-center space-y-4 animate-studio-enter">
+        <div className="flex justify-center">
+          <SliceMascot3D size="md" mood="idle" />
         </div>
         <h2 className="text-base sm:text-lg font-semibold text-zinc-100 tracking-tight">
           Pre-Submit Rejection Shield
@@ -60,13 +75,22 @@ export function RejectionShieldTab({
     );
   }
 
-  const audit = auditByCampaign[campaign.id] || null;
+  const auditKey = `${campaign.id}::${selectedPlatform}`;
+  const audit = auditByCampaign[auditKey] || null;
+  const platformSpec = getRejectionShieldPlatformSpec(selectedPlatform);
+  const captionCharCount = draftCaption.length;
+  const isCaptionOverLimit = captionCharCount > platformSpec.captionCharLimit;
 
   function handleLoadDraft() {
     if (!campaign) return;
-    const kit = buildReadyToPostCaption(campaign, 'TikTok');
+    const kit = buildReadyToPostCaption(campaign, selectedPlatform);
     setDraftCaption(kit.caption);
-    if (kit.bioUrl) setBioUrl(kit.bioUrl);
+    if (kit.bioUrl) {
+      setBioUrl(kit.bioUrl);
+    } else {
+      const fallbackBio = selectPrimaryRequiredBioUrl(campaign.rules?.requiredBioUrls);
+      if (fallbackBio) setBioUrl(fallbackBio);
+    }
   }
 
   async function handleRunAudit(e: React.FormEvent) {
@@ -80,12 +104,14 @@ export function RejectionShieldTab({
         draftCaption,
         bioUrl,
         durationAndFormatNotes,
+        platform: selectedPlatform,
       });
       setAuditByCampaign((prev) => ({
         ...prev,
-        [campaign.id]: res.audit,
+        [auditKey]: res.audit,
       }));
       if (res.audit.verdict === 'PASS') {
+        playShieldVerified();
         setPassBurst(true);
         window.setTimeout(() => setPassBurst(false), 1200);
       }
@@ -103,21 +129,27 @@ export function RejectionShieldTab({
   return (
     <section aria-labelledby="rejection-shield-heading" className="space-y-6">
       <div className="rounded-xl studio-card p-5 sm:p-6 space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-zinc-800/80">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
-              <h2
-                id="rejection-shield-heading"
-                className="text-base sm:text-lg font-semibold text-zinc-100 tracking-tight"
-              >
-                Pre-Submit Rejection Shield
-              </h2>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-zinc-800/80">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <SliceMascot3D
+              size="sm"
+              mood={loading ? 'scanning' : audit?.verdict === 'PASS' ? 'verified' : 'idle'}
+            />
+            <div className="space-y-1 min-w-0">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
+                <h2
+                  id="rejection-shield-heading"
+                  className="text-base sm:text-lg font-semibold text-zinc-100 tracking-tight"
+                >
+                  Pre-Submit Rejection Shield
+                </h2>
+              </div>
+              <p className="text-xs sm:text-sm text-zinc-400">
+                Audit your caption, bio URL, and video format against{' '}
+                <span className="text-zinc-200 font-medium">{campaign.title}</span> before submitting.
+              </p>
             </div>
-            <p className="text-xs sm:text-sm text-zinc-400">
-              Audit your caption, bio URL, and video format against{' '}
-              <span className="text-zinc-200 font-medium">{campaign.title}</span> before submitting.
-            </p>
           </div>
 
           <button
@@ -125,83 +157,157 @@ export function RejectionShieldTab({
             onClick={handleLoadDraft}
             className="h-9 px-3.5 rounded-lg bg-[#18181B] border border-zinc-800 hover:border-zinc-700 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 self-start sm:self-auto cursor-pointer whitespace-nowrap shrink-0 transition-colors"
           >
-            <Sparkles className="w-3.5 h-3.5 text-indigo-400" strokeWidth={1.75} />
+            <Sparkles className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} />
             <span>Load Ready-to-Post Draft</span>
           </button>
         </div>
 
-        <form onSubmit={handleRunAudit} className="space-y-4">
-          <div className="space-y-1.5">
-            <label
-              htmlFor="shield-caption"
-              className="block text-xs font-medium text-zinc-400"
+        {/* 3-Tab Platform Selector */}
+        <div className="space-y-2.5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div
+              role="tablist"
+              aria-label="Target posting platform"
+              className="inline-flex items-center p-1 rounded-lg bg-[#09090B] border border-zinc-800 self-start"
             >
-              Draft Caption &amp; Hashtags
-            </label>
-            <textarea
-              id="shield-caption"
-              rows={4}
-              value={draftCaption}
-              onChange={(e) => setDraftCaption(e.target.value)}
-              placeholder="Paste your exact TikTok / Reels / Shorts title + caption + hashtags..."
-              className="w-full px-3.5 py-2.5 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs sm:text-sm font-code text-zinc-100 placeholder:text-zinc-600 transition-colors"
+              {SHIELD_PLATFORMS.map((plat) => {
+                const isActive = selectedPlatform === plat;
+                return (
+                  <button
+                    key={plat}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() => setSelectedPlatform(plat)}
+                    className={`h-8 px-3 rounded-md text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                      isActive
+                        ? 'bg-zinc-100 text-zinc-950 shadow-sm'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    {plat}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="text-[11px] font-mono-num text-zinc-400">
+              Limit: {platformSpec.captionCharLimit.toLocaleString('en-US')} chars
+              {platformSpec.titleCharLimit
+                ? ` · Title max ${platformSpec.titleCharLimit} chars`
+                : ''}
+              {platformSpec.recommendedTag ? ` · Tag ${platformSpec.recommendedTag}` : ''}
+            </div>
+          </div>
+
+          <div className="rounded-lg bg-[#09090B] border border-zinc-800/80 px-3.5 py-2.5 text-xs text-zinc-300 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <span>{platformSpec.bioRuleSummary}</span>
+            <span className="text-[11px] font-code text-zinc-400 shrink-0">
+              {platformSpec.platform} Rules Active
+            </span>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+          <form onSubmit={handleRunAudit} className="xl:col-span-7 space-y-4">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="shield-caption"
+                  className="block text-xs font-medium text-zinc-400"
+                >
+                  Draft Caption &amp; Hashtags ({selectedPlatform})
+                </label>
+                <span
+                  className={`text-[11px] font-mono-num ${
+                    isCaptionOverLimit ? 'text-rose-400 font-medium' : 'text-zinc-500'
+                  }`}
+                >
+                  {captionCharCount.toLocaleString('en-US')} /{' '}
+                  {platformSpec.captionCharLimit.toLocaleString('en-US')} chars
+                </span>
+              </div>
+              <textarea
+                id="shield-caption"
+                rows={4}
+                value={draftCaption}
+                onChange={(e) => setDraftCaption(e.target.value)}
+                placeholder={`Paste your exact ${selectedPlatform} caption, @mentions, and #hashtags...`}
+                className={`w-full px-3.5 py-2.5 rounded-lg bg-[#09090B] border focus:outline-none text-xs sm:text-sm font-code text-zinc-100 placeholder:text-zinc-600 transition-colors ${
+                  isCaptionOverLimit
+                    ? 'border-rose-500/50 focus:border-rose-400'
+                    : 'border-zinc-800 focus:border-zinc-500'
+                }`}
+              />
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="shield-bio-url"
+                  className="block text-xs font-medium text-zinc-400"
+                >
+                  {selectedPlatform} Profile Bio Link
+                </label>
+                <input
+                  id="shield-bio-url"
+                  type="text"
+                  value={bioUrl}
+                  onChange={(e) => setBioUrl(e.target.value)}
+                  placeholder="https://... (leave blank if no bio link required)"
+                  className="w-full h-10 px-3.5 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs font-code text-zinc-100 placeholder:text-zinc-600 transition-colors"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="shield-format-notes"
+                  className="block text-xs font-medium text-zinc-400"
+                >
+                  Clip Duration &amp; Format Notes
+                </label>
+                <input
+                  id="shield-format-notes"
+                  type="text"
+                  value={durationAndFormatNotes}
+                  onChange={(e) => setDurationAndFormatNotes(e.target.value)}
+                  placeholder="e.g. 28s 9:16 vertical, original creator footage, no AI voice"
+                  className="w-full h-10 px-3.5 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs sm:text-sm text-zinc-100 placeholder:text-zinc-600 transition-colors"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <span className="text-xs text-zinc-400">
+                Checks {selectedPlatform} character limit, bio placement, mandatory hashtags, required phrases, @mentions, and AI/clip rules.
+              </span>
+              <button
+                type="submit"
+                disabled={loading}
+                className="h-10 px-4 rounded-lg bg-zinc-100 text-zinc-950 hover:bg-white disabled:opacity-50 text-xs sm:text-sm font-medium inline-flex items-center gap-2 shadow-sm cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+              >
+                {loading ? (
+                  <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.75} />
+                ) : (
+                  <ShieldCheck className="w-4 h-4" strokeWidth={1.75} />
+                )}
+                <span>{loading ? 'Auditing Submission...' : 'Run Rejection Shield Audit'}</span>
+              </button>
+            </div>
+          </form>
+
+          <div className="xl:col-span-5">
+            <VerticalSafeZonePreview
+              platform={selectedPlatform}
+              onPlatformChange={(nextPlat) => setSelectedPlatform(nextPlat)}
+              hookText={campaign.rules?.requiredPhrases?.[0]?.text || ''}
+              captionText={draftCaption}
+              hashtags={campaign.rules?.mandatoryHashtags || []}
+              mentions={campaign.rules?.requiredHandles || []}
+              title="Pre-Submit 9:16 Safe-Zone Check"
             />
           </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="space-y-1.5">
-              <label
-                htmlFor="shield-bio-url"
-                className="block text-xs font-medium text-zinc-400"
-              >
-                Profile Bio Link
-              </label>
-              <input
-                id="shield-bio-url"
-                type="text"
-                value={bioUrl}
-                onChange={(e) => setBioUrl(e.target.value)}
-                placeholder="https://... (leave blank if no bio link required)"
-                className="w-full h-10 px-3.5 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs font-code text-zinc-100 placeholder:text-zinc-600 transition-colors"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <label
-                htmlFor="shield-format-notes"
-                className="block text-xs font-medium text-zinc-400"
-              >
-                Clip Duration &amp; Format Notes
-              </label>
-              <input
-                id="shield-format-notes"
-                type="text"
-                value={durationAndFormatNotes}
-                onChange={(e) => setDurationAndFormatNotes(e.target.value)}
-                placeholder="e.g. 28s 9:16 vertical, original creator footage, no AI voice"
-                className="w-full h-10 px-3.5 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs sm:text-sm text-zinc-100 placeholder:text-zinc-600 transition-colors"
-              />
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <span className="text-xs text-zinc-400">
-              Checks mandatory hashtags, required phrases, @mentions, bio URL, and prohibited AI/clip restrictions.
-            </span>
-            <button
-              type="submit"
-              disabled={loading}
-              className="h-10 px-4 rounded-lg bg-zinc-100 text-zinc-950 hover:bg-white disabled:opacity-50 text-xs sm:text-sm font-medium inline-flex items-center gap-2 shadow-sm cursor-pointer whitespace-nowrap shrink-0 transition-colors"
-            >
-              {loading ? (
-                <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.75} />
-              ) : (
-                <ShieldCheck className="w-4 h-4" strokeWidth={1.75} />
-              )}
-              <span>{loading ? 'Auditing Submission...' : 'Run Rejection Shield Audit'}</span>
-            </button>
-          </div>
-        </form>
+        </div>
 
         {error && (
           <div
@@ -234,11 +340,11 @@ export function RejectionShieldTab({
               }`}
             >
               <CelebrationBurst active={passBurst && audit.verdict === 'PASS'} />
-              <div className="flex items-start gap-3">
+              <div className="flex items-center gap-3.5">
                 {audit.verdict === 'PASS' ? (
-                  <ShieldCheck className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" strokeWidth={1.75} />
+                  <SliceMascot3D size="sm" mood="verified" className="shrink-0" />
                 ) : (
-                  <ShieldAlert className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" strokeWidth={1.75} />
+                  <ShieldAlert className="w-5 h-5 text-rose-400 shrink-0" strokeWidth={1.75} />
                 )}
                 <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
@@ -248,6 +354,9 @@ export function RejectionShieldTab({
                       }`}
                     >
                       {audit.verdictLabel}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-md bg-zinc-900 border border-zinc-800 text-[11px] font-medium text-zinc-300">
+                      {selectedPlatform}
                     </span>
                     {detectedRiskCount > 0 && (
                       <span className="px-2 py-0.5 rounded-md bg-rose-500/15 border border-rose-500/30 text-[11px] font-mono-num font-medium text-rose-300">

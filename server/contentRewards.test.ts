@@ -18,14 +18,24 @@ import {
 } from '../shared/engine';
 import {
   BOT_AUTH_OR_GATED_ERROR,
+  buildDesktopHeaders,
+  clearRuntimeContentRewardsCookieCache,
+  extractBearerTokenFromCookieHeader,
   extractNotionPageUuid,
+  extractSetCookieHeaders,
+  fetchAndParseCampaign,
+  getActiveContentRewardsCookie,
   getEnvContentRewardsCookie,
   isGenericSiteShellCopy,
   isolateTargetCampaignContent,
+  mergeSetCookieIntoHeader,
   parseNotionLoadPageChunkText,
   stripHtmlToText,
+  testLiveContentRewardsAccess,
   validateCampaignBriefState,
 } from './services/contentRewards';
+import { getDbSnapshot, mutateDb } from './db';
+import { decryptSecret, encryptSecret } from './vault';
 import {
   isApifyQuotaOrBillingError,
   parseInstagramEmbedDetails,
@@ -698,6 +708,392 @@ test('extractCampaignAnchorTerms excludes generic stop-list words and enforces h
   assert.equal(ranked.videos.length, 1);
   assert.equal(ranked.videos[0].id, 'valid_boeshi_1');
 });
+
+test('getActiveContentRewardsCookie converts Cookie-Editor JSON exports filtering empty values and handles standard Cookie strings', () => {
+  const jsonExport = JSON.stringify([
+    { name: '__Host-cr-access-token', value: 'jwt_token_val', domain: 'contentrewards.com' },
+    { name: 'cleared_flag', value: '', domain: 'contentrewards.com' },
+    { name: '__Host-cr-session', value: 'sess_30d_val', domain: 'contentrewards.com' },
+  ]);
+  assert.equal(
+    getActiveContentRewardsCookie(jsonExport),
+    '__Host-cr-access-token=jwt_token_val; __Host-cr-session=sess_30d_val'
+  );
+
+  // Malformed JSON safely returns undefined instead of throwing
+  assert.equal(getActiveContentRewardsCookie('[{"broken_json'), undefined);
+
+  // Standard name=value; ... strings pass through seamlessly (also dropping empty values)
+  assert.equal(
+    getActiveContentRewardsCookie('Cookie: __Host-cr-session=abc123; empty_one=; theme=dark'),
+    '__Host-cr-session=abc123; theme=dark'
+  );
+
+  // Resolves JSON stored in CONTENTREWARDS_COOKIE when no systemConfig override is set
+  const prevEnv = process.env.CONTENTREWARDS_COOKIE;
+  try {
+    clearRuntimeContentRewardsCookieCache();
+    process.env.CONTENTREWARDS_COOKIE = jsonExport;
+    const fromEnv = getActiveContentRewardsCookie({
+      botStatus: 'not_configured',
+      auto_join_enabled: true,
+      botPool: [],
+    });
+    assert.equal(
+      fromEnv,
+      '__Host-cr-access-token=jwt_token_val; __Host-cr-session=sess_30d_val'
+    );
+  } finally {
+    clearRuntimeContentRewardsCookieCache();
+    if (prevEnv === undefined) delete process.env.CONTENTREWARDS_COOKIE;
+    else process.env.CONTENTREWARDS_COOKIE = prevEnv;
+  }
+});
+
+test('Set-Cookie rotation merges refreshed __Host-cr-access-token into runtime memory and systemConfig across 30-day session window', async () => {
+  const expiredPayload = Buffer.from(JSON.stringify({ exp: 1600000000 })).toString('base64url');
+  const freshPayload = Buffer.from(JSON.stringify({ exp: 9999999999 })).toString('base64url');
+  const oldToken = `hdr.${expiredPayload}.old`;
+  const freshToken = `hdr.${freshPayload}.fresh`;
+
+  const merged = mergeSetCookieIntoHeader(
+    JSON.stringify([
+      { name: '__Host-cr-access-token', value: oldToken },
+      { name: '__Host-cr-session', value: 'session_30d_token' },
+      { name: 'blank_cookie', value: '' },
+    ]),
+    [`__Host-cr-access-token=${freshToken}; Path=/; HttpOnly; Secure`]
+  );
+  assert.equal(merged.changed, true);
+  assert.equal(
+    merged.cookieHeader,
+    `__Host-cr-access-token=${freshToken}; __Host-cr-session=session_30d_token`
+  );
+
+  const mockHeaders = new Headers({
+    'set-cookie': `__Host-cr-access-token=${freshToken}; Expires=Thu, 01 Jan 2027 00:00:00 GMT; Path=/, cr_flag=enabled; Path=/`,
+  });
+  const parsedSetCookies = extractSetCookieHeaders(mockHeaders);
+  assert.equal(parsedSetCookies.length, 2);
+
+  const originalFetch = globalThis.fetch;
+  const beforeConfig = structuredClone(getDbSnapshot().systemConfig);
+  const testBotId = 'admin_cookie_override';
+
+  try {
+    clearRuntimeContentRewardsCookieCache();
+    const initialJsonCookies = JSON.stringify([
+      { name: '__Host-cr-access-token', value: oldToken },
+      { name: '__Host-cr-session', value: 'session_30d_token' },
+      { name: 'empty_drop', value: '' },
+    ]);
+
+    const seededConfig = await mutateDb((db) => {
+      db.systemConfig.botCookiesEncrypted = encryptSecret(initialJsonCookies);
+      db.systemConfig.botStatus = 'active';
+      db.systemConfig.botPool = [
+        {
+          id: testBotId,
+          label: 'Admin Runtime Cookie Override',
+          cookiesEncrypted: encryptSecret(initialJsonCookies),
+          cookieSummary: '__Host-cr-access-token, __Host-cr-session',
+          status: 'active',
+          successCount: 0,
+        },
+      ];
+      return structuredClone(db.systemConfig);
+    });
+
+    globalThis.fetch = (async () => {
+      const headers = new Headers({ 'content-type': 'text/html' });
+      headers.append(
+        'set-cookie',
+        `__Host-cr-access-token=${freshToken}; Path=/; HttpOnly; Secure; SameSite=Lax`
+      );
+      return new Response('<html><body><main>Campaign Dashboard</main></body></html>', {
+        status: 200,
+        headers,
+      });
+    }) as typeof fetch;
+
+    const health = await testLiveContentRewardsAccess(seededConfig);
+    assert.equal(health.status, 'healthy');
+
+    // Runtime memory immediately reflects the rotated token even if querying with old config snapshot
+    const runtimeActive = getActiveContentRewardsCookie(seededConfig);
+    assert.ok(runtimeActive?.includes(`__Host-cr-access-token=${freshToken}`));
+    assert.ok(runtimeActive?.includes('__Host-cr-session=session_30d_token'));
+    assert.equal(runtimeActive?.includes('empty_drop'), false);
+
+    // Persisted systemConfig (Supabase/db state) also stores the rotated encrypted token
+    const persistedPoolEntry = getDbSnapshot().systemConfig.botPool?.find(
+      (b) => b.id === testBotId
+    );
+    assert.ok(persistedPoolEntry);
+    const decryptedPersisted = decryptSecret(persistedPoolEntry.cookiesEncrypted);
+    assert.ok(decryptedPersisted?.includes(`__Host-cr-access-token=${freshToken}`));
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearRuntimeContentRewardsCookieCache();
+    await mutateDb((db) => {
+      db.systemConfig = beforeConfig;
+    });
+  }
+});
+
+test('buildDesktopHeaders sends Bearer JWT from __Host-cr-access-token and realistic browser headers', () => {
+  const cookieJson = JSON.stringify([
+    { name: '__Host-cr-access-token', value: 'jwt.header.sig' },
+    { name: '__Host-cr-session', value: 'sess_30d' },
+  ]);
+  assert.equal(extractBearerTokenFromCookieHeader(cookieJson), 'jwt.header.sig');
+
+  const headers = buildDesktopHeaders(cookieJson);
+  assert.equal(headers.Authorization, 'Bearer jwt.header.sig');
+  assert.equal(headers.Cookie, '__Host-cr-access-token=jwt.header.sig; __Host-cr-session=sess_30d');
+  assert.equal(headers.Origin, 'https://contentrewards.com');
+  assert.equal(headers.Referer, 'https://contentrewards.com/');
+  assert.ok(headers.Accept.includes('text/html'));
+  assert.ok(headers.Accept.includes('application/json'));
+  assert.equal(headers['Accept-Language'], 'en-US,en;q=0.9');
+  assert.ok(headers['User-Agent'].includes('Mozilla/5.0'));
+});
+
+test('isolateTargetCampaignContent parses large Next.js __NEXT_DATA__ shells with empty static DOM and validates HTTP 200 vs 401/login diagnostics', () => {
+  const largePadding = 'x'.repeat(45_000);
+  const nextData = {
+    buildId: 'cr-build-999',
+    props: {
+      pageProps: {
+        noisePad: largePadding,
+        campaign: {
+          slug: 'apex-bounty-2026',
+          title: 'Apex Gaming Clip Bounty',
+          description:
+            'Clip top Apex Gaming stream moments and follow the linked Google Doc guidelines.',
+          cpmRate: 1.75,
+          maxPayoutPerClip: 500,
+          budgetRemaining: 12400,
+          totalBudget: 20000,
+          endDate: '2026-12-20T23:59:59Z',
+          hashtags: ['#ApexClips', '#GamingBounty'],
+          rules: [
+            { title: 'Must include @ApexOfficial in caption' },
+            { title: 'No AI voiceovers' },
+          ],
+          briefDocUrl: 'https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/edit',
+        },
+      },
+    },
+  };
+
+  // Pure client-rendered Next.js SPA shell: empty <div id="__next"></div> + >45KB __NEXT_DATA__ script
+  const clientNextHtml = `
+    <!DOCTYPE html>
+    <html>
+      <head><meta name="description" content="ContentRewards.com" /></head>
+      <body>
+        <div id="__next"></div>
+        <script type="application/json" id="__NEXT_DATA__">${JSON.stringify(nextData)}</script>
+        <script src="/_next/static/chunks/main-123.js"></script>
+      </body>
+    </html>
+  `;
+
+  const isolated = isolateTargetCampaignContent(clientNextHtml, 'apex-bounty-2026');
+  assert.equal(isolated.matchedTargetNode, true);
+  assert.equal(isolated.nextBuildId, 'cr-build-999');
+  assert.equal(isolated.title, 'Apex Gaming Clip Bounty');
+  assert.equal(isolated.endDate, '2026-12-20');
+  assert.equal(isolated.nextjsEconomics?.cpmRate, 1.75);
+  assert.equal(isolated.nextjsEconomics?.budgetRemaining, 12400);
+  assert.equal(isolated.nextjsEconomics?.budgetRemainingPercent, 62);
+  assert.deepEqual(isolated.hashtags, ['#ApexClips', '#GamingBounty']);
+  assert.ok(isolated.rulesText?.includes('No AI voiceovers'));
+  assert.ok(
+    isolated.extractedUrls.includes(
+      'https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/edit'
+    )
+  );
+
+  // HTTP 200 OK with Next.js data must NOT falsely throw "Session cookie is missing or expired"
+  const validated = validateCampaignBriefState({
+    html: clientNextHtml,
+    crCampaignId: 'apex-bounty-2026',
+    sawAuthGate: false,
+    httpStatus: 200,
+    finalUrl: 'https://contentrewards.com/c/campaigns/apex-bounty-2026',
+    nextjsPayloadLength: isolated.nextjsPayloadText?.length ?? 0,
+    isolated,
+    metaTitle: isolated.title || 'Apex Gaming Clip Bounty',
+    metaSummary: isolated.summary || '',
+    rules: {
+      aiBanned: true,
+      aiBanReasons: ['No AI voiceovers'],
+      mandatoryHashtags: isolated.hashtags,
+      requiredPhrases: [],
+      requiredBioUrls: [],
+      contentRules: [{ text: 'Must include @ApexOfficial in caption', source: 'Campaign page' }],
+      prohibitedContent: [],
+      otherRequirements: [],
+    },
+    docMaterials: [],
+    materialsLocked: false,
+  });
+  assert.ok(validated.finalSummary.includes('Apex Gaming'));
+
+  // HTTP 200 OK with empty shell (zero usable data) surfaces real diagnostic details, NOT cookie error
+  const empty200Html = '<html><body><div id="__next"></div></body></html>';
+  const emptyIsolated = isolateTargetCampaignContent(empty200Html, 'unknown-slug');
+  assert.throws(
+    () =>
+      validateCampaignBriefState({
+        html: empty200Html,
+        crCampaignId: 'unknown-slug',
+        sawAuthGate: false,
+        httpStatus: 200,
+        finalUrl: 'https://contentrewards.com/c/campaigns/unknown-slug',
+        nextjsPayloadLength: 0,
+        isolated: emptyIsolated,
+        metaTitle: 'Campaign unknown-slug',
+        metaSummary: '',
+        rules: {
+          aiBanned: false,
+          aiBanReasons: [],
+          mandatoryHashtags: [],
+          requiredPhrases: [],
+          requiredBioUrls: [],
+          contentRules: [],
+          prohibitedContent: [],
+          otherRequirements: [],
+        },
+        docMaterials: [],
+        materialsLocked: false,
+      }),
+    (err: unknown) =>
+      err instanceof Error &&
+      !err.message.includes('Session cookie is missing or expired') &&
+      err.message.includes('HTTP 200') &&
+      err.message.includes('unknown-slug') &&
+      err.message.includes('chars HTML')
+  );
+
+  // HTTP 401 or /signin redirect DOES trigger session cookie error with HTTP status & final URL
+  assert.throws(
+    () =>
+      validateCampaignBriefState({
+        html: empty200Html,
+        crCampaignId: 'private-slug',
+        sawAuthGate: true,
+        httpStatus: 401,
+        finalUrl: 'https://contentrewards.com/signin',
+        isolated: emptyIsolated,
+        metaTitle: 'Campaign private-slug',
+        metaSummary: '',
+        rules: {
+          aiBanned: false,
+          aiBanReasons: [],
+          mandatoryHashtags: [],
+          requiredPhrases: [],
+          requiredBioUrls: [],
+          contentRules: [],
+          prohibitedContent: [],
+          otherRequirements: [],
+        },
+        docMaterials: [],
+        materialsLocked: true,
+      }),
+    (err: unknown) =>
+      err instanceof Error &&
+      err.message.includes(BOT_AUTH_OR_GATED_ERROR) &&
+      err.message.includes('HTTP 401') &&
+      err.message.includes('/signin')
+  );
+});
+
+test('fetchAndParseCampaign attaches Bearer JWT headers and surfaces real HTTP status/URL diagnostics on fetch failures', async () => {
+  const originalFetch = globalThis.fetch;
+  const beforeConfig = structuredClone(getDbSnapshot().systemConfig);
+  const capturedHeaders: Record<string, string>[] = [];
+
+  try {
+    clearRuntimeContentRewardsCookieCache();
+    const tokenPayload = Buffer.from(JSON.stringify({ exp: 9999999999 })).toString('base64url');
+    const validToken = `hdr.${tokenPayload}.sig`;
+    const seededConfig = await mutateDb((db) => {
+      db.systemConfig.botCookiesEncrypted = encryptSecret(
+        `__Host-cr-access-token=${validToken}; __Host-cr-session=sess_ok`
+      );
+      db.systemConfig.botStatus = 'active';
+      db.systemConfig.botPool = [
+        {
+          id: 'diag_bot_1',
+          label: 'Diagnostic Bot',
+          cookiesEncrypted: encryptSecret(
+            `__Host-cr-access-token=${validToken}; __Host-cr-session=sess_ok`
+          ),
+          cookieSummary: '__Host-cr-access-token, __Host-cr-session',
+          status: 'active',
+          successCount: 0,
+        },
+      ];
+      return structuredClone(db.systemConfig);
+    });
+
+    // Case 1: HTTP 500 server error must NOT falsely report expired cookie
+    globalThis.fetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+      capturedHeaders.push((init?.headers || {}) as Record<string, string>);
+      return new Response('Upstream maintenance error body', { status: 500 });
+    }) as typeof fetch;
+
+    await assert.rejects(
+      () =>
+        fetchAndParseCampaign({
+          rawUrl: 'https://contentrewards.com/c/campaigns/diag-slug-500',
+          systemConfig: seededConfig,
+        }),
+      (err: unknown) =>
+        err instanceof Error &&
+        err.message.includes('HTTP 500') &&
+        err.message.includes('diag-slug-500') &&
+        err.message.includes('chars') &&
+        !err.message.includes(BOT_AUTH_OR_GATED_ERROR)
+    );
+
+    assert.ok(capturedHeaders.length >= 1);
+    assert.equal(capturedHeaders[0].Authorization, `Bearer ${validToken}`);
+    assert.equal(capturedHeaders[0].Origin, 'https://contentrewards.com');
+    assert.equal(capturedHeaders[0].Referer, 'https://contentrewards.com/');
+
+    // Case 2: Redirect to /signin returns cookie auth error with final redirected URL diagnostic
+    globalThis.fetch = (async () => {
+      const resp = new Response('<html><body>Please sign in</body></html>', { status: 200 });
+      Object.defineProperty(resp, 'url', {
+        value: 'https://contentrewards.com/signin?next=%2Fc%2Fcampaigns%2Fdiag-slug-auth',
+      });
+      return resp;
+    }) as typeof fetch;
+
+    await assert.rejects(
+      () =>
+        fetchAndParseCampaign({
+          rawUrl: 'https://contentrewards.com/c/campaigns/diag-slug-auth',
+          systemConfig: seededConfig,
+        }),
+      (err: unknown) =>
+        err instanceof Error &&
+        err.message.includes(BOT_AUTH_OR_GATED_ERROR) &&
+        err.message.includes('https://contentrewards.com/signin')
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearRuntimeContentRewardsCookieCache();
+    await mutateDb((db) => {
+      db.systemConfig = beforeConfig;
+    });
+  }
+});
+
 
 
 

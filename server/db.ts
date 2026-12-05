@@ -27,6 +27,7 @@ import type {
   SupportTicket,
   SupportThread,
   SharedCampaignSnapshot,
+  VerifiedReview,
 } from '../shared/types';
 import {
   calculateCampaignOpportunityScore,
@@ -62,6 +63,7 @@ export interface ClipfyDatabase {
   notifications?: UserNotification[];
   publicAuditFeed?: AdminAuditFeedItem[];
   sharedSnapshots?: Record<string, SharedCampaignSnapshot>;
+  verifiedReviews?: VerifiedReview[];
   cacheHitsSaved?: number;
 }
 
@@ -133,6 +135,7 @@ export const defaultDb = (): ClipfyDatabase => ({
   notifications: [],
   publicAuditFeed: [],
   sharedSnapshots: {},
+  verifiedReviews: [],
   cacheHitsSaved: 0,
 });
 
@@ -394,12 +397,30 @@ export function normalizeLoadedDb(rawInput: unknown): ClipfyDatabase {
           typeof u.stallScanUsageCount === 'number' && Number.isFinite(u.stallScanUsageCount)
             ? Math.max(0, Math.round(u.stallScanUsageCount))
             : 0,
+        sliceChatUsageDate:
+          typeof u.sliceChatUsageDate === 'string' ? u.sliceChatUsageDate : undefined,
+        sliceChatUsageCount:
+          typeof u.sliceChatUsageCount === 'number' && Number.isFinite(u.sliceChatUsageCount)
+            ? Math.max(0, Math.round(u.sliceChatUsageCount))
+            : 0,
+        onboardingProfile:
+          u.onboardingProfile && typeof u.onboardingProfile === 'object'
+            ? u.onboardingProfile
+            : undefined,
         monthlyGoalUsd: sanitizeMonthlyGoalUsd(u.monthlyGoalUsd),
         clipperDna:
           u.clipperDna &&
           typeof u.clipperDna === 'object' &&
           Array.isArray(u.clipperDna.primaryPillars)
             ? u.clipperDna
+            : undefined,
+        streakDays:
+          typeof u.streakDays === 'number' && Number.isFinite(u.streakDays)
+            ? Math.max(0, Math.round(u.streakDays))
+            : 0,
+        streakLastDate:
+          typeof u.streakLastDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(u.streakLastDate)
+            ? u.streakLastDate
             : undefined,
       };
     });
@@ -604,6 +625,43 @@ export function normalizeLoadedDb(rawInput: unknown): ClipfyDatabase {
       parsed.sharedSnapshots && typeof parsed.sharedSnapshots === 'object'
         ? parsed.sharedSnapshots
         : {},
+    verifiedReviews: Array.isArray(parsed.verifiedReviews)
+      ? parsed.verifiedReviews
+          .filter(
+            (r): r is VerifiedReview =>
+              Boolean(
+                r &&
+                  typeof r === 'object' &&
+                  typeof r.id === 'string' &&
+                  typeof r.displayName === 'string' &&
+                  typeof r.quote === 'string' &&
+                  typeof r.platformNiche === 'string'
+              )
+          )
+          .map((r) => ({
+            id: r.id,
+            ...(typeof r.userId === 'string' && r.userId.trim() ? { userId: r.userId } : {}),
+            displayName: String(r.displayName).trim().slice(0, 60),
+            monogram: String(r.monogram || 'CL').trim().slice(0, 2).toUpperCase() || 'CL',
+            planTier: r.planTier === 'agency' ? ('agency' as const) : ('pro' as const),
+            rating:
+              typeof r.rating === 'number' && Number.isFinite(r.rating)
+                ? Math.max(1, Math.min(5, Math.round(r.rating)))
+                : 5,
+            platformNiche: String(r.platformNiche).trim().slice(0, 70),
+            quote: String(r.quote).trim().slice(0, 240),
+            ...(typeof r.resultTag === 'string' && r.resultTag.trim()
+              ? { resultTag: r.resultTag.trim().slice(0, 48) }
+              : {}),
+            verifiedAt:
+              typeof r.verifiedAt === 'string' && Number.isFinite(Date.parse(r.verifiedAt))
+                ? r.verifiedAt
+                : new Date().toISOString(),
+            source: r.source === 'curated' ? ('curated' as const) : ('user_submitted' as const),
+            approved: typeof r.approved === 'boolean' ? r.approved : true,
+          }))
+          .slice(0, 100)
+      : [],
     cacheHitsSaved,
   };
 }
@@ -1132,6 +1190,38 @@ export function touchUserActivity(
   }
 }
 
+export function recordUserClipperStreak(
+  db: ClipfyDatabase,
+  userId: string,
+  now = new Date()
+): number {
+  const target = (db.users || []).find((u) => u.id === userId);
+  if (!target) return 0;
+
+  const todayStr = now.toISOString().slice(0, 10);
+  const yesterdayStr = new Date(now.getTime() - 24 * 60 * 60 * 1000)
+    .toISOString()
+    .slice(0, 10);
+
+  const currentStreak =
+    typeof target.streakDays === 'number' && Number.isFinite(target.streakDays)
+      ? Math.max(0, Math.round(target.streakDays))
+      : 0;
+
+  if (target.streakLastDate === todayStr) {
+    target.streakDays = Math.max(1, currentStreak);
+  } else if (target.streakLastDate === yesterdayStr) {
+    target.streakDays = Math.max(1, currentStreak) + 1;
+    target.streakLastDate = todayStr;
+  } else {
+    target.streakDays = 1;
+    target.streakLastDate = todayStr;
+  }
+
+  target.lastActiveAt = now.toISOString();
+  return target.streakDays;
+}
+
 export function hasProOrAgencyAccess(db: ClipfyDatabase, user: User): boolean {
   const resolved = resolveEffectivePlanTier(db, user);
   return resolved.planTier === 'pro' || resolved.planTier === 'agency';
@@ -1188,12 +1278,30 @@ export function toPublicUser(user: User, db?: ClipfyDatabase): PublicUser {
       typeof rest.stallScanUsageCount === 'number' && Number.isFinite(rest.stallScanUsageCount)
         ? Math.max(0, Math.round(rest.stallScanUsageCount))
         : 0,
+    sliceChatUsageDate:
+      typeof rest.sliceChatUsageDate === 'string' ? rest.sliceChatUsageDate : undefined,
+    sliceChatUsageCount:
+      typeof rest.sliceChatUsageCount === 'number' && Number.isFinite(rest.sliceChatUsageCount)
+        ? Math.max(0, Math.round(rest.sliceChatUsageCount))
+        : 0,
+    onboardingProfile:
+      rest.onboardingProfile && typeof rest.onboardingProfile === 'object'
+        ? rest.onboardingProfile
+        : undefined,
     monthlyGoalUsd: sanitizeMonthlyGoalUsd(rest.monthlyGoalUsd),
     clipperDna:
       rest.clipperDna &&
       typeof rest.clipperDna === 'object' &&
       Array.isArray(rest.clipperDna.primaryPillars)
         ? rest.clipperDna
+        : undefined,
+    streakDays:
+      typeof rest.streakDays === 'number' && Number.isFinite(rest.streakDays)
+        ? Math.max(0, Math.round(rest.streakDays))
+        : 0,
+    streakLastDate:
+      typeof rest.streakLastDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(rest.streakLastDate)
+        ? rest.streakLastDate
         : undefined,
     remixDefaults: {
       ...DEFAULT_REMIX_DEFAULTS,
@@ -1963,10 +2071,15 @@ export function seedStarterWorkspaceForUser(db: ClipfyDatabase, userId: string):
 
 export async function saveSharedCampaignSnapshot(snapshot: SharedCampaignSnapshot): Promise<void> {
   await mutateDb((db) => {
-    if (!db.sharedSnapshots) {
+    if (!db.sharedSnapshots || typeof db.sharedSnapshots !== 'object') {
       db.sharedSnapshots = {};
     }
     db.sharedSnapshots[snapshot.token] = snapshot;
+    const entries = Object.entries(db.sharedSnapshots);
+    if (entries.length > 250) {
+      entries.sort((a, b) => Date.parse(b[1].createdAt) - Date.parse(a[1].createdAt));
+      db.sharedSnapshots = Object.fromEntries(entries.slice(0, 250));
+    }
   });
 }
 

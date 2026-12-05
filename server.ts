@@ -3,9 +3,16 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createServer as createViteServer } from 'vite';
-import { authRouter, settingsRouter, userRouter, supportRouter } from './server/routes/authAndSettings';
+import {
+  authRouter,
+  leaderboardRouter,
+  settingsRouter,
+  supportRouter,
+  userRouter,
+} from './server/routes/authAndSettings';
 import {
   activitiesRouter,
+  analyzeBatchRouter,
   campaignsRouter,
   copilotRouter,
   hooksRouter,
@@ -27,6 +34,9 @@ import {
   clipperDnaRouter,
 } from './server/routes/channels';
 import { reverseEngineerRouter } from './server/routes/reverseEngineer';
+import { reviewsRouter } from './server/routes/reviews';
+import { snapshotsRouter } from './server/routes/snapshots';
+import { sliceRouter } from './server/routes/sliceChat';
 
 async function startServer() {
   await initDb();
@@ -55,12 +65,14 @@ async function startServer() {
   app.use('/api/auth', authRouter);
   app.use('/api/user', userRouter);
   app.use('/api/settings', settingsRouter);
+  app.use('/api', leaderboardRouter);
   app.use('/api/support', supportRouter);
   app.use('/api/billing', billingRouter);
   app.use('/api/webhooks', whopWebhookRouter);
   app.use('/api/timestamps', timestampsRouter);
   app.use('/api/inspect-folder', folderInspectorRouter);
   app.use('/api/campaigns', campaignsRouter);
+  app.use('/api/analyze-batch', analyzeBatchRouter);
   app.use('/api/copilot', copilotRouter);
   app.use('/api/activities', activitiesRouter);
   app.use('/api/remix', remixRouter);
@@ -72,11 +84,17 @@ async function startServer() {
   app.use('/api/hooks', hooksRouter);
   app.use('/api/caption-variations', captionVariationsRouter);
   app.use('/api/reverse-engineer', reverseEngineerRouter);
+  app.use('/api/reviews', reviewsRouter);
+  app.use('/api/snapshots', snapshotsRouter);
   app.use('/api/uploads', uploadsRouter);
+  app.use('/api/slice', sliceRouter);
 
-  // Ensure unknown /api/* paths never fall through to Vite/SPA HTML
-  app.use('/api', (_req, res) => {
-    res.status(404).json({ error: 'API endpoint not found.' });
+  // Ensure unknown /api/* paths never fall through to Vite/SPA HTML and always return JSON
+  app.all('/api/*', (_req, res) => {
+    res.status(404).json({ ok: false, error: 'API endpoint not found.' });
+  });
+  app.all('/api', (_req, res) => {
+    res.status(404).json({ ok: false, error: 'API endpoint not found.' });
   });
 
   // Ensure body-parser or middleware errors on /api/* always return JSON
@@ -98,7 +116,33 @@ async function startServer() {
           : 500;
       const message =
         err instanceof Error ? err.message : 'Internal server error.';
-      res.status(status).json({ error: message });
+      res.status(status).json({ ok: false, error: message });
+    }
+  );
+
+  // Global fallback error handler to guarantee /api/* requests never return HTML
+  app.use(
+    (
+      err: unknown,
+      req: express.Request,
+      res: express.Response,
+      next: express.NextFunction
+    ) => {
+      if (req.path.startsWith('/api')) {
+        if (res.headersSent) {
+          next(err);
+          return;
+        }
+        const status =
+          typeof (err as { status?: number })?.status === 'number'
+            ? (err as { status: number }).status
+            : 500;
+        const message =
+          err instanceof Error ? err.message : 'Internal server error.';
+        res.status(status).json({ ok: false, error: message });
+        return;
+      }
+      next(err);
     }
   );
 

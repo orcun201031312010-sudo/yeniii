@@ -1,13 +1,23 @@
 import { Router } from 'express';
 import type {
   ChannelKit,
+  LeaderboardEntry,
+  LeaderboardLeague,
+  LeaderboardNiche,
+  LeaderboardPlatform,
   RemixBlueprint,
   RemixDefaults,
   SupportChatMessage,
   SupportThread,
   User,
 } from '../../shared/types';
-import { normalizeCrayoBaseUrl } from '../../shared/engine';
+import {
+  computeLeaderboardStanding,
+  getNextSundayResetIso,
+  maskLeaderboardHandle,
+  normalizeCrayoBaseUrl,
+  sortLeaderboardEntries,
+} from '../../shared/engine';
 import {
   appendActivity,
   appendCreditLedger,
@@ -32,6 +42,7 @@ import {
   verifySessionToken,
 } from '../vault';
 import {
+  clearRuntimeContentRewardsCookieCache,
   getEnvContentRewardsCookie,
   verifyContentRewardsSession,
 } from '../services/contentRewards';
@@ -45,6 +56,7 @@ export const authRouter = Router();
 export const settingsRouter = Router();
 export const userRouter = Router();
 export const supportRouter = Router();
+export const leaderboardRouter = Router();
 
 function extractEmailFromRequest(req: { headers?: { authorization?: string }; query?: Record<string, unknown> }): string | null {
   const authHeader = req.headers?.authorization || '';
@@ -898,6 +910,7 @@ settingsRouter.post('/cr-cookies', async (req: AuthedRequest, res) => {
     const nextStatus = statusMap[verified.status];
 
     const updated = await mutateDb((db) => {
+      clearRuntimeContentRewardsCookieCache('personal_user_cookie');
       const u = db.users.find((item) => item.id === req.user!.id);
       if (!u) throw new Error('User not found.');
       const encrypted = encryptSecret(verified.cookieHeader);
@@ -907,6 +920,7 @@ settingsRouter.post('/cr-cookies', async (req: AuthedRequest, res) => {
 
       // Sync into shared backend session config for admins or initial workspace setup
       if (req.user!.is_admin || !db.systemConfig.botCookiesEncrypted) {
+        clearRuntimeContentRewardsCookieCache('bot_workspace_primary');
         db.systemConfig.botCookiesEncrypted = encrypted;
         db.systemConfig.botCookieSummary = verified.summary;
         db.systemConfig.botStatus = verified.status;
@@ -947,6 +961,7 @@ settingsRouter.post('/cr-cookies', async (req: AuthedRequest, res) => {
 
 settingsRouter.delete('/cr-cookies', async (req: AuthedRequest, res) => {
   const updated = await mutateDb((db) => {
+    clearRuntimeContentRewardsCookieCache('personal_user_cookie');
     const u = db.users.find((item) => item.id === req.user!.id);
     if (!u) throw new Error('User not found.');
     delete u.personalCrCookiesEncrypted;
@@ -954,6 +969,7 @@ settingsRouter.delete('/cr-cookies', async (req: AuthedRequest, res) => {
     u.personalCrStatus = 'not_connected';
 
     if (req.user!.is_admin) {
+      clearRuntimeContentRewardsCookieCache('bot_workspace_primary');
       delete db.systemConfig.botCookiesEncrypted;
       delete db.systemConfig.botCookieSummary;
       db.systemConfig.botStatus = 'not_configured';
@@ -1304,45 +1320,379 @@ settingsRouter.post('/checkout', async (req: AuthedRequest, res) => {
   }
 });
 
-settingsRouter.get('/leaderboard', (_req, res) => {
+const BENCHMARK_CLIPPERS: LeaderboardEntry[] = [
+  {
+    id: 'b1',
+    name: 'Mert Clips',
+    planTier: 'pro',
+    primaryPlatform: 'TikTok',
+    niche: 'Podcasts',
+    weeklyViews: 1420500,
+    weeklyEarnings: 2130.75,
+    totalViews: 4890500,
+    estimatedEarnings: 7335.75,
+    clipsCount: 38,
+    referredCount: 12,
+    referralRewardsUsd: 180,
+    avgCpm: 1.5,
+    rankDelta: 2,
+  },
+  {
+    id: 'b2',
+    name: 'Sarah Viral',
+    planTier: 'agency',
+    primaryPlatform: 'YouTube Shorts',
+    niche: 'UGC Apps',
+    weeklyViews: 980200,
+    weeklyEarnings: 2107.43,
+    totalViews: 3640200,
+    estimatedEarnings: 7826.43,
+    clipsCount: 29,
+    referredCount: 15,
+    referralRewardsUsd: 225,
+    avgCpm: 2.15,
+    rankDelta: -1,
+  },
+  {
+    id: 'b3',
+    name: 'Alex TikToks',
+    planTier: 'pro',
+    primaryPlatform: 'Instagram Reels',
+    niche: 'Comedy',
+    weeklyViews: 745000,
+    weeklyEarnings: 1341.0,
+    totalViews: 2915000,
+    estimatedEarnings: 5247.0,
+    clipsCount: 24,
+    referredCount: 8,
+    referralRewardsUsd: 120,
+    avgCpm: 1.8,
+    rankDelta: 1,
+  },
+  {
+    id: 'b4',
+    name: 'Jordan Reels',
+    planTier: 'free',
+    primaryPlatform: 'Instagram Reels',
+    niche: 'UGC Apps',
+    weeklyViews: 512000,
+    weeklyEarnings: 998.4,
+    totalViews: 1940000,
+    estimatedEarnings: 3783.0,
+    clipsCount: 19,
+    referredCount: 5,
+    referralRewardsUsd: 75,
+    avgCpm: 1.95,
+    rankDelta: 3,
+  },
+  {
+    id: 'b5',
+    name: 'Chloe Shorts',
+    planTier: 'pro',
+    primaryPlatform: 'YouTube Shorts',
+    niche: 'Gaming',
+    weeklyViews: 429000,
+    weeklyEarnings: 793.65,
+    totalViews: 2180000,
+    estimatedEarnings: 4033.0,
+    clipsCount: 22,
+    referredCount: 6,
+    referralRewardsUsd: 90,
+    avgCpm: 1.85,
+    rankDelta: 0,
+  },
+  {
+    id: 'b6',
+    name: 'Devon Cuts',
+    planTier: 'agency',
+    primaryPlatform: 'TikTok',
+    niche: 'Finance',
+    weeklyViews: 356000,
+    weeklyEarnings: 747.6,
+    totalViews: 1720000,
+    estimatedEarnings: 3612.0,
+    clipsCount: 18,
+    referredCount: 9,
+    referralRewardsUsd: 135,
+    avgCpm: 2.1,
+    rankDelta: 2,
+  },
+  {
+    id: 'b7',
+    name: 'Nadia Edits',
+    planTier: 'pro',
+    primaryPlatform: 'TikTok',
+    niche: 'UGC Apps',
+    weeklyViews: 284500,
+    weeklyEarnings: 597.45,
+    totalViews: 1290000,
+    estimatedEarnings: 2709.0,
+    clipsCount: 15,
+    referredCount: 4,
+    referralRewardsUsd: 60,
+    avgCpm: 2.1,
+    rankDelta: -2,
+  },
+  {
+    id: 'b8',
+    name: 'Liam Podcasts',
+    planTier: 'pro',
+    primaryPlatform: 'YouTube Shorts',
+    niche: 'Podcasts',
+    weeklyViews: 218000,
+    weeklyEarnings: 414.2,
+    totalViews: 1140000,
+    estimatedEarnings: 2166.0,
+    clipsCount: 14,
+    referredCount: 3,
+    referralRewardsUsd: 45,
+    avgCpm: 1.9,
+    rankDelta: 1,
+  },
+  {
+    id: 'b9',
+    name: 'Maya UGC',
+    planTier: 'free',
+    primaryPlatform: 'Instagram Reels',
+    niche: 'Comedy',
+    weeklyViews: 164000,
+    weeklyEarnings: 295.2,
+    totalViews: 845000,
+    estimatedEarnings: 1521.0,
+    clipsCount: 11,
+    referredCount: 2,
+    referralRewardsUsd: 30,
+    avgCpm: 1.8,
+    rankDelta: -1,
+  },
+  {
+    id: 'b10',
+    name: 'Kai Finance',
+    planTier: 'pro',
+    primaryPlatform: 'YouTube Shorts',
+    niche: 'Finance',
+    weeklyViews: 112400,
+    weeklyEarnings: 247.28,
+    totalViews: 690000,
+    estimatedEarnings: 1518.0,
+    clipsCount: 9,
+    referredCount: 7,
+    referralRewardsUsd: 105,
+    avgCpm: 2.2,
+    rankDelta: 0,
+  },
+];
+
+function inferNicheForUser(u: User): LeaderboardNiche {
+  const text = [
+    ...(u.clipperDna?.primaryPillars || []),
+    ...(u.clipperDna?.recommendedCampaignTypes || []),
+  ]
+    .join(' ')
+    .toLowerCase();
+  if (/podcast|interview|talk/.test(text)) return 'Podcasts';
+  if (/gam|gta|fortnite|stream|twitch/.test(text)) return 'Gaming';
+  if (/comedy|standup|funny|reaction/.test(text)) return 'Comedy';
+  if (/financ|money|crypto|trad|saas|startup|business/.test(text)) return 'Finance';
+  return 'UGC Apps';
+}
+
+function inferPrimaryPlatformForUser(
+  u: User,
+  userClips: { platform: 'tiktok' | 'youtube' | 'instagram' }[]
+): LeaderboardPlatform {
+  if (userClips.length > 0) {
+    const counts = { tiktok: 0, youtube: 0, instagram: 0 };
+    for (const c of userClips) {
+      if (c.platform === 'youtube') counts.youtube += 1;
+      else if (c.platform === 'instagram') counts.instagram += 1;
+      else counts.tiktok += 1;
+    }
+    if (counts.youtube >= counts.tiktok && counts.youtube >= counts.instagram) {
+      return 'YouTube Shorts';
+    }
+    if (counts.instagram >= counts.tiktok && counts.instagram > counts.youtube) {
+      return 'Instagram Reels';
+    }
+    return 'TikTok';
+  }
+  if ((u.connectedYouTubeChannels?.length || 0) > 0) {
+    return 'YouTube Shorts';
+  }
+  const firstTheme = u.socialThemePages?.[0]?.platform;
+  if (firstTheme === 'youtube') return 'YouTube Shorts';
+  if (firstTheme === 'instagram') return 'Instagram Reels';
+  return 'TikTok';
+}
+
+function extractCallerUserId(req: {
+  headers?: { authorization?: string };
+}): string | null {
+  const authHeader = req.headers?.authorization || '';
+  const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  if (!bearer) return null;
+  try {
+    const payload = verifySessionToken(bearer);
+    return payload?.userId || null;
+  } catch {
+    return null;
+  }
+}
+
+export function buildLeaderboardResponsePayload(params: {
+  db: ReturnType<typeof getDbSnapshot>;
+  callerUserId?: string | null;
+  league?: LeaderboardLeague;
+  platformFilter?: string;
+}) {
+  const { db, callerUserId, league = 'weekly', platformFilter = 'all' } = params;
+  const nowMs = Date.now();
+  const sevenDaysAgoMs = nowMs - 7 * 86_400_000;
+
+  const realEntries: LeaderboardEntry[] = [];
+  const usedNames = new Set<string>();
+
+  for (const u of db.users) {
+    if (u.suspended) continue;
+    const isCurrentUser = Boolean(callerUserId && u.id === callerUserId);
+    if (!isCurrentUser && u.showOnLeaderboard === false) continue;
+
+    const rawHandle = (u.handle || u.name || u.email.split('@')[0] || 'Creator').trim();
+    if (
+      !isCurrentUser &&
+      (/@clipfy\.(local|test)$/i.test(u.email) || /^verify[\s_]*round/i.test(rawHandle))
+    ) {
+      continue;
+    }
+
+    const userClips = (db.publishedClips || []).filter((c) => c.userId === u.id);
+    const totalViews = userClips.reduce(
+      (acc, c) => acc + Math.max(0, Number(c.views) || 0),
+      0
+    );
+    const estimatedEarnings = Number(
+      userClips
+        .reduce((acc, c) => acc + Math.max(0, Number(c.estimatedEarnings) || 0), 0)
+        .toFixed(2)
+    );
+    const clipsCount = userClips.length;
+
+    const weeklyClips = userClips.filter((c) => {
+      const ts = Date.parse(c.lastSyncedAt || c.createdAt);
+      return Number.isFinite(ts) && ts >= sevenDaysAgoMs;
+    });
+    const weeklyViews = weeklyClips.reduce(
+      (acc, c) => acc + Math.max(0, Number(c.views) || 0),
+      0
+    );
+    const weeklyEarnings = Number(
+      weeklyClips
+        .reduce((acc, c) => acc + Math.max(0, Number(c.estimatedEarnings) || 0), 0)
+        .toFixed(2)
+    );
+
+    const referredCount = Number(u.referredCount ?? u.referredUsers?.length ?? 0);
+    const referralRewardsUsd = Number((referredCount * 15).toFixed(2));
+
+    if (!isCurrentUser && totalViews === 0 && clipsCount === 0 && referredCount === 0) {
+      continue;
+    }
+
+    const maskedName = maskLeaderboardHandle(rawHandle);
+    const isMasked = isCurrentUser && u.showOnLeaderboard === false;
+    const displayName = isMasked ? maskedName : rawHandle;
+    usedNames.add(rawHandle.toLowerCase());
+
+    const avgCpm =
+      totalViews > 0 ? Number(((estimatedEarnings / totalViews) * 1000).toFixed(2)) : 0;
+
+    realEntries.push({
+      id: u.id,
+      name: displayName,
+      maskedName,
+      isCurrentUser,
+      isMasked,
+      planTier: resolveEffectivePlanTier(db, u).planTier,
+      primaryPlatform: inferPrimaryPlatformForUser(u, userClips),
+      niche: inferNicheForUser(u),
+      weeklyViews,
+      weeklyEarnings,
+      totalViews,
+      estimatedEarnings,
+      clipsCount,
+      referredCount,
+      referralRewardsUsd,
+      avgCpm,
+      rankDelta: clipsCount > 0 ? 1 : 0,
+    });
+  }
+
+  const combinedAll: LeaderboardEntry[] = [
+    ...realEntries,
+    ...BENCHMARK_CLIPPERS.filter((b) => !usedNames.has(b.name.toLowerCase())),
+  ];
+
+  const validPlatform =
+    platformFilter === 'TikTok' ||
+    platformFilter === 'YouTube Shorts' ||
+    platformFilter === 'Instagram Reels'
+      ? platformFilter
+      : 'all';
+
+  const scoped =
+    validPlatform === 'all'
+      ? combinedAll
+      : combinedAll.filter((e) => e.primaryPlatform === validPlatform);
+
+  const sorted = sortLeaderboardEntries(scoped, league);
+  const standing = callerUserId
+    ? computeLeaderboardStanding({
+        entries: scoped.some((e) => e.isCurrentUser) ? scoped : combinedAll,
+        currentUserId: callerUserId,
+        league,
+      })
+    : null;
+
+  return {
+    seasonResetAt: getNextSundayResetIso(new Date(nowMs)),
+    leaderboard: sorted.slice(0, 25),
+    standing,
+  };
+}
+
+function handleGetLeaderboard(
+  req: {
+    headers?: { authorization?: string };
+    query?: Record<string, unknown>;
+  },
+  res: import('express').Response
+) {
   try {
     const db = getDbSnapshot();
-    const clippers = db.users
-      .filter((u) => u.showOnLeaderboard !== false && !u.suspended)
-      .map((u) => {
-        const userClips = db.publishedClips?.filter((c) => c.userId === u.id) || [];
-        const totalViews = userClips.reduce((acc, c) => acc + (c.views || 0), 0) + (u.campaignsAnalyzedCount || 0) * 1250;
-        const estimatedEarnings = userClips.reduce((acc, c) => acc + (c.estimatedEarnings || 0), 0) + (u.campaignsAnalyzedCount || 0) * 15;
-        const clipsCount = userClips.length || Math.floor((u.campaignsAnalyzedCount || 1) * 1.5);
-        return {
-          id: u.id,
-          name: u.name || u.email.split('@')[0],
-          planTier: resolveEffectivePlanTier(db, u).planTier,
-          totalViews,
-          estimatedEarnings,
-          clipsCount,
-          referredCount: u.referredCount || 0,
-        };
-      })
-      .sort((a, b) => b.totalViews - a.totalViews)
-      .slice(0, 25);
+    const callerUserId = extractCallerUserId(req);
+    const rawLeague = String(req.query?.league || 'weekly');
+    const league: LeaderboardLeague =
+      rawLeague === 'all_time' || rawLeague === 'referrers' ? rawLeague : 'weekly';
+    const platformFilter = String(req.query?.platform || 'all');
 
-    const defaultBenchmarks = [
-      { id: 'b1', name: 'Mert Clips', planTier: 'pro' as const, totalViews: 1420500, estimatedEarnings: 2130.75, clipsCount: 38, referredCount: 12 },
-      { id: 'b2', name: 'Sarah Viral', planTier: 'pro' as const, totalViews: 980200, estimatedEarnings: 1470.30, clipsCount: 29, referredCount: 8 },
-      { id: 'b3', name: 'Alex TikToks', planTier: 'pro' as const, totalViews: 745000, estimatedEarnings: 1117.50, clipsCount: 24, referredCount: 5 },
-      { id: 'b4', name: 'Jordan Reels', planTier: 'free' as const, totalViews: 412000, estimatedEarnings: 618.00, clipsCount: 17, referredCount: 2 },
-      { id: 'b5', name: 'Chloe Shorts', planTier: 'pro' as const, totalViews: 329000, estimatedEarnings: 493.50, clipsCount: 14, referredCount: 3 },
-    ];
-
-    const combined = [...clippers, ...defaultBenchmarks].slice(0, 20);
-    res.json({ leaderboard: combined });
+    const payload = buildLeaderboardResponsePayload({
+      db,
+      callerUserId,
+      league,
+      platformFilter,
+    });
+    res.json(payload);
   } catch (err) {
-    res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to fetch leaderboard.' });
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Failed to fetch leaderboard.',
+    });
   }
-});
+}
 
-settingsRouter.put('/leaderboard-optin', async (req: AuthedRequest, res) => {
+async function handlePutLeaderboardOptIn(
+  req: AuthedRequest,
+  res: import('express').Response
+) {
   const { showOnLeaderboard } = req.body as { showOnLeaderboard?: boolean };
   try {
     const updated = await mutateDb((db) => {
@@ -1353,7 +1703,26 @@ settingsRouter.put('/leaderboard-optin', async (req: AuthedRequest, res) => {
     });
     res.json({ user: toPublicUser(updated), success: true });
   } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : 'Update failed.' });
+    res
+      .status(400)
+      .json({ error: err instanceof Error ? err.message : 'Update failed.' });
   }
+}
+
+leaderboardRouter.get('/leaderboard', (req, res) => {
+  handleGetLeaderboard(req, res);
 });
+
+leaderboardRouter.put('/leaderboard-optin', requireAuth, (req: AuthedRequest, res) => {
+  void handlePutLeaderboardOptIn(req, res);
+});
+
+settingsRouter.get('/leaderboard', (req, res) => {
+  handleGetLeaderboard(req, res);
+});
+
+settingsRouter.put('/leaderboard-optin', (req: AuthedRequest, res) => {
+  void handlePutLeaderboardOptIn(req, res);
+});
+
 

@@ -26,6 +26,8 @@ import { buildCapCutSrt, findSourceFootageAssets } from '../../shared/engine';
 import { api } from '../lib/api';
 import { CelebrationBurst } from './ui/CelebrationBurst';
 import { useToast } from './ui/ToastStack';
+import { VerticalSafeZonePreview } from './VerticalSafeZonePreview';
+import { playCopyTick, playScanComplete } from '../utils/studioSound';
 
 interface HookCapCutStudioTabProps {
   campaign: Campaign | null;
@@ -81,6 +83,7 @@ export function HookCapCutStudioTab({
     Record<string, HookAndBlueprintStudioResult>
   >({});
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [selectedHookIdx, setSelectedHookIdx] = useState<number>(0);
   const lastHandledAutoGenRef = React.useRef<number>(0);
 
   // Viral Timestamp Finder state
@@ -110,6 +113,7 @@ export function HookCapCutStudioTab({
     }
     setError(null);
     setYtError(null);
+    setSelectedHookIdx(0);
     if (youtubeSourceAssets.length > 0 && !ytInputUrl) {
       setYtInputUrl(youtubeSourceAssets[0].url);
     }
@@ -141,6 +145,7 @@ export function HookCapCutStudioTab({
 
   function copyText(key: string, text: string) {
     navigator.clipboard?.writeText(text).catch(() => {});
+    playCopyTick();
     setCopiedKey(key);
     window.setTimeout(() => setCopiedKey(null), 1600);
   }
@@ -193,6 +198,8 @@ export function HookCapCutStudioTab({
         ...prev,
         [campaign.id]: res.studio,
       }));
+      setSelectedHookIdx(0);
+      playScanComplete();
       pushToast({
         kind: 'success',
         title: res.cached ? 'Loaded From 6h Cache' : 'Studio Blueprints Ready',
@@ -329,7 +336,7 @@ export function HookCapCutStudioTab({
               <option value="">General Campaign Brief (No specific clip)</option>
               {topVideos.map((v, idx) => (
                 <option key={v.id} value={v.videoUrl}>
-                  #{idx + 1} · {v.platform} · {(v.views || 0).toLocaleString()} views ·{' '}
+                  #{idx + 1} · {v.platform} · {Number(v.views || 0).toLocaleString('en-US')} views ·{' '}
                   {(v.caption || v.authorHandle || '').slice(0, 48)}
                 </option>
               ))}
@@ -394,67 +401,95 @@ export function HookCapCutStudioTab({
       {/* Hook & Blueprint Results */}
       {studio && (
         <div className="space-y-6 animate-studio-enter">
-          {/* 5 Viral Hooks */}
-          <div className="rounded-xl studio-card p-5 sm:p-6 space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Zap className="w-4 h-4 text-indigo-400" strokeWidth={1.75} />
-                <h3 className="text-sm font-semibold text-zinc-100">
-                  5 Opening Hooks (First 3 Seconds)
-                </h3>
+          {/* 5 Viral Hooks + Live 9:16 Safe-Zone Previewer */}
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+            <div className="xl:col-span-7 rounded-xl studio-card p-5 sm:p-6 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Zap className="w-4 h-4 text-indigo-400" strokeWidth={1.75} />
+                  <h3 className="text-sm font-semibold text-zinc-100">
+                    5 Opening Hooks (First 3 Seconds)
+                  </h3>
+                </div>
+                <span className="px-2 py-0.5 rounded-md bg-[#09090B] border border-zinc-800 text-[11px] font-mono-num text-zinc-400">
+                  Click any hook to preview 9:16
+                </span>
               </div>
-              <span className="px-2 py-0.5 rounded-md bg-[#09090B] border border-zinc-800 text-[11px] font-mono-num text-zinc-400">
-                {studio.hooks.length} hooks
-              </span>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {studio.hooks.map((hook, idx) => {
+                  const key = `hook-${hook.id}-${idx}`;
+                  const isCopied = copiedKey === key;
+                  const isPreviewSelected = idx === selectedHookIdx;
+                  return (
+                    <article
+                      key={key}
+                      onClick={() => setSelectedHookIdx(idx)}
+                      className={`rounded-lg bg-[#09090B] border transition-colors p-4 flex flex-col justify-between gap-3 cursor-pointer ${
+                        isPreviewSelected
+                          ? 'border-emerald-500/50 bg-[#131516]'
+                          : 'border-zinc-800/80 hover:border-zinc-700/80 hover:bg-[#151518]'
+                      }`}
+                    >
+                      <div className="space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className={`px-2 py-0.5 rounded-md border text-[11px] font-medium ${
+                              isPreviewSelected
+                                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                                : 'bg-indigo-500/10 border-indigo-500/20 text-indigo-300'
+                            }`}
+                          >
+                            Hook #{idx + 1} &middot; {hook.angle}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedHookIdx(idx);
+                              copyText(key, hook.hookText);
+                            }}
+                            className={`relative h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                              isCopied
+                                ? 'bg-emerald-500/10 border border-emerald-500/25 text-emerald-400'
+                                : 'bg-[#18181B] border border-zinc-800 hover:border-zinc-700 text-zinc-200'
+                            }`}
+                          >
+                            <CelebrationBurst active={isCopied} />
+                            {isCopied ? (
+                              <>
+                                <Check className="w-3.5 h-3.5" strokeWidth={1.75} />
+                                <span>Copied</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3.5 h-3.5 text-zinc-400" strokeWidth={1.75} />
+                                <span>Copy</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                        <p className="text-sm font-medium text-zinc-100 leading-snug">
+                          &ldquo;{hook.hookText}&rdquo;
+                        </p>
+                      </div>
+                      <p className="text-xs text-zinc-400 leading-relaxed">
+                        {hook.whyItWorks}
+                      </p>
+                    </article>
+                  );
+                })}
+              </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {studio.hooks.map((hook, idx) => {
-                const key = `hook-${hook.id}-${idx}`;
-                const isCopied = copiedKey === key;
-                return (
-                  <article
-                    key={key}
-                    className="rounded-lg bg-[#09090B] border border-zinc-800/80 hover:border-zinc-700/80 hover:bg-[#151518] transition-colors p-4 flex flex-col justify-between gap-3"
-                  >
-                    <div className="space-y-2.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="px-2 py-0.5 rounded-md bg-indigo-500/10 border border-indigo-500/20 text-[11px] font-medium text-indigo-300">
-                          Hook #{idx + 1} &middot; {hook.angle}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => copyText(key, hook.hookText)}
-                          className={`relative h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
-                            isCopied
-                              ? 'bg-emerald-500/10 border border-emerald-500/25 text-emerald-400'
-                              : 'bg-[#18181B] border border-zinc-800 hover:border-zinc-700 text-zinc-200'
-                          }`}
-                        >
-                          <CelebrationBurst active={isCopied} />
-                          {isCopied ? (
-                            <>
-                              <Check className="w-3.5 h-3.5" strokeWidth={1.75} />
-                              <span>Copied</span>
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="w-3.5 h-3.5 text-zinc-400" strokeWidth={1.75} />
-                              <span>Copy</span>
-                            </>
-                          )}
-                        </button>
-                      </div>
-                      <p className="text-sm font-medium text-zinc-100 leading-snug">
-                        &ldquo;{hook.hookText}&rdquo;
-                      </p>
-                    </div>
-                    <p className="text-xs text-zinc-400 leading-relaxed">
-                      {hook.whyItWorks}
-                    </p>
-                  </article>
-                );
-              })}
+            <div className="xl:col-span-5">
+              <VerticalSafeZonePreview
+                hookText={studio.hooks[selectedHookIdx]?.hookText || ''}
+                captionText={studio.blueprints[0]?.captionSuggestion || ''}
+                hashtags={campaign.rules?.mandatoryHashtags || []}
+                mentions={campaign.rules?.requiredHandles || []}
+                title="9:16 Hook Safe-Zone Preview"
+              />
             </div>
           </div>
 

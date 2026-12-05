@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import type {
   BotSessionEntry,
   CampaignRules,
@@ -18,8 +19,9 @@ import {
   parseCookieInput,
   sanitizeHashtagList,
 } from '../../shared/engine';
+import { getDbSnapshot, mutateDb } from '../db';
 import { analyzeCampaignWithGemini } from '../gemini';
-import { decryptSecret } from '../vault';
+import { decryptSecret, encryptSecret } from '../vault';
 
 const CHROME_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36';
@@ -28,21 +30,364 @@ const VERIFIED_JOIN_ACTION_FALLBACK = '40c3d843858746150a167bb951402cda92f99de01
 export const BOT_AUTH_OR_GATED_ERROR =
   'Session cookie is missing or expired and blocks campaign access — update CONTENTREWARDS_COOKIE in Settings.';
 
+interface RuntimeCookieEntry {
+  cookieHeader: string;
+  summary: string;
+  knownFingerprints: Set<string>;
+  updatedAt: string;
+}
+
+const runtimeCookieBySource = new Map<string, RuntimeCookieEntry>();
+
+export function clearRuntimeContentRewardsCookieCache(sourceId?: string): void {
+  if (sourceId) {
+    runtimeCookieBySource.delete(sourceId);
+  } else {
+    runtimeCookieBySource.clear();
+  }
+}
+
+function computeCookieFingerprint(raw: string): string {
+  return crypto.createHash('sha256').update(raw.trim(), 'utf8').digest('hex');
+}
+
+function hasContentRewardsRefreshSessionCookie(
+  cookieSource: Map<string, string> | Record<string, string>
+): boolean {
+  const getVal = (key: string): string | undefined =>
+    cookieSource instanceof Map ? cookieSource.get(key) : cookieSource[key];
+  return Boolean(
+    getVal('__Host-cr-session') ||
+      getVal('__Secure-cr-session') ||
+      getVal('cr-session')
+  );
+}
+
+export function parseCookieStringToMap(rawInput: string): Map<string, string> {
+  const map = new Map<string, string>();
+  const trimmed = rawInput.trim();
+  if (!trimmed) return map;
+
+  if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      return map;
+    }
+    const list = Array.isArray(parsed) ? parsed : [parsed];
+    for (const item of list) {
+      if (item && typeof item === 'object') {
+        const record = item as Record<string, unknown>;
+        const name = typeof record.name === 'string' ? record.name.trim() : '';
+        const value = typeof record.value === 'string' ? record.value : '';
+        if (name && value !== '') {
+          map.set(name, value);
+        }
+      }
+    }
+    return map;
+  }
+
+  const cleanHeader = trimmed.replace(/^cookie:\s*/i, '');
+  for (const part of cleanHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx > 0) {
+      const name = part.slice(0, idx).trim();
+      const value = part.slice(idx + 1).trim();
+      if (name && value !== '') {
+        map.set(name, value);
+      }
+    }
+  }
+  return map;
+}
+
+function serializeCookieMap(cookieMap: Map<string, string>): {
+  cookieHeader: string;
+  summary: string;
+  count: number;
+  cookieRecord: Record<string, string>;
+} {
+  const entries = Array.from(cookieMap.entries()).filter(
+    ([k, v]) => Boolean(k.trim()) && v !== ''
+  );
+  const cookieHeader = entries.map(([k, v]) => `${k}=${v}`).join('; ');
+  const cookieRecord = Object.fromEntries(entries);
+  const prioritized = entries
+    .map(([k]) => k)
+    .sort((a, b) => {
+      const score = (k: string) =>
+        k.startsWith('__Host-') ? 0 : k.startsWith('__Secure-') ? 1 : 2;
+      return score(a) - score(b);
+    });
+  const previewNames = prioritized.slice(0, 4).join(', ');
+  const suffix =
+    prioritized.length > 4 ? ` (+${prioritized.length - 4} more)` : '';
+  return {
+    cookieHeader,
+    summary: `${previewNames}${suffix}`,
+    count: entries.length,
+    cookieRecord,
+  };
+}
+
+export function normalizeCookieHeaderValue(rawInput?: string): string | undefined {
+  if (!rawInput || !rawInput.trim()) return undefined;
+  const map = parseCookieStringToMap(rawInput);
+  if (map.size === 0) return undefined;
+  return serializeCookieMap(map).cookieHeader || undefined;
+}
+
+export function extractSetCookieHeaders(headers: Headers): string[] {
+  const splitCookieLine = (line: string): string[] =>
+    line
+      .split(/,(?=\s*[^;=,\s]+=)/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+  if (typeof headers.getSetCookie === 'function') {
+    const list = headers
+      .getSetCookie()
+      .filter((s) => Boolean(s && s.trim()))
+      .flatMap(splitCookieLine);
+    if (list.length > 0) return list;
+  }
+  const combined = headers.get('set-cookie');
+  if (!combined || !combined.trim()) return [];
+  return splitCookieLine(combined);
+}
+
+export function mergeSetCookieIntoHeader(
+  existingRawCookie: string,
+  setCookieHeaders: string[]
+): {
+  cookieHeader: string;
+  summary: string;
+  changed: boolean;
+  updatedNames: string[];
+} {
+  const cookieMap = parseCookieStringToMap(existingRawCookie);
+  const updatedNames: string[] = [];
+  let changed = false;
+
+  for (const sc of setCookieHeaders) {
+    const firstSegment = sc.split(';')[0] || '';
+    const eqIdx = firstSegment.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const name = firstSegment.slice(0, eqIdx).trim();
+    const value = firstSegment.slice(eqIdx + 1).trim();
+    if (!name) continue;
+
+    const isExplicitClear =
+      value === '' ||
+      /;\s*Max-Age\s*=\s*0\b/i.test(sc) ||
+      /;\s*Expires\s*=\s*Thu,\s*01\s+Jan\s+1970\b/i.test(sc);
+
+    if (isExplicitClear) {
+      if (cookieMap.has(name)) {
+        cookieMap.delete(name);
+        changed = true;
+        updatedNames.push(name);
+      }
+      continue;
+    }
+
+    if (cookieMap.get(name) !== value) {
+      cookieMap.set(name, value);
+      changed = true;
+      updatedNames.push(name);
+    }
+  }
+
+  const serialized = serializeCookieMap(cookieMap);
+  return {
+    cookieHeader: serialized.cookieHeader,
+    summary: serialized.summary,
+    changed,
+    updatedNames: Array.from(new Set(updatedNames)),
+  };
+}
+
+async function persistRotatedCookieState(params: {
+  botId: string;
+  cookieHeader: string;
+  summary: string;
+  sourceFingerprints: string[];
+  userId?: string;
+}): Promise<{ cookiesEncrypted: string; cookieSummary: string }> {
+  const nowIso = new Date().toISOString();
+  const encrypted = encryptSecret(params.cookieHeader);
+  const newFingerprint = computeCookieFingerprint(params.cookieHeader);
+
+  const existingCache = runtimeCookieBySource.get(params.botId);
+  const knownFingerprints = new Set<string>(
+    existingCache ? Array.from(existingCache.knownFingerprints) : []
+  );
+  for (const fp of params.sourceFingerprints) {
+    if (fp) knownFingerprints.add(fp);
+  }
+  knownFingerprints.add(newFingerprint);
+
+  runtimeCookieBySource.set(params.botId, {
+    cookieHeader: params.cookieHeader,
+    summary: params.summary,
+    knownFingerprints,
+    updatedAt: nowIso,
+  });
+
+  try {
+    await mutateDb((db) => {
+      if (params.botId === 'personal_user_cookie') {
+        if (params.userId) {
+          const user = db.users.find((u) => u.id === params.userId);
+          if (user) {
+            user.personalCrCookiesEncrypted = encrypted;
+            user.personalCrCookieSummary = params.summary;
+            user.personalCrStatus = 'connected';
+          }
+        }
+        return;
+      }
+
+      if (params.botId === 'env_contentrewards_cookie') {
+        db.systemConfig.envRotatedCookiesEncrypted = encrypted;
+        db.systemConfig.envRotatedCookieSummary = params.summary;
+        db.systemConfig.envRotatedSourceHash =
+          params.sourceFingerprints[0] || newFingerprint;
+        db.systemConfig.envRotatedAt = nowIso;
+        if (!Array.isArray(db.systemConfig.botPool) || db.systemConfig.botPool.length === 0) {
+          db.systemConfig.botStatus = 'active';
+          db.systemConfig.botCookieSummary = params.summary;
+        }
+        return;
+      }
+
+      if (!Array.isArray(db.systemConfig.botPool)) {
+        db.systemConfig.botPool = [];
+      }
+      const target = db.systemConfig.botPool.find((b) => b.id === params.botId);
+      if (target) {
+        target.cookiesEncrypted = encrypted;
+        target.cookieSummary = params.summary;
+        target.status = 'active';
+        target.lastCheckedAt = nowIso;
+        delete target.lastError;
+      }
+
+      const primary =
+        db.systemConfig.botPool.find((b) => b.id === 'admin_cookie_override' && b.status === 'active') ||
+        db.systemConfig.botPool.find((b) => b.status === 'active');
+
+      if (
+        params.botId === 'bot_legacy_1' ||
+        params.botId === 'admin_cookie_override' ||
+        (primary && primary.id === params.botId)
+      ) {
+        db.systemConfig.botCookiesEncrypted = encrypted;
+        db.systemConfig.botCookieSummary = params.summary;
+        db.systemConfig.botStatus = 'active';
+        db.systemConfig.botStatusMessage = 'Session token automatically rotated via Set-Cookie.';
+      }
+    });
+  } catch {
+    // Runtime memory cache remains updated even if persistence fails in an isolated test
+  }
+
+  return { cookiesEncrypted: encrypted, cookieSummary: params.summary };
+}
+
+async function applyResponseCookieRotation(params: {
+  botId: string;
+  currentCookieHeader: string;
+  sourceFingerprints: string[];
+  headers: Headers;
+  isAuthFailureOrRedirect: boolean;
+  userId?: string;
+}): Promise<{
+  cookieHeader: string;
+  summary: string;
+  rotated: boolean;
+  updatedCookiesEncrypted?: string;
+  updatedCookieSummary?: string;
+}> {
+  if (params.isAuthFailureOrRedirect) {
+    const serialized = serializeCookieMap(parseCookieStringToMap(params.currentCookieHeader));
+    return {
+      cookieHeader: serialized.cookieHeader || params.currentCookieHeader,
+      summary: serialized.summary,
+      rotated: false,
+    };
+  }
+
+  const setCookies = extractSetCookieHeaders(params.headers);
+  if (setCookies.length === 0) {
+    const serialized = serializeCookieMap(parseCookieStringToMap(params.currentCookieHeader));
+    return {
+      cookieHeader: serialized.cookieHeader || params.currentCookieHeader,
+      summary: serialized.summary,
+      rotated: false,
+    };
+  }
+
+  const merged = mergeSetCookieIntoHeader(params.currentCookieHeader, setCookies);
+  if (!merged.changed || !merged.cookieHeader) {
+    return {
+      cookieHeader: merged.cookieHeader || params.currentCookieHeader,
+      summary: merged.summary,
+      rotated: false,
+    };
+  }
+
+  const persisted = await persistRotatedCookieState({
+    botId: params.botId,
+    cookieHeader: merged.cookieHeader,
+    summary: merged.summary,
+    sourceFingerprints: params.sourceFingerprints,
+    userId: params.userId,
+  });
+
+  return {
+    cookieHeader: merged.cookieHeader,
+    summary: merged.summary,
+    rotated: true,
+    updatedCookiesEncrypted: persisted.cookiesEncrypted,
+    updatedCookieSummary: persisted.cookieSummary,
+  };
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function buildDesktopHeaders(
+export function extractBearerTokenFromCookieHeader(
+  cookieHeader?: string
+): string | undefined {
+  if (!cookieHeader) return undefined;
+  const map = parseCookieStringToMap(cookieHeader);
+  const token =
+    map.get('__Host-cr-access-token') ||
+    map.get('cr-access-token') ||
+    map.get('__Secure-cr-access-token');
+  return token && token.trim() ? token.trim() : undefined;
+}
+
+export function buildDesktopHeaders(
   cookieHeader?: string,
   extra: Record<string, string> = {}
 ): Record<string, string> {
+  const normalizedCookie = cookieHeader
+    ? normalizeCookieHeaderValue(cookieHeader) || cookieHeader
+    : undefined;
+  const bearerToken = extractBearerTokenFromCookieHeader(normalizedCookie);
   return {
     'User-Agent': CHROME_UA,
-    Accept:
-      'text/html,application/xhtml+xml,application/xml;q=0.9,application/json;q=0.8,*/*;q=0.7',
+    Accept: 'text/html,application/xhtml+xml,application/json,*/*;q=0.8',
     'Accept-Language': 'en-US,en;q=0.9',
     Referer: 'https://contentrewards.com/',
-    ...(cookieHeader ? { Cookie: cookieHeader } : {}),
+    Origin: 'https://contentrewards.com',
+    ...(normalizedCookie ? { Cookie: normalizedCookie } : {}),
+    ...(bearerToken ? { Authorization: `Bearer ${bearerToken}` } : {}),
     ...extra,
   };
 }
@@ -98,7 +443,8 @@ export async function verifyContentRewardsSession(rawCookieInput: string): Promi
 }> {
   const parsed = parseCookieInput(rawCookieInput);
   const jwtCheck = inspectCrJwtExpiry(parsed.cookieMap);
-  if (jwtCheck.status === 'expired') {
+  const hasRefreshSession = hasContentRewardsRefreshSessionCookie(parsed.cookieMap);
+  if (jwtCheck.status === 'expired' && !hasRefreshSession) {
     return {
       status: 'expired',
       summary: parsed.summary,
@@ -138,13 +484,36 @@ export async function verifyContentRewardsSession(rawCookieInput: string): Promi
       }
     }
 
+    let finalCookieHeader = parsed.cookieHeader;
+    let finalSummary = parsed.summary;
+    let finalCount = parsed.count;
+    const setCookies = extractSetCookieHeaders(resp.headers);
+    if (setCookies.length > 0) {
+      const merged = mergeSetCookieIntoHeader(finalCookieHeader, setCookies);
+      if (merged.changed && merged.cookieHeader) {
+        finalCookieHeader = merged.cookieHeader;
+        finalSummary = merged.summary;
+        finalCount = parseCookieStringToMap(finalCookieHeader).size;
+      }
+    }
+
     return {
       status: 'active',
-      summary: parsed.summary,
-      cookieHeader: parsed.cookieHeader,
-      message: `Verified ${parsed.count} cookies (__Host-cr tokens preserved).`,
+      summary: finalSummary,
+      cookieHeader: finalCookieHeader,
+      message: `Verified ${finalCount} cookies (__Host-cr tokens preserved).`,
     };
   } catch {
+    if (jwtCheck.status === 'expired') {
+      return {
+        status: 'expired',
+        summary: parsed.summary,
+        cookieHeader: parsed.cookieHeader,
+        message:
+          jwtCheck.message ||
+          'Access token expired — live refresh deferred while offline.',
+      };
+    }
     return {
       status: 'active',
       summary: parsed.summary,
@@ -160,6 +529,8 @@ export async function checkBotSessionHealth(
   status: BotSessionEntry['status'];
   lastError?: string;
   lastCheckedAt: string;
+  updatedCookiesEncrypted?: string;
+  updatedCookieSummary?: string;
 }> {
   const now = new Date().toISOString();
   const decrypted = decryptSecret(entry.cookiesEncrypted);
@@ -171,19 +542,36 @@ export async function checkBotSessionHealth(
     };
   }
 
+  const baseFingerprint = computeCookieFingerprint(decrypted);
+  const cached = runtimeCookieBySource.get(entry.id);
+  const effectiveRaw =
+    cached && cached.knownFingerprints.has(baseFingerprint)
+      ? cached.cookieHeader
+      : decrypted;
+
+  const cookieMap = parseCookieStringToMap(effectiveRaw);
+  if (cookieMap.size === 0) {
+    return {
+      status: 'expired',
+      lastError: 'No valid cookies found in bot session.',
+      lastCheckedAt: now,
+    };
+  }
+  const serialized = serializeCookieMap(cookieMap);
+  const jwt = inspectCrJwtExpiry(serialized.cookieRecord);
+  const hasRefreshSession = hasContentRewardsRefreshSessionCookie(cookieMap);
+  if (jwt.status === 'expired' && !hasRefreshSession) {
+    return {
+      status: 'expired',
+      lastError: jwt.message || 'Access token JWT expired.',
+      lastCheckedAt: now,
+    };
+  }
+
   try {
-    const parsed = parseCookieInput(decrypted);
-    const jwt = inspectCrJwtExpiry(parsed.cookieMap);
-    if (jwt.status === 'expired') {
-      return {
-        status: 'expired',
-        lastError: jwt.message || 'Access token JWT expired.',
-        lastCheckedAt: now,
-      };
-    }
     const resp = await fetch('https://contentrewards.com/c/campaigns', {
       method: 'GET',
-      headers: buildDesktopHeaders(parsed.cookieHeader),
+      headers: buildDesktopHeaders(serialized.cookieHeader),
       redirect: 'manual',
       signal: AbortSignal.timeout(10000),
     });
@@ -212,13 +600,31 @@ export async function checkBotSessionHealth(
         };
       }
     }
+
+    const rotation = await applyResponseCookieRotation({
+      botId: entry.id,
+      currentCookieHeader: serialized.cookieHeader,
+      sourceFingerprints: [baseFingerprint],
+      headers: resp.headers,
+      isAuthFailureOrRedirect: false,
+    });
+
     return {
       status: 'active',
       lastCheckedAt: now,
+      ...(rotation.rotated
+        ? {
+            updatedCookiesEncrypted: rotation.updatedCookiesEncrypted,
+            updatedCookieSummary: rotation.updatedCookieSummary,
+          }
+        : {}),
     };
   } catch {
     return {
-      status: entry.status === 'expired' ? 'expired' : 'active',
+      status:
+        jwt.status === 'expired' || entry.status === 'expired'
+          ? 'expired'
+          : 'active',
       lastError: 'Network check deferred (offline/sandbox)',
       lastCheckedAt: now,
     };
@@ -279,24 +685,49 @@ export function isGenericSiteShellCopy(
 
 function isLoginOrAuthUrl(urlStr?: string | null): boolean {
   if (!urlStr) return false;
-  const lower = urlStr.toLowerCase();
+  let pathTarget = urlStr.toLowerCase();
+  try {
+    if (/^https?:\/\//i.test(urlStr)) {
+      pathTarget = new URL(urlStr).pathname.toLowerCase();
+    }
+  } catch {
+    // Fallback to raw lowercased string
+  }
   return (
-    lower.includes('/login') ||
-    lower.includes('/sign-in') ||
-    lower.includes('/signin') ||
-    lower.includes('/auth/') ||
-    lower.endsWith('/auth')
+    pathTarget.includes('/login') ||
+    pathTarget.includes('/sign-in') ||
+    pathTarget.includes('/signin') ||
+    pathTarget.includes('/auth/') ||
+    pathTarget.endsWith('/auth')
+  );
+}
+
+function hasNextJsHydrationOrRscMarkers(html: string): boolean {
+  if (!html) return false;
+  return (
+    /<script[^>]+id=["']__NEXT_DATA__["']/i.test(html) ||
+    /self\.__next_f\.push\s*\(/i.test(html) ||
+    /\/_next\/static\//i.test(html) ||
+    /<div[^>]+id=["'](?:__next|root|app)["']/i.test(html)
   );
 }
 
 function isLoginGateHtml(html: string): boolean {
   const text = stripHtmlToText(html).replace(/\s+/g, ' ').toLowerCase();
-  if (!text) return true;
+  const hasNextMarkers = hasNextJsHydrationOrRscMarkers(html);
+  const rscChunks = extractRscFlightChunks(html);
+
+  // Client-rendered Next.js pages often have an empty static body while data lives in scripts/APIs
+  if (!text) {
+    return !hasNextMarkers && rscChunks.length === 0;
+  }
+
+  const combinedPayload = `${text}\n${rscChunks.join('\n')}`;
   if (
     /\b(sign\s+in\s+to\s+(?:continue|view|content\s*rewards)|log\s+in\s+to\s+(?:continue|view|content\s*rewards)|welcome\s+back,\s+sign\s+in|continue\s+with\s+google)\b/i.test(
       text
     ) &&
-    !/\b(rules|requirements|hashtags?|prohibited|max\s*payout|cpm)\b/i.test(text)
+    !/\b(rules|requirements|hashtags?|prohibited|max\s*payout|cpm)\b/i.test(combinedPayload)
   ) {
     return true;
   }
@@ -305,25 +736,53 @@ function isLoginGateHtml(html: string): boolean {
 
 export function extractRscFlightChunks(html: string): string[] {
   const chunks: string[] = [];
+  const seen = new Set<string>();
+  const addChunk = (raw: string | undefined) => {
+    const val = raw?.trim();
+    if (!val) return;
+    const decoded = decodeHtmlAndEscapes(val);
+    if (!seen.has(decoded)) {
+      seen.add(decoded);
+      chunks.push(decoded);
+    }
+  };
 
-  const nextDataMatch = html.match(
-    /<script[^>]+id=["']__NEXT_DATA__["'][^>]*>([\s\S]*?)<\/script>/i
-  );
-  if (nextDataMatch?.[1]) {
-    chunks.push(decodeHtmlAndEscapes(nextDataMatch[1]));
+  // 1. <script id="__NEXT_DATA__" ...>...</script> (any attribute order)
+  const nextDataRegex =
+    /<script\b[^>]*id=["']__NEXT_DATA__["'][^>]*>([\s\S]*?)<\/script>/gi;
+  let nextDataMatch: RegExpExecArray | null;
+  while ((nextDataMatch = nextDataRegex.exec(html)) !== null) {
+    addChunk(nextDataMatch[1]);
   }
 
-  const pushRegex = /self\.__next_f\.push\(\[\s*\d+\s*,\s*("(?:\\.|[^"\\])*")\s*\]\)/g;
+  // 2. Embedded JSON script tags (<script type="application/json">...)
+  const jsonScriptRegex =
+    /<script\b[^>]*type=["']application\/(?:ld\+)?json["'][^>]*>([\s\S]*?)<\/script>/gi;
+  let jsonMatch: RegExpExecArray | null;
+  while ((jsonMatch = jsonScriptRegex.exec(html)) !== null) {
+    addChunk(jsonMatch[1]);
+  }
+
+  // 3. Next.js App Router RSC flight chunks: self.__next_f.push([1,"..."]) or single-quoted / object
+  const pushDoubleRegex =
+    /self\.__next_f\.push\(\[\s*\d+\s*,\s*("(?:\\.|[^"\\])*")\s*\]\)/g;
   let match: RegExpExecArray | null;
-  while ((match = pushRegex.exec(html)) !== null) {
+  while ((match = pushDoubleRegex.exec(html)) !== null) {
     try {
       const parsedStr = JSON.parse(match[1]) as string;
-      if (typeof parsedStr === 'string' && parsedStr.trim()) {
-        chunks.push(decodeHtmlAndEscapes(parsedStr));
+      if (typeof parsedStr === 'string') {
+        addChunk(parsedStr);
       }
     } catch {
-      chunks.push(decodeHtmlAndEscapes(match[1]));
+      addChunk(match[1]);
     }
+  }
+
+  const pushObjRegex =
+    /self\.__next_f\.push\(\[\s*\d+\s*,\s*(\{[\s\S]*?\})\s*\]\)/g;
+  let objMatch: RegExpExecArray | null;
+  while ((objMatch = pushObjRegex.exec(html)) !== null) {
+    addChunk(objMatch[1]);
   }
 
   return chunks;
@@ -331,9 +790,22 @@ export function extractRscFlightChunks(html: string): string[] {
 
 function extractBalancedJsonSnippets(text: string): Record<string, unknown>[] {
   const objects: Record<string, unknown>[] = [];
+  const trimmed = text.trim();
+  if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+    try {
+      const direct = JSON.parse(trimmed) as unknown;
+      if (direct && typeof direct === 'object' && !Array.isArray(direct)) {
+        objects.push(direct as Record<string, unknown>);
+        return objects;
+      }
+    } catch {
+      // Fall through to incremental balanced scan
+    }
+  }
+
   // Extract JSON objects embedded in RSC flight lines (e.g. "3:{...}" or raw "{...}")
   let i = 0;
-  while (i < text.length && objects.length < 150) {
+  while (i < text.length && objects.length < 180) {
     const start = text.indexOf('{', i);
     if (start < 0) break;
 
@@ -342,7 +814,7 @@ function extractBalancedJsonSnippets(text: string): Record<string, unknown>[] {
     let escaped = false;
     let end = -1;
 
-    for (let j = start; j < text.length && j - start < 40_000; j++) {
+    for (let j = start; j < text.length && j - start < 250_000; j++) {
       const ch = text[j];
       if (inString) {
         if (escaped) {
@@ -385,15 +857,95 @@ function extractBalancedJsonSnippets(text: string): Record<string, unknown>[] {
   return objects;
 }
 
+interface NextJsExtractedEconomics {
+  cpmRate?: number;
+  maxPayoutPerClip?: number;
+  budgetRemaining?: number;
+  budgetRemainingPercent?: number;
+}
+
 interface IsolatedCampaignPayload {
   title?: string;
   summary?: string;
   rulesText?: string;
   hashtags: string[];
+  extractedUrls: string[];
+  nextjsPayloadText?: string;
+  nextjsEconomics?: NextJsExtractedEconomics;
+  nextBuildId?: string;
   isolatedHtml: string;
   matchedTargetNode: boolean;
   startDate?: string;
   startDateIsApprox: boolean;
+  endDate?: string;
+}
+
+function parseJsonNumberField(val: unknown): number | undefined {
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  if (typeof val === 'string') {
+    const cleaned = val.replace(/[$,\s]/g, '');
+    if (!cleaned) return undefined;
+    const num = Number(cleaned);
+    if (Number.isFinite(num)) return num;
+  }
+  return undefined;
+}
+
+function parseIsoDateField(val: unknown): string | undefined {
+  if (typeof val !== 'string' || !val.trim()) return undefined;
+  const isoMatch = val.match(/\b(20\d{2}-\d{2}-\d{2})\b/);
+  if (isoMatch?.[1]) return isoMatch[1];
+  const parsed = Date.parse(val);
+  if (Number.isFinite(parsed)) {
+    return new Date(parsed).toISOString().slice(0, 10);
+  }
+  return undefined;
+}
+
+function collectUrlsFromUnknown(root: unknown, depth = 0, out = new Set<string>()): string[] {
+  if (root == null || depth > 10 || out.size >= 80) return Array.from(out);
+  if (typeof root === 'string') {
+    const matches = root.match(/https?:\/\/[^\s"'<>\\)]+/gi) || [];
+    for (const m of matches) {
+      out.add(m.replace(/[.,;]+$/, ''));
+    }
+    return Array.from(out);
+  }
+  if (Array.isArray(root)) {
+    for (const item of root) {
+      collectUrlsFromUnknown(item, depth + 1, out);
+    }
+    return Array.from(out);
+  }
+  if (typeof root === 'object') {
+    for (const val of Object.values(root as Record<string, unknown>)) {
+      collectUrlsFromUnknown(val, depth + 1, out);
+    }
+  }
+  return Array.from(out);
+}
+
+function flattenRuleValue(val: unknown, depth = 0): string[] {
+  if (val == null || depth > 5) return [];
+  if (typeof val === 'string') {
+    const cleaned = decodeHtmlAndEscapes(val.replace(/<[^>]+>/g, '\n')).trim();
+    return cleaned ? [cleaned] : [];
+  }
+  if (Array.isArray(val)) {
+    return val.flatMap((item) => flattenRuleValue(item, depth + 1));
+  }
+  if (typeof val === 'object') {
+    const obj = val as Record<string, unknown>;
+    const parts: string[] = [];
+    for (const key of ['title', 'label', 'heading', 'text', 'rule', 'description', 'content', 'value', 'prohibited', 'requirements', 'items', 'bullets']) {
+      if (obj[key] !== undefined) {
+        parts.push(...flattenRuleValue(obj[key], depth + 1));
+      }
+    }
+    if (parts.length > 0) return parts;
+    return Object.values(obj).flatMap((v) => flattenRuleValue(v, depth + 1));
+  }
+  return [];
 }
 
 function findMatchingCampaignNode(
@@ -401,7 +953,7 @@ function findMatchingCampaignNode(
   targetSlug: string,
   depth = 0
 ): Record<string, unknown> | null {
-  if (!root || typeof root !== 'object' || depth > 12) return null;
+  if (!root || typeof root !== 'object' || depth > 14) return null;
   if (Array.isArray(root)) {
     for (const item of root) {
       const hit = findMatchingCampaignNode(item, targetSlug, depth + 1);
@@ -422,10 +974,12 @@ function findMatchingCampaignNode(
   const hasCampaignShape =
     typeof obj.title === 'string' ||
     typeof obj.name === 'string' ||
+    typeof obj.campaignTitle === 'string' ||
     typeof obj.description === 'string' ||
     typeof obj.brief === 'string' ||
     typeof obj.rules === 'string' ||
-    Array.isArray(obj.rules);
+    Array.isArray(obj.rules) ||
+    (obj.rules !== null && typeof obj.rules === 'object');
 
   if (isTargetMatch && hasCampaignShape) {
     return obj;
@@ -434,6 +988,50 @@ function findMatchingCampaignNode(
   for (const val of Object.values(obj)) {
     if (val && typeof val === 'object') {
       const hit = findMatchingCampaignNode(val, targetSlug, depth + 1);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+function findFallbackCampaignShapeNode(
+  root: unknown,
+  crCampaignId: string,
+  depth = 0
+): Record<string, unknown> | null {
+  if (!root || typeof root !== 'object' || depth > 10) return null;
+  if (Array.isArray(root)) {
+    for (const item of root) {
+      const hit = findFallbackCampaignShapeNode(item, crCampaignId, depth + 1);
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  const obj = root as Record<string, unknown>;
+  const titleCandidate = obj.title ?? obj.name ?? obj.campaignTitle;
+  const hasTitle =
+    typeof titleCandidate === 'string' &&
+    titleCandidate.trim().length >= 3 &&
+    !isGenericSiteShellCopy(titleCandidate, crCampaignId, titleCandidate);
+  const hasBriefFields =
+    obj.rules !== undefined ||
+    obj.requirements !== undefined ||
+    obj.instructions !== undefined ||
+    obj.guidelines !== undefined ||
+    obj.cpm !== undefined ||
+    obj.cpmRate !== undefined ||
+    obj.budgetRemaining !== undefined ||
+    obj.remainingBudget !== undefined ||
+    obj.mandatoryHashtags !== undefined;
+
+  if (hasTitle && hasBriefFields) {
+    return obj;
+  }
+
+  for (const val of Object.values(obj)) {
+    if (val && typeof val === 'object') {
+      const hit = findFallbackCampaignShapeNode(val, crCampaignId, depth + 1);
       if (hit) return hit;
     }
   }
@@ -462,26 +1060,151 @@ function stripSiblingCampaignBleed(html: string, targetSlug: string): string {
   return scoped;
 }
 
+function extractNodeEconomicsAndDates(
+  node: Record<string, unknown>
+): {
+  economics: NextJsExtractedEconomics;
+  startDate?: string;
+  endDate?: string;
+} {
+  const cpmRaw =
+    parseJsonNumberField(
+      node.cpmRate ??
+        node.cpm ??
+        node.cpm_rate ??
+        node.ratePer1k ??
+        node.ratePerThousand ??
+        node.rewardPer1k
+    ) ??
+    (typeof node.cpmCents === 'number' ? node.cpmCents / 100 : undefined);
+  const cpmRate =
+    cpmRaw !== undefined && cpmRaw > 0 && cpmRaw <= 200
+      ? Number(cpmRaw.toFixed(2))
+      : undefined;
+
+  const maxPayoutRaw = parseJsonNumberField(
+    node.maxPayoutPerClip ??
+      node.maxPayout ??
+      node.max_payout ??
+      node.capPerVideo ??
+      node.maxRewardPerPost
+  );
+  const maxPayoutPerClip =
+    maxPayoutRaw !== undefined && maxPayoutRaw > 0
+      ? Number(maxPayoutRaw.toFixed(2))
+      : undefined;
+
+  const totalBudget = parseJsonNumberField(
+    node.totalBudget ?? node.budget ?? node.poolSize ?? node.allocatedBudget
+  );
+  const spentBudget = parseJsonNumberField(node.spentBudget ?? node.paidOut);
+  let budgetRemaining = parseJsonNumberField(
+    node.budgetRemaining ?? node.remainingBudget ?? node.remaining_budget ?? node.availableBudget
+  );
+  if (
+    budgetRemaining === undefined &&
+    totalBudget !== undefined &&
+    spentBudget !== undefined
+  ) {
+    budgetRemaining = Math.max(0, totalBudget - spentBudget);
+  }
+  if (budgetRemaining !== undefined) {
+    budgetRemaining = Number(budgetRemaining.toFixed(2));
+  }
+
+  let budgetRemainingPercent = parseJsonNumberField(
+    node.budgetRemainingPercent ?? node.remainingPercent ?? node.budgetPercent
+  );
+  if (
+    budgetRemainingPercent === undefined &&
+    budgetRemaining !== undefined &&
+    totalBudget !== undefined &&
+    totalBudget > 0
+  ) {
+    budgetRemainingPercent = Math.max(
+      0,
+      Math.min(100, Math.round((budgetRemaining / totalBudget) * 100))
+    );
+  }
+
+  const startDate =
+    parseIsoDateField(node.startDate) ||
+    parseIsoDateField(node.launchedAt) ||
+    parseIsoDateField(node.startsAt) ||
+    parseIsoDateField(node.createdAt);
+
+  const endDate =
+    parseIsoDateField(node.endDate) ||
+    parseIsoDateField(node.cutoffDate) ||
+    parseIsoDateField(node.deadline) ||
+    parseIsoDateField(node.endsAt) ||
+    parseIsoDateField(node.expiresAt);
+
+  return {
+    economics: {
+      ...(cpmRate !== undefined ? { cpmRate } : {}),
+      ...(maxPayoutPerClip !== undefined ? { maxPayoutPerClip } : {}),
+      ...(budgetRemaining !== undefined ? { budgetRemaining } : {}),
+      ...(budgetRemainingPercent !== undefined ? { budgetRemainingPercent } : {}),
+    },
+    startDate,
+    endDate,
+  };
+}
+
 export function isolateTargetCampaignContent(
   html: string,
-  crCampaignId: string
+  crCampaignId: string,
+  extraPayloads: string[] = []
 ): IsolatedCampaignPayload {
   const targetSlug = normalizeCampaignSlug(crCampaignId);
-  const rscChunks = extractRscFlightChunks(html);
+  const rscChunks = [...extractRscFlightChunks(html), ...extraPayloads].filter(Boolean);
 
+  let nextBuildId: string | undefined;
   let matchedNode: Record<string, unknown> | null = null;
+  const parsedJsonObjects: Record<string, unknown>[] = [];
+
   for (const chunk of rscChunks) {
-    if (!normalizeCampaignSlug(chunk).includes(targetSlug) && !chunk.toLowerCase().includes(crCampaignId.toLowerCase())) {
-      continue;
+    const snippets = extractBalancedJsonSnippets(chunk);
+    for (const jsonObj of snippets) {
+      if (!nextBuildId && typeof jsonObj.buildId === 'string' && jsonObj.buildId.trim()) {
+        nextBuildId = jsonObj.buildId.trim();
+      }
+      parsedJsonObjects.push(jsonObj);
+      if (
+        !matchedNode &&
+        (normalizeCampaignSlug(chunk).includes(targetSlug) ||
+          chunk.toLowerCase().includes(crCampaignId.toLowerCase()))
+      ) {
+        const hit = findMatchingCampaignNode(jsonObj, targetSlug);
+        if (hit) {
+          matchedNode = hit;
+        }
+      }
     }
-    for (const jsonObj of extractBalancedJsonSnippets(chunk)) {
+  }
+
+  // Also check combined flight text in case a campaign JSON node was split across two push() calls
+  if (!matchedNode && rscChunks.length > 1) {
+    const combined = rscChunks.join('');
+    for (const jsonObj of extractBalancedJsonSnippets(combined)) {
       const hit = findMatchingCampaignNode(jsonObj, targetSlug);
       if (hit) {
         matchedNode = hit;
         break;
       }
     }
-    if (matchedNode) break;
+  }
+
+  // Fallback for pages where __NEXT_DATA__ / API payload holds campaign fields without repeating slug inside sub-object
+  if (!matchedNode) {
+    for (const jsonObj of parsedJsonObjects) {
+      const hit = findFallbackCampaignShapeNode(jsonObj, crCampaignId);
+      if (hit) {
+        matchedNode = hit;
+        break;
+      }
+    }
   }
 
   const isolatedHtml = stripSiblingCampaignBleed(html, targetSlug);
@@ -500,6 +1223,11 @@ export function isolateTargetCampaignContent(
   let jsonSummary: string | undefined;
   let jsonRulesText: string | undefined;
   let jsonHashtags: string[] = [];
+  let extractedUrls: string[] = [];
+  let nextjsEconomics: NextJsExtractedEconomics | undefined;
+  let jsonStartDate: string | undefined;
+  let jsonEndDate: string | undefined;
+  let nextjsPayloadText: string | undefined;
 
   if (matchedNode) {
     const rawT = matchedNode.title ?? matchedNode.name ?? matchedNode.campaignTitle;
@@ -521,21 +1249,52 @@ export function isolateTargetCampaignContent(
       }
     }
 
-    const rawRules = matchedNode.rules ?? matchedNode.requirements ?? matchedNode.instructions;
-    if (typeof rawRules === 'string' && rawRules.trim()) {
-      jsonRulesText = decodeHtmlAndEscapes(rawRules.replace(/<[^>]+>/g, '\n'));
-    } else if (Array.isArray(rawRules)) {
-      jsonRulesText = rawRules
-        .map((r) => (typeof r === 'string' ? r : ''))
-        .filter(Boolean)
-        .map((r) => decodeHtmlAndEscapes(r))
-        .join('\n');
+    const ruleParts = [
+      ...flattenRuleValue(matchedNode.rules),
+      ...flattenRuleValue(matchedNode.requirements),
+      ...flattenRuleValue(matchedNode.instructions),
+      ...flattenRuleValue(matchedNode.guidelines),
+      ...flattenRuleValue(matchedNode.prohibited),
+      ...flattenRuleValue(matchedNode.prohibitedContent),
+    ].filter(Boolean);
+    if (ruleParts.length > 0) {
+      jsonRulesText = Array.from(new Set(ruleParts)).join('\n');
     }
 
-    if (Array.isArray(matchedNode.hashtags)) {
-      jsonHashtags = sanitizeHashtagList(
-        matchedNode.hashtags.filter((h): h is string => typeof h === 'string')
-      );
+    const rawTags = [
+      ...(Array.isArray(matchedNode.hashtags) ? matchedNode.hashtags : []),
+      ...(Array.isArray(matchedNode.mandatoryHashtags) ? matchedNode.mandatoryHashtags : []),
+      ...(Array.isArray(matchedNode.requiredHashtags) ? matchedNode.requiredHashtags : []),
+    ].filter((h): h is string => typeof h === 'string');
+    if (rawTags.length > 0) {
+      jsonHashtags = sanitizeHashtagList(rawTags);
+    }
+
+    extractedUrls = collectUrlsFromUnknown(matchedNode);
+    const econAndDates = extractNodeEconomicsAndDates(matchedNode);
+    nextjsEconomics = econAndDates.economics;
+    jsonStartDate = econAndDates.startDate;
+    jsonEndDate = econAndDates.endDate;
+
+    try {
+      nextjsPayloadText = JSON.stringify(matchedNode, null, 2).slice(0, 14_000);
+    } catch {
+      nextjsPayloadText = undefined;
+    }
+  } else if (rscChunks.length > 0) {
+    // Even without an exact matchedNode, preserve relevant RSC/Next.js chunks for Gemini & URL extraction
+    const targetChunks = rscChunks.filter(
+      (c) =>
+        normalizeCampaignSlug(c).includes(targetSlug) ||
+        /(?:cpm|budget|hashtags?|rules|docs\.google\.com|notion\.so|requirements)/i.test(c)
+    );
+    const urlSet = new Set<string>();
+    for (const c of targetChunks) {
+      for (const u of collectUrlsFromUnknown(c)) urlSet.add(u);
+    }
+    extractedUrls = Array.from(urlSet);
+    if (targetChunks.length > 0) {
+      nextjsPayloadText = targetChunks.join('\n').slice(0, 14_000);
     }
   }
 
@@ -577,10 +1336,15 @@ export function isolateTargetCampaignContent(
     summary: visibleSummary,
     rulesText: jsonRulesText,
     hashtags: jsonHashtags,
+    extractedUrls,
+    nextjsPayloadText,
+    nextjsEconomics,
+    nextBuildId,
     isolatedHtml,
     matchedTargetNode: Boolean(matchedNode),
-    startDate: parsedDate.startDate,
-    startDateIsApprox: parsedDate.startDateIsApprox,
+    startDate: jsonStartDate || parsedDate.startDate,
+    startDateIsApprox: jsonStartDate ? false : parsedDate.startDateIsApprox,
+    endDate: jsonEndDate,
   };
 }
 
@@ -617,6 +1381,7 @@ function extractTitleAndMetaFromHtml(
     summary,
     startDate: payload.startDate,
     startDateIsApprox: payload.startDateIsApprox,
+    endDate: payload.endDate,
   };
 }
 
@@ -718,6 +1483,7 @@ async function fetchGoogleDocTxt(
   rawHtml?: string;
   charCount: number;
   sourceLabel: 'Google Doc';
+  authBlocked?: boolean;
 } | null> {
   const match = docUrl.match(
     /https:\/\/docs\.google\.com\/document\/d\/([a-zA-Z0-9_-]+)/
@@ -747,14 +1513,28 @@ async function fetchGoogleDocTxt(
       }).catch(() => null),
     ]);
 
+    if (txtResp.status === 401 || txtResp.status === 403) {
+      return {
+        text: '',
+        charCount: 0,
+        sourceLabel: 'Google Doc',
+        authBlocked: true,
+      };
+    }
     if (!txtResp.ok) return null;
     const contentType = txtResp.headers.get('content-type') || '';
     const text = await txtResp.text();
     if (
       contentType.includes('text/html') &&
-      text.toLowerCase().includes('sign in')
+      (text.toLowerCase().includes('sign in') ||
+        text.toLowerCase().includes('accounts.google.com/servicelogin'))
     ) {
-      return null;
+      return {
+        text: '',
+        charCount: 0,
+        sourceLabel: 'Google Doc',
+        authBlocked: true,
+      };
     }
     const clean = decodeHtmlAndEscapes(text).trim();
     if (!clean) return null;
@@ -907,6 +1687,7 @@ export async function fetchExternalRuleDoc(
   rawHtml?: string;
   charCount: number;
   sourceLabel: 'Google Doc' | 'Notion';
+  authBlocked?: boolean;
 } | null> {
   try {
     const host = new URL(docUrl).hostname.toLowerCase().replace(/^www\./, '');
@@ -928,6 +1709,8 @@ export interface BotStatusUpdate {
   lastError?: string;
   lastCheckedAt: string;
   incrementSuccess?: boolean;
+  updatedCookiesEncrypted?: string;
+  updatedCookieSummary?: string;
 }
 
 export interface CampaignScrapeResult {
@@ -939,6 +1722,8 @@ export interface CampaignScrapeResult {
   startDateIsApprox: boolean;
   endDate?: string;
   materialsLocked: boolean;
+  cookieBlocked: boolean;
+  docAuthBlocked: boolean;
   usedBotAutoJoin: boolean;
   diagnostics: string[];
   materials: ProvidedMaterial[];
@@ -962,23 +1747,93 @@ interface DecryptedBotCandidate {
   label: string;
   cookieHeader: string;
   status: BotSessionEntry['status'];
+  sourceFingerprint?: string;
 }
 
-export function getEnvContentRewardsCookie(): DecryptedBotCandidate | null {
+function safeReadSystemConfig(): SystemConfig | undefined {
+  try {
+    return getDbSnapshot().systemConfig;
+  } catch {
+    return undefined;
+  }
+}
+
+export function getEnvContentRewardsCookie(
+  systemConfig?: SystemConfig
+): DecryptedBotCandidate | null {
   const raw = process.env.CONTENTREWARDS_COOKIE?.trim();
   if (!raw) return null;
-  try {
-    const parsed = parseCookieInput(raw);
-    const jwt = inspectCrJwtExpiry(parsed.cookieMap);
-    return {
-      id: 'env_contentrewards_cookie',
-      label: 'CONTENTREWARDS_COOKIE (.env)',
-      cookieHeader: parsed.cookieHeader,
-      status: jwt.status === 'expired' ? 'expired' : 'active',
-    };
-  } catch {
-    return null;
+
+  const envFingerprint = computeCookieFingerprint(raw);
+  const sys = systemConfig ?? safeReadSystemConfig();
+
+  let effectiveRaw = raw;
+  const runtimeCached = runtimeCookieBySource.get('env_contentrewards_cookie');
+  if (runtimeCached && runtimeCached.knownFingerprints.has(envFingerprint)) {
+    effectiveRaw = runtimeCached.cookieHeader;
+  } else if (
+    sys?.envRotatedCookiesEncrypted &&
+    sys?.envRotatedSourceHash === envFingerprint
+  ) {
+    const decryptedRotated = decryptSecret(sys.envRotatedCookiesEncrypted);
+    if (decryptedRotated) {
+      effectiveRaw = decryptedRotated;
+      const serializedRotated = serializeCookieMap(parseCookieStringToMap(decryptedRotated));
+      if (serializedRotated.cookieHeader) {
+        runtimeCookieBySource.set('env_contentrewards_cookie', {
+          cookieHeader: serializedRotated.cookieHeader,
+          summary: serializedRotated.summary,
+          knownFingerprints: new Set([
+            envFingerprint,
+            computeCookieFingerprint(serializedRotated.cookieHeader),
+          ]),
+          updatedAt: sys.envRotatedAt || new Date().toISOString(),
+        });
+      }
+    }
   }
+
+  const cookieMap = parseCookieStringToMap(effectiveRaw);
+  if (cookieMap.size === 0) return null;
+  const serialized = serializeCookieMap(cookieMap);
+  const jwt = inspectCrJwtExpiry(serialized.cookieRecord);
+  const canAutoRefresh = hasContentRewardsRefreshSessionCookie(cookieMap);
+
+  return {
+    id: 'env_contentrewards_cookie',
+    label: 'CONTENTREWARDS_COOKIE (.env)',
+    cookieHeader: serialized.cookieHeader,
+    status: jwt.status === 'expired' && !canAutoRefresh ? 'expired' : 'active',
+    sourceFingerprint: envFingerprint,
+  };
+}
+
+function resolveNormalizedBotCandidate(params: {
+  id: string;
+  label: string;
+  encrypted: string;
+  status: BotSessionEntry['status'];
+}): DecryptedBotCandidate | null {
+  const decrypted = decryptSecret(params.encrypted);
+  if (!decrypted) return null;
+
+  const baseFingerprint = computeCookieFingerprint(decrypted);
+  const cached = runtimeCookieBySource.get(params.id);
+  const effectiveRaw =
+    cached && cached.knownFingerprints.has(baseFingerprint)
+      ? cached.cookieHeader
+      : decrypted;
+
+  const normalizedHeader = normalizeCookieHeaderValue(effectiveRaw);
+  if (!normalizedHeader) return null;
+
+  return {
+    id: params.id,
+    label: params.label,
+    cookieHeader: normalizedHeader,
+    status: params.status,
+    sourceFingerprint: baseFingerprint,
+  };
 }
 
 function collectBotCandidates(systemConfig: SystemConfig): {
@@ -993,21 +1848,21 @@ function collectBotCandidates(systemConfig: SystemConfig): {
     (b) => b.id === 'admin_cookie_override' && b.status === 'active'
   );
   if (adminOverrideBot) {
-    const decrypted = decryptSecret(adminOverrideBot.cookiesEncrypted);
-    if (decrypted) {
-      bots.push({
-        id: adminOverrideBot.id,
-        label: adminOverrideBot.label,
-        cookieHeader: decrypted,
-        status: adminOverrideBot.status,
-      });
+    const resolved = resolveNormalizedBotCandidate({
+      id: adminOverrideBot.id,
+      label: adminOverrideBot.label,
+      encrypted: adminOverrideBot.cookiesEncrypted,
+      status: adminOverrideBot.status,
+    });
+    if (resolved) {
+      bots.push(resolved);
     } else if (adminOverrideBot.cookiesEncrypted) {
       decryptFailedCount += 1;
     }
   }
 
   // Next priority for shared backend session: process.env.CONTENTREWARDS_COOKIE
-  const envBot = getEnvContentRewardsCookie();
+  const envBot = getEnvContentRewardsCookie(systemConfig);
   if (envBot && envBot.status === 'active') {
     bots.push(envBot);
   }
@@ -1020,28 +1875,28 @@ function collectBotCandidates(systemConfig: SystemConfig): {
   ];
 
   for (const entry of ordered) {
-    const decrypted = decryptSecret(entry.cookiesEncrypted);
-    if (decrypted) {
-      bots.push({
-        id: entry.id,
-        label: entry.label,
-        cookieHeader: decrypted,
-        status: entry.status,
-      });
+    const resolved = resolveNormalizedBotCandidate({
+      id: entry.id,
+      label: entry.label,
+      encrypted: entry.cookiesEncrypted,
+      status: entry.status,
+    });
+    if (resolved) {
+      bots.push(resolved);
     } else if (entry.cookiesEncrypted) {
       decryptFailedCount += 1;
     }
   }
 
   if (!bots.some((b) => b.id !== 'env_contentrewards_cookie') && systemConfig.botCookiesEncrypted) {
-    const legacy = decryptSecret(systemConfig.botCookiesEncrypted);
-    if (legacy) {
-      bots.push({
-        id: 'bot_legacy_1',
-        label: 'Primary Shared Bot',
-        cookieHeader: legacy,
-        status: systemConfig.botStatus === 'active' ? 'active' : 'expired',
-      });
+    const resolvedLegacy = resolveNormalizedBotCandidate({
+      id: 'bot_legacy_1',
+      label: 'Primary Shared Bot',
+      encrypted: systemConfig.botCookiesEncrypted,
+      status: systemConfig.botStatus === 'active' ? 'active' : 'expired',
+    });
+    if (resolvedLegacy) {
+      bots.push(resolvedLegacy);
     } else {
       decryptFailedCount += 1;
     }
@@ -1052,6 +1907,20 @@ function collectBotCandidates(systemConfig: SystemConfig): {
   }
 
   return { bots, decryptFailedCount };
+}
+
+export function getActiveContentRewardsCookie(
+  input?: string | SystemConfig
+): string | undefined {
+  if (typeof input === 'string') {
+    return normalizeCookieHeaderValue(input);
+  }
+  const sys = input ?? safeReadSystemConfig();
+  if (!sys) {
+    return getEnvContentRewardsCookie()?.cookieHeader;
+  }
+  const { bots } = collectBotCandidates(sys);
+  return bots[0]?.cookieHeader;
 }
 
 export async function testLiveContentRewardsAccess(
@@ -1081,7 +1950,8 @@ export async function testLiveContentRewardsAccess(
   try {
     const parsed = parseCookieInput(activeCandidate.cookieHeader);
     const jwt = inspectCrJwtExpiry(parsed.cookieMap);
-    if (jwt.status === 'expired') {
+    const canAutoRefresh = hasContentRewardsRefreshSessionCookie(parsed.cookieMap);
+    if (jwt.status === 'expired' && !canAutoRefresh) {
       return {
         status: 'expiring_blocked',
         message: jwt.message || 'Access token JWT expired — paste a fresh cookie export.',
@@ -1133,6 +2003,16 @@ export async function testLiveContentRewardsAccess(
       };
     }
 
+    await applyResponseCookieRotation({
+      botId: activeCandidate.id,
+      currentCookieHeader: parsed.cookieHeader,
+      sourceFingerprints: activeCandidate.sourceFingerprint
+        ? [activeCandidate.sourceFingerprint]
+        : [],
+      headers: resp.headers,
+      isAuthFailureOrRedirect: false,
+    });
+
     return {
       status: 'healthy',
       message: `Session healthy via ${activeCandidate.label} (HTTP ${resp.status}).`,
@@ -1154,6 +2034,7 @@ export async function testLiveContentRewardsAccess(
 
 export async function fetchAndParseCampaign(params: {
   rawUrl: string;
+  userId?: string;
   personalCookiesEncrypted?: string;
   personalCrStatus?: string;
   systemConfig: SystemConfig;
@@ -1163,10 +2044,21 @@ export async function fetchAndParseCampaign(params: {
   const botStatusUpdates: BotStatusUpdate[] = [];
   let geminiCallCount = 0;
 
-  const personalCookies =
+  const decryptedPersonal =
     params.personalCrStatus === 'connected'
       ? decryptSecret(params.personalCookiesEncrypted) || undefined
       : undefined;
+  const personalSourceFingerprint = decryptedPersonal
+    ? computeCookieFingerprint(decryptedPersonal)
+    : undefined;
+  const cachedPersonal = runtimeCookieBySource.get('personal_user_cookie');
+  let personalCookies =
+    decryptedPersonal &&
+    personalSourceFingerprint &&
+    cachedPersonal &&
+    cachedPersonal.knownFingerprints.has(personalSourceFingerprint)
+      ? cachedPersonal.cookieHeader
+      : normalizeCookieHeaderValue(decryptedPersonal);
 
   const { bots: botCandidates, decryptFailedCount } = collectBotCandidates(
     params.systemConfig
@@ -1184,7 +2076,24 @@ export async function fetchAndParseCampaign(params: {
   let html = '';
   let fetchMode: 'personal' | 'unauthenticated' | 'bot' = 'unauthenticated';
   let activeBotUsed: DecryptedBotCandidate | undefined;
+  let activeCookieHeaderForApi: string | undefined;
+  let activeBotCandidateForApi:
+    | { id: string; sourceFingerprint?: string }
+    | undefined;
   let sawAuthGate = false;
+  let httpStatus: number | undefined;
+  let finalUrl = normalizedUrl;
+  let lastAttemptDiagnostic: {
+    source: string;
+    status?: number;
+    finalUrl: string;
+    snippetLength: number;
+    error?: string;
+  } = {
+    source: 'none',
+    finalUrl: normalizedUrl,
+    snippetLength: 0,
+  };
 
   if (personalCookies) {
     fetchMode = 'personal';
@@ -1195,29 +2104,69 @@ export async function fetchAndParseCampaign(params: {
         redirect: 'follow',
         signal: AbortSignal.timeout(15000),
       });
+      const respUrl = resp.url || normalizedUrl;
+      const isAuthHttp = resp.status === 401 || resp.status === 403;
+      const isLoginRedirect = isLoginOrAuthUrl(respUrl);
+
       if (resp.ok) {
         const candidateHtml = await resp.text();
-        if (isLoginOrAuthUrl(resp.url) || isLoginGateHtml(candidateHtml)) {
+        lastAttemptDiagnostic = {
+          source: 'personal_cookie',
+          status: resp.status,
+          finalUrl: respUrl,
+          snippetLength: candidateHtml.length,
+        };
+        if (isLoginRedirect || isLoginGateHtml(candidateHtml)) {
           sawAuthGate = true;
           diagnostics.push(
-            'Personal session redirected to login/auth gate — failing over to Shared Bot Pool.'
+            `Personal session hit login/auth gate (HTTP ${resp.status} -> ${respUrl}, ${candidateHtml.length} chars) — failing over to Shared Bot Pool.`
           );
         } else {
+          const personalRotation = await applyResponseCookieRotation({
+            botId: 'personal_user_cookie',
+            currentCookieHeader: personalCookies,
+            sourceFingerprints: personalSourceFingerprint ? [personalSourceFingerprint] : [],
+            headers: resp.headers,
+            isAuthFailureOrRedirect: false,
+            userId: params.userId,
+          });
+          personalCookies = personalRotation.cookieHeader;
+          activeCookieHeaderForApi = personalCookies;
+          activeBotCandidateForApi = {
+            id: 'personal_user_cookie',
+            sourceFingerprint: personalSourceFingerprint,
+          };
           html = candidateHtml;
+          httpStatus = resp.status;
+          finalUrl = respUrl;
           diagnostics.push(
-            `Fetched campaign page using personal read-only session (${countCookies(
+            `Fetched campaign page using personal read-only session (HTTP ${resp.status}, ${respUrl}, ${countCookies(
               personalCookies
             )} cookies, ${html.length} chars)`
           );
         }
       } else {
-        if (resp.status === 401 || resp.status === 403) sawAuthGate = true;
-        diagnostics.push(`Personal session GET returned HTTP ${resp.status}`);
+        const errBody = await resp.text().catch(() => '');
+        lastAttemptDiagnostic = {
+          source: 'personal_cookie',
+          status: resp.status,
+          finalUrl: respUrl,
+          snippetLength: errBody.length,
+        };
+        if (isAuthHttp || isLoginRedirect) sawAuthGate = true;
+        diagnostics.push(
+          `Personal session GET returned HTTP ${resp.status} (${respUrl}, ${errBody.length} chars)`
+        );
       }
     } catch (err) {
-      diagnostics.push(
-        `Personal session fetch note: ${err instanceof Error ? err.message : 'Network error'}`
-      );
+      const msg = err instanceof Error ? err.message : 'Network error';
+      lastAttemptDiagnostic = {
+        source: 'personal_cookie',
+        finalUrl: normalizedUrl,
+        snippetLength: 0,
+        error: msg,
+      };
+      diagnostics.push(`Personal session fetch note: ${msg}`);
     }
   }
 
@@ -1232,64 +2181,113 @@ export async function fetchAndParseCampaign(params: {
           redirect: 'follow',
           signal: AbortSignal.timeout(15000),
         });
+        const respUrl = resp.url || normalizedUrl;
+        const isAuthHttp = resp.status === 401 || resp.status === 403;
+        const isLoginRedirect = isLoginOrAuthUrl(respUrl);
 
-        if (resp.status === 401 || resp.status === 403 || resp.status === 429) {
-          if (resp.status === 401 || resp.status === 403) sawAuthGate = true;
+        if (isAuthHttp || resp.status === 429) {
+          const errBody = await resp.text().catch(() => '');
+          lastAttemptDiagnostic = {
+            source: bot.label,
+            status: resp.status,
+            finalUrl: respUrl,
+            snippetLength: errBody.length,
+          };
+          if (isAuthHttp || isLoginRedirect) sawAuthGate = true;
           const nextStatus: BotSessionEntry['status'] =
             resp.status === 429 ? 'rate_limited' : 'expired';
           botStatusUpdates.push({
             botId: bot.id,
             status: nextStatus,
-            lastError: `HTTP ${resp.status} during campaign GET`,
+            lastError: `HTTP ${resp.status} during campaign GET (${respUrl})`,
             lastCheckedAt: new Date().toISOString(),
           });
           diagnostics.push(
-            `Shared Bot "${bot.label}" returned HTTP ${resp.status} — failing over to next bot...`
+            `Shared Bot "${bot.label}" returned HTTP ${resp.status} (${respUrl}, ${errBody.length} chars) — failing over to next bot...`
           );
           continue;
         }
 
         if (resp.ok) {
           const candidateHtml = await resp.text();
-          if (isLoginOrAuthUrl(resp.url) || isLoginGateHtml(candidateHtml)) {
+          lastAttemptDiagnostic = {
+            source: bot.label,
+            status: resp.status,
+            finalUrl: respUrl,
+            snippetLength: candidateHtml.length,
+          };
+          if (isLoginRedirect || isLoginGateHtml(candidateHtml)) {
             sawAuthGate = true;
             botStatusUpdates.push({
               botId: bot.id,
               status: 'expired',
-              lastError: 'Redirected to login/auth gate during campaign GET',
+              lastError: `Redirected to login/auth gate (${respUrl})`,
               lastCheckedAt: new Date().toISOString(),
             });
             diagnostics.push(
-              `Shared Bot "${bot.label}" hit login/auth gate — failing over to next bot...`
+              `Shared Bot "${bot.label}" hit login/auth gate (HTTP ${resp.status} -> ${respUrl}, ${candidateHtml.length} chars) — failing over to next bot...`
             );
             continue;
           }
 
+          const botGetRotation = await applyResponseCookieRotation({
+            botId: bot.id,
+            currentCookieHeader: bot.cookieHeader,
+            sourceFingerprints: bot.sourceFingerprint ? [bot.sourceFingerprint] : [],
+            headers: resp.headers,
+            isAuthFailureOrRedirect: false,
+          });
+          bot.cookieHeader = botGetRotation.cookieHeader;
+
           html = candidateHtml;
+          httpStatus = resp.status;
+          finalUrl = respUrl;
           sawAuthGate = false;
           fetchMode = 'bot';
           activeBotUsed = bot;
+          activeCookieHeaderForApi = bot.cookieHeader;
+          activeBotCandidateForApi = {
+            id: bot.id,
+            sourceFingerprint: bot.sourceFingerprint,
+          };
           botStatusUpdates.push({
             botId: bot.id,
             status: 'active',
             lastCheckedAt: new Date().toISOString(),
+            ...(botGetRotation.rotated
+              ? {
+                  updatedCookiesEncrypted: botGetRotation.updatedCookiesEncrypted,
+                  updatedCookieSummary: botGetRotation.updatedCookieSummary,
+                }
+              : {}),
           });
           diagnostics.push(
-            `Fetched campaign page using Shared Bot "${bot.label}" (${countCookies(
+            `Fetched campaign page using Shared Bot "${bot.label}" (HTTP ${resp.status}, ${respUrl}, ${countCookies(
               bot.cookieHeader
             )} cookies, ${html.length} chars)`
           );
           break;
         }
+
+        const errBody = await resp.text().catch(() => '');
+        lastAttemptDiagnostic = {
+          source: bot.label,
+          status: resp.status,
+          finalUrl: respUrl,
+          snippetLength: errBody.length,
+        };
         diagnostics.push(
-          `Shared Bot "${bot.label}" campaign fetch returned HTTP ${resp.status}`
+          `Shared Bot "${bot.label}" campaign fetch returned HTTP ${resp.status} (${respUrl}, ${errBody.length} chars)`
         );
       } catch (err) {
-        diagnostics.push(
-          `Shared Bot "${bot.label}" network fetch note: ${
-            err instanceof Error ? err.message : 'Network error'
-          }`
-        );
+        const msg = err instanceof Error ? err.message : 'Network error';
+        lastAttemptDiagnostic = {
+          source: bot.label,
+          finalUrl: normalizedUrl,
+          snippetLength: 0,
+          error: msg,
+        };
+        diagnostics.push(`Shared Bot "${bot.label}" network fetch note: ${msg}`);
       }
     }
   }
@@ -1303,40 +2301,155 @@ export async function fetchAndParseCampaign(params: {
         redirect: 'follow',
         signal: AbortSignal.timeout(15000),
       });
+      const respUrl = resp.url || normalizedUrl;
       if (resp.ok) {
         const candidateHtml = await resp.text();
-        if (isLoginOrAuthUrl(resp.url) || isLoginGateHtml(candidateHtml)) {
+        lastAttemptDiagnostic = {
+          source: 'anonymous',
+          status: resp.status,
+          finalUrl: respUrl,
+          snippetLength: candidateHtml.length,
+        };
+        if (isLoginOrAuthUrl(respUrl) || isLoginGateHtml(candidateHtml)) {
           sawAuthGate = true;
-          diagnostics.push('Anonymous GET redirected to login/auth gate.');
+          diagnostics.push(
+            `Anonymous GET hit login/auth gate (HTTP ${resp.status} -> ${respUrl}, ${candidateHtml.length} chars).`
+          );
         } else {
           html = candidateHtml;
+          httpStatus = resp.status;
+          finalUrl = respUrl;
           sawAuthGate = false;
           diagnostics.push(
-            `Fetched public campaign page anonymously (0 cookies — no active session, ${html.length} chars)`
+            `Fetched public campaign page anonymously (HTTP ${resp.status}, ${respUrl}, 0 cookies, ${html.length} chars)`
           );
         }
       } else {
-        if (resp.status === 401 || resp.status === 403) sawAuthGate = true;
-        diagnostics.push(`Initial public campaign page fetch returned HTTP ${resp.status}`);
+        const errBody = await resp.text().catch(() => '');
+        lastAttemptDiagnostic = {
+          source: 'anonymous',
+          status: resp.status,
+          finalUrl: respUrl,
+          snippetLength: errBody.length,
+        };
+        if (resp.status === 401 || resp.status === 403 || isLoginOrAuthUrl(respUrl)) {
+          sawAuthGate = true;
+        }
+        diagnostics.push(
+          `Initial public campaign page fetch returned HTTP ${resp.status} (${respUrl}, ${errBody.length} chars)`
+        );
       }
     } catch (err) {
-      diagnostics.push(
-        `Campaign page network fetch note: ${
-          err instanceof Error ? err.message : 'Network error'
-        }`
-      );
+      const msg = err instanceof Error ? err.message : 'Network error';
+      lastAttemptDiagnostic = {
+        source: 'anonymous',
+        finalUrl: normalizedUrl,
+        snippetLength: 0,
+        error: msg,
+      };
+      diagnostics.push(`Campaign page network fetch note: ${msg}`);
     }
   }
 
   if (!html) {
-    throw new Error(BOT_AUTH_OR_GATED_ERROR);
+    const diagSummary = `HTTP ${lastAttemptDiagnostic.status ?? 'network'} · ${lastAttemptDiagnostic.finalUrl} · ${lastAttemptDiagnostic.snippetLength} chars${lastAttemptDiagnostic.error ? ` · ${lastAttemptDiagnostic.error}` : ''}`;
+    if (
+      sawAuthGate ||
+      lastAttemptDiagnostic.status === 401 ||
+      lastAttemptDiagnostic.status === 403 ||
+      isLoginOrAuthUrl(lastAttemptDiagnostic.finalUrl)
+    ) {
+      throw new Error(`${BOT_AUTH_OR_GATED_ERROR} [${diagSummary}]`);
+    }
+    throw new Error(`Failed to load campaign page [${diagSummary}]`);
   }
 
   let isolated = isolateTargetCampaignContent(html, crCampaignId);
+
+  // If Next.js returned a client-rendered 200 OK shell without embedded campaign JSON in HTML,
+  // query Next.js RSC / _next/data / Campaign JSON API using Bearer JWT + full Cookie headers.
+  const extraApiPayloads: string[] = [];
+  if (
+    !isolated.matchedTargetNode &&
+    (!isolated.rulesText || stripHtmlToText(isolated.isolatedHtml).length < 150)
+  ) {
+    const apiCandidates: { url: string; headers: Record<string, string>; label: string }[] = [];
+    if (isolated.nextBuildId) {
+      apiCandidates.push({
+        url: `https://contentrewards.com/_next/data/${encodeURIComponent(isolated.nextBuildId)}/c/campaigns/${encodeURIComponent(crCampaignId)}.json`,
+        headers: buildDesktopHeaders(activeCookieHeaderForApi, {
+          Accept: 'application/json',
+        }),
+        label: '_next/data',
+      });
+    }
+    apiCandidates.push(
+      {
+        url: `https://contentrewards.com/api/campaigns/${encodeURIComponent(crCampaignId)}`,
+        headers: buildDesktopHeaders(activeCookieHeaderForApi, {
+          Accept: 'application/json',
+        }),
+        label: 'campaign API',
+      },
+      {
+        url: normalizedUrl,
+        headers: buildDesktopHeaders(activeCookieHeaderForApi, {
+          Accept: 'text/x-component, application/json, text/html',
+          RSC: '1',
+          'Next-Router-State-Tree': buildNextRouterStateTree(crCampaignId),
+        }),
+        label: 'Next.js RSC',
+      }
+    );
+
+    for (const candidate of apiCandidates) {
+      try {
+        const apiResp = await fetch(candidate.url, {
+          method: 'GET',
+          headers: candidate.headers,
+          redirect: 'follow',
+          signal: AbortSignal.timeout(6000),
+        });
+        if (!apiResp.ok || isLoginOrAuthUrl(apiResp.url)) continue;
+        const apiBody = await apiResp.text();
+        if (!apiBody || apiBody.length < 20 || isLoginGateHtml(apiBody)) continue;
+
+        if (activeBotCandidateForApi && activeCookieHeaderForApi) {
+          const rot = await applyResponseCookieRotation({
+            botId: activeBotCandidateForApi.id,
+            currentCookieHeader: activeCookieHeaderForApi,
+            sourceFingerprints: activeBotCandidateForApi.sourceFingerprint
+              ? [activeBotCandidateForApi.sourceFingerprint]
+              : [],
+            headers: apiResp.headers,
+            isAuthFailureOrRedirect: false,
+            userId: params.userId,
+          });
+          activeCookieHeaderForApi = rot.cookieHeader;
+        }
+
+        extraApiPayloads.push(apiBody);
+        diagnostics.push(
+          `Supplemented Next.js client shell via ${candidate.label} (HTTP ${apiResp.status}, ${apiBody.length} chars)`
+        );
+        const reIsolated = isolateTargetCampaignContent(html, crCampaignId, extraApiPayloads);
+        if (reIsolated.matchedTargetNode) {
+          isolated = reIsolated;
+          break;
+        }
+        isolated = reIsolated;
+      } catch {
+        // Non-fatal; proceed with extracted HTML/Next.js payload + Gemini
+      }
+    }
+  }
+
   const materialsTextForExtraction = [
     isolated.isolatedHtml,
     isolated.summary || '',
     isolated.rulesText || '',
+    isolated.nextjsPayloadText || '',
+    ...isolated.extractedUrls,
   ]
     .filter(Boolean)
     .join('\n');
@@ -1355,6 +2468,7 @@ export async function fetchAndParseCampaign(params: {
             label: 'Saved Session Cookie',
             cookieHeader: personalCookies,
             status: 'active' as const,
+            sourceFingerprint: personalSourceFingerprint,
           },
         ]
       : []),
@@ -1392,6 +2506,9 @@ export async function fetchAndParseCampaign(params: {
       let lastJoinStatus: number | string = 'no response';
       let effectiveBotCookies = bot.cookieHeader;
       let hitFailoverStatus = false;
+      let postRotationResult:
+        | { updatedCookiesEncrypted?: string; updatedCookieSummary?: string }
+        | undefined;
 
       outerJoin: for (const actionHash of candidateHashes) {
         const actionHeaders = buildDesktopHeaders(bot.cookieHeader, {
@@ -1435,26 +2552,21 @@ export async function fetchAndParseCampaign(params: {
             }
 
             if (joinResp.ok) {
-              const setCookies =
-                typeof joinResp.headers.getSetCookie === 'function'
-                  ? joinResp.headers.getSetCookie()
-                  : [];
-              if (setCookies.length > 0) {
-                const merged = new Map<string, string>();
-                for (const part of effectiveBotCookies.split(';')) {
-                  const idx = part.indexOf('=');
-                  if (idx > 0)
-                    merged.set(part.slice(0, idx).trim(), part.slice(idx + 1).trim());
-                }
-                for (const sc of setCookies) {
-                  const nv = sc.split(';')[0] || '';
-                  const idx = nv.indexOf('=');
-                  if (idx > 0)
-                    merged.set(nv.slice(0, idx).trim(), nv.slice(idx + 1).trim());
-                }
-                effectiveBotCookies = Array.from(merged.entries())
-                  .map(([k, v]) => `${k}=${v}`)
-                  .join('; ');
+              const joinRotation = await applyResponseCookieRotation({
+                botId: bot.id,
+                currentCookieHeader: effectiveBotCookies,
+                sourceFingerprints: bot.sourceFingerprint ? [bot.sourceFingerprint] : [],
+                headers: joinResp.headers,
+                isAuthFailureOrRedirect: isLoginOrAuthUrl(joinResp.url),
+                userId: params.userId,
+              });
+              effectiveBotCookies = joinRotation.cookieHeader;
+              bot.cookieHeader = effectiveBotCookies;
+              if (joinRotation.rotated) {
+                postRotationResult = {
+                  updatedCookiesEncrypted: joinRotation.updatedCookiesEncrypted,
+                  updatedCookieSummary: joinRotation.updatedCookieSummary,
+                };
               }
               joinOk = true;
               usedHash = actionHash;
@@ -1474,6 +2586,7 @@ export async function fetchAndParseCampaign(params: {
           status: 'active',
           lastCheckedAt: new Date().toISOString(),
           incrementSuccess: true,
+          ...(postRotationResult || {}),
         });
         diagnostics.push(
           `Shared Bot "${bot.label}" Server Action POST -> HTTP ${lastJoinStatus} (action ${usedHash.slice(
@@ -1492,11 +2605,41 @@ export async function fetchAndParseCampaign(params: {
           if (unlockedResp.ok) {
             const refreshedHtml = await unlockedResp.text();
             if (!isLoginOrAuthUrl(unlockedResp.url) && !isLoginGateHtml(refreshedHtml)) {
+              const postJoinGetRotation = await applyResponseCookieRotation({
+                botId: bot.id,
+                currentCookieHeader: effectiveBotCookies,
+                sourceFingerprints: bot.sourceFingerprint ? [bot.sourceFingerprint] : [],
+                headers: unlockedResp.headers,
+                isAuthFailureOrRedirect: false,
+                userId: params.userId,
+              });
+              effectiveBotCookies = postJoinGetRotation.cookieHeader;
+              bot.cookieHeader = effectiveBotCookies;
+              if (postJoinGetRotation.rotated) {
+                botStatusUpdates.push({
+                  botId: bot.id,
+                  status: 'active',
+                  lastCheckedAt: new Date().toISOString(),
+                  updatedCookiesEncrypted: postJoinGetRotation.updatedCookiesEncrypted,
+                  updatedCookieSummary: postJoinGetRotation.updatedCookieSummary,
+                });
+              }
+
               html = refreshedHtml;
+              httpStatus = unlockedResp.status;
+              finalUrl = unlockedResp.url || normalizedUrl;
               sawAuthGate = false;
-              isolated = isolateTargetCampaignContent(html, crCampaignId);
+              isolated = isolateTargetCampaignContent(html, crCampaignId, extraApiPayloads);
               materials = extractMaterialsFromHtml(
-                isolated.isolatedHtml,
+                [
+                  isolated.isolatedHtml,
+                  isolated.summary || '',
+                  isolated.rulesText || '',
+                  isolated.nextjsPayloadText || '',
+                  ...isolated.extractedUrls,
+                ]
+                  .filter(Boolean)
+                  .join('\n'),
                 'Campaign page (after join)'
               );
               materialsLocked = detectMaterialsLocked(isolated.isolatedHtml, materials, true);
@@ -1520,10 +2663,38 @@ export async function fetchAndParseCampaign(params: {
   }
 
   const meta = extractTitleAndMetaFromHtml(html, crCampaignId, isolated);
-  const economics = extractCampaignEconomicsFromHtml(isolated.isolatedHtml);
+  const htmlEconomics = extractCampaignEconomicsFromHtml(isolated.isolatedHtml);
+  const economics = {
+    cpmRate:
+      isolated.nextjsEconomics?.cpmRate !== undefined && isolated.nextjsEconomics.cpmRate > 0
+        ? isolated.nextjsEconomics.cpmRate
+        : htmlEconomics.cpmRate,
+    maxPayoutPerClip:
+      isolated.nextjsEconomics?.maxPayoutPerClip !== undefined &&
+      isolated.nextjsEconomics.maxPayoutPerClip > 0
+        ? isolated.nextjsEconomics.maxPayoutPerClip
+        : htmlEconomics.maxPayoutPerClip,
+    budgetRemaining:
+      isolated.nextjsEconomics?.budgetRemaining !== undefined &&
+      isolated.nextjsEconomics.budgetRemaining >= 0
+        ? isolated.nextjsEconomics.budgetRemaining
+        : htmlEconomics.budgetRemaining,
+    budgetRemainingPercent:
+      isolated.nextjsEconomics?.budgetRemainingPercent !== undefined &&
+      isolated.nextjsEconomics.budgetRemainingPercent >= 0
+        ? isolated.nextjsEconomics.budgetRemainingPercent
+        : htmlEconomics.budgetRemainingPercent,
+  };
 
   const pageText = [
-    isolated.rulesText || '',
+    isolated.title ? `Campaign Title: ${isolated.title}` : '',
+    isolated.summary ? `Summary: ${isolated.summary}` : '',
+    isolated.rulesText ? `Embedded Rules:\n${isolated.rulesText}` : '',
+    isolated.hashtags.length > 0 ? `Embedded Hashtags: ${isolated.hashtags.join(', ')}` : '',
+    isolated.endDate ? `Cutoff Date: ${isolated.endDate}` : '',
+    isolated.nextjsPayloadText
+      ? `Next.js Payload:\n${isolated.nextjsPayloadText}`
+      : '',
     stripHtmlToText(isolated.isolatedHtml),
   ]
     .filter(Boolean)
@@ -1534,13 +2705,18 @@ export async function fetchAndParseCampaign(params: {
     pageText
       .split('\n')
       .filter((line) =>
-        /(?:\$|cpm|rpm|payout|budget|launched|created|started|remaining|per\s+1k|1,000)/i.test(
+        /(?:\$|cpm|rpm|payout|budget|launched|created|started|remaining|cutoff|deadline|per\s+1k|1,000)/i.test(
           line
         )
       )
       .slice(0, 20)
       .join('\n'),
+    economics.cpmRate ? `Detected CPM hint: $${economics.cpmRate.toFixed(2)}` : '',
+    economics.budgetRemaining
+      ? `Detected remaining budget hint: $${economics.budgetRemaining}`
+      : '',
     meta.startDate ? `Detected ISO startDate hint: ${meta.startDate}` : '',
+    meta.endDate ? `Detected ISO cutoff/endDate hint: ${meta.endDate}` : '',
   ]
     .filter(Boolean)
     .join('\n');
@@ -1553,6 +2729,7 @@ export async function fetchAndParseCampaign(params: {
     candidateUrls: string[];
   }[] = [];
 
+  let docAuthBlocked = false;
   for (const docMat of docMaterials) {
     const docResult = await fetchExternalRuleDoc(docMat.url);
     if (docResult && docResult.text.length > 0) {
@@ -1581,7 +2758,14 @@ export async function fetchAndParseCampaign(params: {
       });
     } else {
       docMat.docReadStatus = 'not_read';
-      diagnostics.push(`External doc ${docMat.url} is private or could not be fetched`);
+      if (docResult?.authBlocked) {
+        docAuthBlocked = true;
+      }
+      diagnostics.push(
+        docResult?.authBlocked
+          ? `External doc ${docMat.url} returned HTTP 401/403 (auth required)`
+          : `External doc ${docMat.url} is private or could not be fetched`
+      );
     }
   }
 
@@ -1592,7 +2776,9 @@ export async function fetchAndParseCampaign(params: {
     payoutText,
     pageText,
     docTexts: fetchedDocsForGemini,
-    pageCandidateUrls: materials.map((m) => m.url),
+    pageCandidateUrls: Array.from(
+      new Set([...materials.map((m) => m.url), ...isolated.extractedUrls])
+    ),
     fallbackStartDate: meta.startDate,
   });
 
@@ -1612,10 +2798,15 @@ export async function fetchAndParseCampaign(params: {
     }
   }
 
+  const mergedHashtags = sanitizeHashtagList([
+    ...aiAnalysis.mandatoryHashtags,
+    ...isolated.hashtags,
+  ]);
+
   const rules: CampaignRules = {
     aiBanned: aiAnalysis.aiBanned,
     aiBanReasons: aiAnalysis.aiBanReasons,
-    mandatoryHashtags: aiAnalysis.mandatoryHashtags,
+    mandatoryHashtags: mergedHashtags,
     requiredPhrases: aiAnalysis.requiredPhrases,
     requiredHandles: aiAnalysis.requiredHandles,
     requiredBioUrls: aiAnalysis.requiredBioUrls,
@@ -1632,6 +2823,9 @@ export async function fetchAndParseCampaign(params: {
     html,
     crCampaignId,
     sawAuthGate,
+    httpStatus,
+    finalUrl,
+    nextjsPayloadLength: isolated.nextjsPayloadText?.length ?? 0,
     isolated,
     metaTitle: finalTitle,
     metaSummary: meta.summary,
@@ -1639,6 +2833,26 @@ export async function fetchAndParseCampaign(params: {
     docMaterials,
     materialsLocked,
   });
+
+  const hasExtractedCoreRules =
+    rules.aiBanned ||
+    rules.mandatoryHashtags.length > 0 ||
+    rules.requiredPhrases.length > 0 ||
+    (rules.requiredHandles?.length ?? 0) > 0 ||
+    rules.requiredBioUrls.length > 0 ||
+    rules.contentRules.length > 0 ||
+    rules.prohibitedContent.length > 0 ||
+    rules.otherRequirements.length > 0;
+  const hasExtractedCoreDescription =
+    validated.finalSummary.trim().length >= 25 &&
+    !isGenericSiteShellCopy(validated.finalSummary, crCampaignId, finalTitle);
+  const coreBriefFailed = !hasExtractedCoreRules || !hasExtractedCoreDescription;
+  const cookieBlocked = Boolean(
+    sawAuthGate || docAuthBlocked || (materialsLocked && coreBriefFailed)
+  );
+  if (!cookieBlocked) {
+    materialsLocked = false;
+  }
 
   return {
     normalizedUrl,
@@ -1649,6 +2863,8 @@ export async function fetchAndParseCampaign(params: {
     startDateIsApprox: finalStartDateIsApprox,
     endDate: meta.endDate,
     materialsLocked,
+    cookieBlocked,
+    docAuthBlocked,
     usedBotAutoJoin,
     diagnostics,
     materials,
@@ -1667,6 +2883,9 @@ export function validateCampaignBriefState(params: {
   html: string;
   crCampaignId: string;
   sawAuthGate?: boolean;
+  httpStatus?: number;
+  finalUrl?: string;
+  nextjsPayloadLength?: number;
   isolated: IsolatedCampaignPayload;
   metaTitle: string;
   metaSummary: string;
@@ -1678,6 +2897,9 @@ export function validateCampaignBriefState(params: {
     html,
     crCampaignId,
     sawAuthGate,
+    httpStatus,
+    finalUrl,
+    nextjsPayloadLength,
     isolated,
     metaTitle,
     metaSummary,
@@ -1692,6 +2914,7 @@ export function validateCampaignBriefState(params: {
     rules.mandatoryHashtags.length > 0 ||
     rules.requiredPhrases.length > 0 ||
     rules.requiredBioUrls.length > 0 ||
+    (rules.requiredHandles?.length ?? 0) > 0 ||
     rules.contentRules.length > 0 ||
     rules.prohibitedContent.length > 0;
   const hasRealTitle =
@@ -1701,10 +2924,37 @@ export function validateCampaignBriefState(params: {
     metaSummary.trim().length >= 25 &&
     !isGenericSiteShellCopy(metaSummary, crCampaignId, metaTitle);
 
-  // Strict Bot Auth & PARTIAL Guard: never save generic shell placeholders or gated pages as a brief
-  if (
-    sawAuthGate ||
-    isLoginGateHtml(html) ||
+  const isHttpAuthFailure = httpStatus === 401 || httpStatus === 403;
+  const isAuthRedirect = isLoginOrAuthUrl(finalUrl);
+  const isLoginDomGate = isLoginGateHtml(html);
+
+  if (sawAuthGate || isHttpAuthFailure || isAuthRedirect || isLoginDomGate) {
+    if (httpStatus !== undefined || finalUrl) {
+      throw new Error(
+        `${BOT_AUTH_OR_GATED_ERROR} [HTTP ${httpStatus ?? 'unknown'} · ${
+          finalUrl || `https://contentrewards.com/c/campaigns/${crCampaignId}`
+        } · ${html.length} chars]`
+      );
+    }
+    throw new Error(BOT_AUTH_OR_GATED_ERROR);
+  }
+
+  // If HTTP 200 OK succeeded (non-login page), allow brief completion whenever any real brief signal exists
+  if (httpStatus !== undefined && httpStatus >= 200 && httpStatus < 300) {
+    const hasAnyUsefulData =
+      hasUsableSummary ||
+      hasRuleSignals ||
+      hasRealTitle ||
+      isolated.matchedTargetNode ||
+      hasReadDoc;
+    if (!hasAnyUsefulData) {
+      throw new Error(
+        `Campaign brief extraction failed [HTTP ${httpStatus} · ${
+          finalUrl || `https://contentrewards.com/c/campaigns/${crCampaignId}`
+        } · ${html.length} chars HTML · ${nextjsPayloadLength ?? 0} chars Next.js payload] — page returned 200 OK but contained no extractable title, summary, or rules.`
+      );
+    }
+  } else if (
     (!hasUsableSummary && !hasRuleSignals) ||
     (!hasRealTitle && !isolated.matchedTargetNode && !hasReadDoc) ||
     (materialsLocked && !hasReadDoc && !hasRuleSignals && !hasUsableSummary)
@@ -1716,6 +2966,7 @@ export function validateCampaignBriefState(params: {
     ? metaSummary.trim()
     : [
         metaTitle,
+        metaSummary.trim(),
         rules.contentRules[0]?.text,
         rules.requiredPhrases[0]?.text
           ? `Required caption: "${rules.requiredPhrases[0].text}"`
@@ -1731,7 +2982,8 @@ export async function discoverPublicContentRewardsCampaigns(
   systemConfig: SystemConfig
 ): Promise<RadarCampaign[]> {
   const { bots } = collectBotCandidates(systemConfig);
-  const cookieHeader = bots.find((b) => b.status === 'active')?.cookieHeader;
+  const activeBot = bots.find((b) => b.status === 'active');
+  const cookieHeader = activeBot?.cookieHeader;
 
   try {
     const resp = await fetch('https://contentrewards.com/c/campaigns', {
@@ -1742,6 +2994,15 @@ export async function discoverPublicContentRewardsCampaigns(
     });
     if (!resp.ok) return [];
     const html = await resp.text();
+    if (activeBot && !isLoginOrAuthUrl(resp.url) && !isLoginGateHtml(html)) {
+      await applyResponseCookieRotation({
+        botId: activeBot.id,
+        currentCookieHeader: activeBot.cookieHeader,
+        sourceFingerprints: activeBot.sourceFingerprint ? [activeBot.sourceFingerprint] : [],
+        headers: resp.headers,
+        isAuthFailureOrRedirect: false,
+      });
+    }
     const ids = Array.from(
       new Set(
         Array.from(html.matchAll(/\/c\/campaigns\/([a-zA-Z0-9_-]{8,64})/g)).map(

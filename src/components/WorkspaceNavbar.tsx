@@ -15,9 +15,13 @@ import {
   Settings,
   Shield,
   Trophy,
+  Volume2,
+  VolumeX,
+  Zap,
 } from 'lucide-react';
 import type { Campaign, PublicUser, UserNotification } from '../../shared/types';
-import { ClipfyLogo } from './ui/ClipfyLogo';
+import { ClipfyLogo } from './BrandMark';
+import { isStudioSoundEnabled, toggleStudioSound } from '../utils/studioSound';
 
 interface WorkspaceNavbarProps {
   user: PublicUser;
@@ -86,6 +90,7 @@ export function WorkspaceNavbar({
   const [campaignMenuOpen, setCampaignMenuOpen] = useState(false);
   const [notifPopoverOpen, setNotifPopoverOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => isStudioSoundEnabled());
   const navRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -137,9 +142,9 @@ export function WorkspaceNavbar({
               onGoHome();
             }}
             title="Clipfy Home"
-            className="flex items-center shrink-0 hover:opacity-90 transition-opacity cursor-pointer rounded-md focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-indigo-400"
+            className="flex items-center shrink-0 hover:opacity-95 transition-opacity cursor-pointer rounded-md focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-emerald-400"
           >
-            <ClipfyLogo size="sm" />
+            <ClipfyLogo size="sm" showStoryPopover />
           </button>
 
           <span aria-hidden="true" className="text-zinc-700 select-none text-sm shrink-0">
@@ -269,8 +274,45 @@ export function WorkspaceNavbar({
 
         {/* Right Section: Ghost Icon Triggers + Admin Pill + Unified User Studio Dropdown */}
         <div className="flex items-center gap-1.5 shrink-0">
+          {/* Daily Clipper Streak Pill */}
+          <div className="relative group hidden sm:block mr-1">
+            <div
+              aria-label={`Daily Clipper Streak: ${Math.max(1, user.streakDays ?? 1).toLocaleString('en-US')} days`}
+              className="h-7 px-2.5 rounded-md border text-[11px] font-code font-medium inline-flex items-center gap-1 select-none bg-amber-500/10 border-amber-500/30 text-amber-300"
+            >
+              <Zap
+                className="w-3 h-3 text-amber-400"
+                strokeWidth={2}
+              />
+              <span>{Math.max(1, user.streakDays ?? 1).toLocaleString('en-US')}d Streak</span>
+            </div>
+            <span className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute left-1/2 -translate-x-1/2 top-full mt-1.5 px-2.5 py-1 rounded-md bg-[#18181B] border border-zinc-800 text-[11px] font-medium text-zinc-200 whitespace-nowrap shadow-xl z-50">
+              Analyze a campaign or log a clip daily to build your streak
+            </span>
+          </div>
+
           {/* Borderless Ghost Icon Buttons with clean hover tooltips */}
           <div className="flex items-center gap-0.5">
+            {/* Studio Sound FX Toggle */}
+            <div className="relative group hidden sm:block">
+              <button
+                type="button"
+                onClick={() => setSoundEnabled(toggleStudioSound())}
+                aria-label={soundEnabled ? 'Mute Studio Sound FX' : 'Enable Studio Sound FX'}
+                aria-pressed={soundEnabled}
+                className="w-8 h-8 rounded-lg inline-flex items-center justify-center text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06] transition-colors cursor-pointer"
+              >
+                {soundEnabled ? (
+                  <Volume2 className="w-4 h-4 text-emerald-400" strokeWidth={1.75} />
+                ) : (
+                  <VolumeX className="w-4 h-4 text-zinc-500" strokeWidth={1.75} />
+                )}
+              </button>
+              <span className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute left-1/2 -translate-x-1/2 top-full mt-1.5 px-2 py-1 rounded-md bg-[#18181B] border border-zinc-800 text-[11px] font-medium text-zinc-200 whitespace-nowrap shadow-xl z-50">
+                {soundEnabled ? 'Studio Sound FX: On' : 'Studio Sound FX: Muted'}
+              </span>
+            </div>
+
             <div className="relative group hidden sm:block">
               <button
                 type="button"
@@ -390,7 +432,7 @@ export function WorkspaceNavbar({
                             {n.message}
                           </p>
                           <div className="text-[10px] font-mono-num text-zinc-500">
-                            {new Date(n.createdAt).toLocaleString()}
+                            {new Date(n.createdAt).toLocaleString('en-US')}
                           </div>
                         </button>
                       ))

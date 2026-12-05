@@ -3,6 +3,8 @@ import {
   AlertTriangle,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Copy,
   ExternalLink,
   Fingerprint,
@@ -28,7 +30,9 @@ import type {
 } from '../../shared/types';
 import {
   buildReadyToPostCaption,
+  checkPrimaryBioUrlCompliance,
   extractYouTubeVideoId,
+  isShortPostCutoffEligible,
 } from '../../shared/engine';
 import { api, type TrackerClipItem, type TrackerPayload } from '../lib/api';
 import { useToast } from './ui/ToastStack';
@@ -51,36 +55,7 @@ function checkBioComplianceClient(
   requiredUrls: string[];
   missingUrls: string[];
 } {
-  if (!campaign) {
-    return { status: 'not_required', requiredUrls: [], missingUrls: [] };
-  }
-  const requiredUrls = (campaign.rules?.requiredBioUrls || [])
-    .map((b) => (b?.url || '').trim())
-    .filter(Boolean);
-  if (requiredUrls.length === 0) {
-    return { status: 'not_required', requiredUrls: [], missingUrls: [] };
-  }
-  const descLower = (channelDescription || '').toLowerCase();
-  const missingUrls: string[] = [];
-  for (const rawUrl of requiredUrls) {
-    const normalized = rawUrl
-      .toLowerCase()
-      .replace(/^https?:\/\//, '')
-      .replace(/^www\./, '')
-      .replace(/\/+$/, '');
-    const domainOnly = normalized.split('/')[0];
-    if (
-      !descLower.includes(normalized) &&
-      !(domainOnly && domainOnly.length >= 4 && descLower.includes(domainOnly))
-    ) {
-      missingUrls.push(rawUrl);
-    }
-  }
-  return {
-    status: missingUrls.length === 0 ? 'compliant' : 'missing',
-    requiredUrls,
-    missingUrls,
-  };
+  return checkPrimaryBioUrlCompliance(channelDescription, campaign);
 }
 
 function shortMatchesCampaignClient(
@@ -177,6 +152,9 @@ export function ConnectedChannelsTab({
   const [disconnectingId, setDisconnectingId] = useState<string | null>(null);
   const [importingVideoId, setImportingVideoId] = useState<string | null>(null);
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
+  const [expandedShortsByChannel, setExpandedShortsByChannel] = useState<
+    Record<string, boolean>
+  >({});
 
   // Social Theme Pages State
   const [pagePlatform, setPagePlatform] = useState<'tiktok' | 'instagram' | 'youtube'>('tiktok');
@@ -307,7 +285,7 @@ export function ConnectedChannelsTab({
       pushToast({
         kind: 'success',
         title: 'Imported to My Clips',
-        detail: `Added "${short.title.slice(0, 48)}" (${short.views.toLocaleString()} views).`,
+        detail: `Added "${short.title.slice(0, 48)}" (${Number(short.views).toLocaleString('en-US')} views).`,
       });
     } catch (err) {
       pushToast({
@@ -706,13 +684,13 @@ export function ConnectedChannelsTab({
                         <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono-num text-zinc-400">
                           <span className="inline-flex items-center gap-1">
                             <Users className="w-3 h-3 text-zinc-500" strokeWidth={1.75} />
-                            <span>{ch.subscriberCount.toLocaleString()} subscribers</span>
+                            <span>{Number(ch.subscriberCount).toLocaleString('en-US')} subscribers</span>
                           </span>
                           <span>&middot;</span>
                           <span>{ch.recentShorts.length} recent Shorts</span>
                           <span>&middot;</span>
                           <span>
-                            Synced {new Date(ch.lastSyncedAt).toLocaleDateString()}
+                            Synced {new Date(ch.lastSyncedAt).toLocaleDateString('en-US')}
                           </span>
                         </div>
                       </div>
@@ -785,18 +763,18 @@ export function ConnectedChannelsTab({
                   {bioStatus.status === 'missing' && (
                     <div className="px-4 py-2.5 bg-amber-500/[0.06] border-b border-amber-500/20 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-200">
                       <span>
-                        Required link missing from channel description:{' '}
+                        Required primary bio link missing from channel description:{' '}
                         <span className="font-code text-amber-300">
-                          {bioStatus.missingUrls.join(', ')}
+                          {bioStatus.missingUrls[0]}
                         </span>
                       </span>
                       <button
                         type="button"
                         onClick={() =>
                           copyText(
-                            bioStatus.missingUrls.join('\n'),
+                            bioStatus.missingUrls[0] || '',
                             `bio_banner_${ch.channelId}`,
-                            'Copied required bio link(s).'
+                            'Copied primary required bio link.'
                           )
                         }
                         className="text-[11px] font-medium text-amber-300 hover:text-amber-200 underline underline-offset-2 cursor-pointer"
@@ -811,116 +789,166 @@ export function ConnectedChannelsTab({
                     <div className="p-5 text-xs text-zinc-500">
                       No Shorts found in this channel&apos;s recent uploads.
                     </div>
-                  ) : (
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 p-4">
-                      {ch.recentShorts.map((short) => {
-                        const isMatched = shortMatchesCampaignClient(
-                          short,
-                          contextCampaign
-                        );
-                        const alreadyTracked = trackedYouTubeIds.has(short.videoId);
-                        const isImporting = importingVideoId === short.videoId;
-                        const thumbKey = `thumb_${short.videoId}`;
+                  ) : (() => {
+                    const sortedShorts = [...ch.recentShorts].sort((a, b) => {
+                      const tb = Date.parse(b.publishedAt || '') || 0;
+                      const ta = Date.parse(a.publishedAt || '') || 0;
+                      return tb - ta;
+                    });
+                    const isExpanded = Boolean(expandedShortsByChannel[ch.channelId]);
+                    const visibleShorts = isExpanded
+                      ? sortedShorts
+                      : sortedShorts.slice(0, 4);
 
-                        return (
-                          <div
-                            key={short.videoId}
-                            className={`rounded-lg border p-3 flex flex-col justify-between gap-3 transition-colors ${
-                              isMatched
-                                ? 'bg-emerald-500/[0.04] border-emerald-500/25'
-                                : 'bg-[#111113] border-zinc-800/80'
-                            }`}
-                          >
-                            <div className="flex items-start gap-3">
-                              <div className="w-14 h-20 rounded-md bg-zinc-900 border border-zinc-800 overflow-hidden shrink-0 flex items-center justify-center">
-                                {short.thumbnailUrl && !failedImages[thumbKey] ? (
-                                  <img
-                                    src={short.thumbnailUrl}
-                                    alt={short.title}
-                                    referrerPolicy="no-referrer"
-                                    onError={() =>
-                                      setFailedImages((prev) => ({
-                                        ...prev,
-                                        [thumbKey]: true,
-                                      }))
-                                    }
-                                    className="w-full h-full object-cover"
-                                  />
-                                ) : (
-                                  <Video className="w-4 h-4 text-zinc-600" strokeWidth={1.75} />
-                                )}
-                              </div>
+                    return (
+                      <div className="p-4 space-y-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                          {visibleShorts.map((short) => {
+                            const isMatched = shortMatchesCampaignClient(
+                              short,
+                              contextCampaign
+                            );
+                            const isPostCutoff = isShortPostCutoffEligible(
+                              short.publishedAt,
+                              contextCampaign?.startDate
+                            );
+                            const alreadyTracked = trackedYouTubeIds.has(short.videoId);
+                            const isImporting = importingVideoId === short.videoId;
+                            const thumbKey = `thumb_${short.videoId}`;
 
-                              <div className="min-w-0 flex-1 space-y-1.5">
-                                <div className="flex flex-wrap items-center gap-1">
-                                  {isMatched && (
-                                    <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-medium text-emerald-400">
-                                      Campaign Match
-                                    </span>
-                                  )}
-                                  {short.durationSeconds ? (
-                                    <span className="px-1.5 py-0.5 rounded bg-zinc-900 text-[10px] font-mono-num text-zinc-400">
-                                      {short.durationSeconds}s
-                                    </span>
-                                  ) : null}
-                                </div>
-                                <a
-                                  href={short.url}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="block text-xs font-medium text-zinc-100 hover:text-indigo-300 line-clamp-2 leading-snug"
-                                >
-                                  {short.title}
-                                </a>
-                                <div className="text-[11px] font-mono-num text-zinc-400">
-                                  {short.views.toLocaleString()} views &middot;{' '}
-                                  {new Date(short.publishedAt).toLocaleDateString()}
-                                </div>
-                              </div>
-                            </div>
-
-                            <div className="flex items-center justify-between gap-2 pt-2 border-t border-zinc-800/70">
-                              <a
-                                href={short.url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="text-[11px] text-zinc-400 hover:text-zinc-200 inline-flex items-center gap-1"
+                            return (
+                              <div
+                                key={short.videoId}
+                                className={`rounded-lg border p-3 flex flex-col justify-between gap-2.5 transition-colors ${
+                                  isMatched || isPostCutoff
+                                    ? 'bg-emerald-500/[0.04] border-emerald-500/25'
+                                    : 'bg-[#111113] border-zinc-800/80'
+                                }`}
                               >
-                                <span>Watch</span>
-                                <ExternalLink className="w-3 h-3" strokeWidth={1.75} />
-                              </a>
+                                <div className="flex items-start gap-2.5">
+                                  <div className="w-12 h-16 rounded-md bg-zinc-900 border border-zinc-800 overflow-hidden shrink-0 flex items-center justify-center">
+                                    {short.thumbnailUrl && !failedImages[thumbKey] ? (
+                                      <img
+                                        src={short.thumbnailUrl}
+                                        alt={short.title}
+                                        referrerPolicy="no-referrer"
+                                        onError={() =>
+                                          setFailedImages((prev) => ({
+                                            ...prev,
+                                            [thumbKey]: true,
+                                          }))
+                                        }
+                                        className="w-full h-full object-cover"
+                                      />
+                                    ) : (
+                                      <Video className="w-4 h-4 text-zinc-600" strokeWidth={1.75} />
+                                    )}
+                                  </div>
 
-                              {alreadyTracked ? (
-                                <span className="h-7 px-2.5 rounded-md bg-emerald-500/10 border border-emerald-500/20 text-[11px] font-medium text-emerald-400 inline-flex items-center gap-1">
-                                  <Check className="w-3 h-3" strokeWidth={1.75} />
-                                  <span>In My Clips</span>
-                                </span>
-                              ) : (
-                                <button
-                                  type="button"
-                                  disabled={isImporting || !contextCampaign}
-                                  onClick={() => handleImportShort(short)}
-                                  title={
-                                    contextCampaign
-                                      ? `Import to ${contextCampaign.title}`
-                                      : 'Select a campaign brief first'
-                                  }
-                                  className="h-7 px-2.5 rounded-md bg-zinc-100 text-zinc-950 hover:bg-white disabled:opacity-50 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors"
-                                >
-                                  {isImporting ? (
-                                    <Loader2 className="w-3 h-3 animate-spin" strokeWidth={1.75} />
+                                  <div className="min-w-0 flex-1 space-y-1">
+                                    <div className="flex flex-wrap items-center gap-1">
+                                      {isPostCutoff && (
+                                        <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-medium text-emerald-400">
+                                          Post-Cutoff Eligible
+                                        </span>
+                                      )}
+                                      {isMatched && (
+                                        <span className="px-1.5 py-0.5 rounded bg-indigo-500/15 border border-indigo-500/30 text-[10px] font-medium text-indigo-300">
+                                          Campaign Match
+                                        </span>
+                                      )}
+                                      {short.durationSeconds ? (
+                                        <span className="px-1.5 py-0.5 rounded bg-zinc-900 text-[10px] font-mono-num text-zinc-400">
+                                          {short.durationSeconds}s
+                                        </span>
+                                      ) : null}
+                                    </div>
+                                    <a
+                                      href={short.url}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="block text-xs font-medium text-zinc-100 hover:text-indigo-300 line-clamp-2 leading-snug"
+                                    >
+                                      {short.title}
+                                    </a>
+                                    <div className="text-[11px] font-mono-num text-zinc-400">
+                                      {Number(short.views).toLocaleString('en-US')} views &middot;{' '}
+                                      {new Date(short.publishedAt).toLocaleDateString('en-US')}
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center justify-between gap-2 pt-2 border-t border-zinc-800/70">
+                                  <a
+                                    href={short.url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-[11px] text-zinc-400 hover:text-zinc-200 inline-flex items-center gap-1"
+                                  >
+                                    <span>Watch</span>
+                                    <ExternalLink className="w-3 h-3" strokeWidth={1.75} />
+                                  </a>
+
+                                  {alreadyTracked ? (
+                                    <span className="h-7 px-2 rounded-md bg-emerald-500/10 border border-emerald-500/20 text-[11px] font-medium text-emerald-400 inline-flex items-center gap-1">
+                                      <Check className="w-3 h-3" strokeWidth={1.75} />
+                                      <span>In My Clips</span>
+                                    </span>
                                   ) : (
-                                    <Plus className="w-3 h-3" strokeWidth={1.75} />
+                                    <button
+                                      type="button"
+                                      disabled={isImporting || !contextCampaign}
+                                      onClick={() => handleImportShort(short)}
+                                      title={
+                                        contextCampaign
+                                          ? `Import to ${contextCampaign.title}`
+                                          : 'Select a campaign brief first'
+                                      }
+                                      className="h-7 px-2 rounded-md bg-zinc-100 text-zinc-950 hover:bg-white disabled:opacity-50 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors"
+                                    >
+                                      {isImporting ? (
+                                        <Loader2 className="w-3 h-3 animate-spin" strokeWidth={1.75} />
+                                      ) : (
+                                        <Plus className="w-3 h-3" strokeWidth={1.75} />
+                                      )}
+                                      <span>Import</span>
+                                    </button>
                                   )}
-                                  <span>Import to My Clips</span>
-                                </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        {sortedShorts.length > 4 && (
+                          <div className="flex justify-center pt-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedShortsByChannel((prev) => ({
+                                  ...prev,
+                                  [ch.channelId]: !isExpanded,
+                                }))
+                              }
+                              className="h-8 px-3.5 rounded-lg bg-[#18181B] border border-zinc-800 hover:border-zinc-700 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                            >
+                              {isExpanded ? (
+                                <>
+                                  <ChevronUp className="w-3.5 h-3.5 text-zinc-400" strokeWidth={1.75} />
+                                  <span>Show top 4 Shorts</span>
+                                </>
+                              ) : (
+                                <>
+                                  <ChevronDown className="w-3.5 h-3.5 text-zinc-400" strokeWidth={1.75} />
+                                  <span>Show all {sortedShorts.length} Shorts</span>
+                                </>
                               )}
-                            </div>
+                            </button>
                           </div>
-                        );
-                      })}
-                    </div>
-                  )}
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
               );
             })}

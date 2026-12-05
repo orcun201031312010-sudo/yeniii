@@ -207,8 +207,24 @@ export interface User {
   stallScanUsageCount?: number;
   monthlyGoalUsd?: number;
   clipperDna?: ClipperDNA;
+  onboardingProfile?: SliceOnboardingProfile;
+  sliceChatUsageDate?: string;
+  sliceChatUsageCount?: number;
+  streakDays?: number;
+  streakLastDate?: string;
   lastActiveAt?: string;
   createdAt: string;
+}
+
+export interface SliceOnboardingProfile {
+  operationMode?: 'solo' | 'multi' | 'agency';
+  primaryPlatform?: 'tiktok' | 'youtube' | 'instagram';
+  editorTool?: 'capcut' | 'premiere' | 'ai';
+  niches?: string[];
+  youtubeHandle?: string;
+  monthlyGoal?: string;
+  bottleneck?: string;
+  calibratedAt?: string;
 }
 
 export interface ClipperDNA {
@@ -272,6 +288,10 @@ export interface SystemConfig {
   auto_join_enabled: boolean;
   lastBotJoinAt?: string;
   botPool?: BotSessionEntry[];
+  envRotatedCookiesEncrypted?: string;
+  envRotatedCookieSummary?: string;
+  envRotatedSourceHash?: string;
+  envRotatedAt?: string;
   researchCooldownSeconds?: number;
   telemetry?: SystemTelemetry;
   featuredCampaigns?: FeaturedCampaignItem[];
@@ -380,6 +400,8 @@ export interface Campaign {
   startDateIsApprox: boolean;
   endDate?: string;
   materialsLocked: boolean;
+  cookieBlocked?: boolean;
+  docAuthBlocked?: boolean;
   diagnostics: string[];
   rules: CampaignRules;
   materials: ProvidedMaterial[];
@@ -436,6 +458,7 @@ export interface WinnerXRayResult {
   };
   replicabilityScore: number;
   modelUsed: string;
+  transcriptUsed?: boolean;
 }
 
 export interface SharedCampaignSnapshot {
@@ -443,6 +466,7 @@ export interface SharedCampaignSnapshot {
   campaignId: string;
   campaignSlug: string;
   title: string;
+  summary?: string;
   url: string;
   cpmRate: number;
   rulesCount: number;
@@ -452,6 +476,7 @@ export interface SharedCampaignSnapshot {
   budgetRemainingPercent?: number;
   opportunityScore: number;
   cutoffDate?: string;
+  startDateIsApprox?: boolean;
   createdAt: string;
   creatorMasked: string;
 }
@@ -471,6 +496,7 @@ export interface BatchScanItem {
 export interface BatchScanResponse {
   items: BatchScanItem[];
   totalProcessed: number;
+  errors?: Array<{ url: string; error: string }>;
 }
 
 export interface ClipStallDiagnosisResult {
@@ -815,3 +841,137 @@ export interface AdminOverview {
   creditLedger?: AdminLedgerItem[];
   publishedClips?: PublishedClip[];
 }
+
+export type LeaderboardLeague = 'weekly' | 'all_time' | 'referrers';
+export type LeaderboardPlatform = 'TikTok' | 'YouTube Shorts' | 'Instagram Reels';
+export type LeaderboardNiche =
+  | 'Podcasts'
+  | 'UGC Apps'
+  | 'Gaming'
+  | 'Comedy'
+  | 'Finance';
+
+export interface LeaderboardEntry {
+  id: string;
+  name: string;
+  maskedName?: string;
+  isCurrentUser?: boolean;
+  isMasked?: boolean;
+  planTier: PlanTier;
+  primaryPlatform: LeaderboardPlatform;
+  niche: LeaderboardNiche;
+  weeklyViews: number;
+  weeklyEarnings: number;
+  totalViews: number;
+  estimatedEarnings: number;
+  clipsCount: number;
+  referredCount: number;
+  referralRewardsUsd: number;
+  avgCpm: number;
+  rankDelta: number;
+}
+
+export interface LeaderboardStanding {
+  rank: number;
+  league: LeaderboardLeague;
+  entry: LeaderboardEntry;
+  overtakeTargetRank: number | null;
+  overtakeTargetName: string | null;
+  viewsToOvertake: number;
+  earningsToOvertake: number;
+  referralsToOvertake: number;
+  progressPercent: number;
+}
+
+export interface LeaderboardResponse {
+  seasonResetAt: string;
+  leaderboard: LeaderboardEntry[];
+  standing: LeaderboardStanding | null;
+}
+
+export interface VerifiedReview {
+  id: string;
+  userId?: string;
+  displayName: string;
+  monogram: string;
+  planTier: 'pro' | 'agency';
+  rating: number;
+  platformNiche: string;
+  quote: string;
+  resultTag?: string;
+  verifiedAt: string;
+  relativeTimeLabel?: string;
+  source: 'curated' | 'user_submitted';
+  approved: boolean;
+}
+
+export type PublicVerifiedReview = Omit<VerifiedReview, 'userId' | 'approved'>;
+
+export interface PublicReviewsResponse {
+  reviews: PublicVerifiedReview[];
+  metrics: {
+    averageRating: number;
+    preSubmitPassRate: number;
+    totalTrackedPayoutsUsd: number;
+    totalReviewsCount: number;
+  };
+}
+
+export type SliceMascotMood = 'idle' | 'thinking' | 'verified' | 'alert' | 'celebrating' | 'scanning';
+
+export interface SliceStudioContext {
+  onboardingProfile?: SliceOnboardingProfile | null;
+  clipperDna?: ClipperDNA | null;
+  activeCampaign?: {
+    title: string;
+    cpm?: number;
+    remainingBudget?: number;
+    budgetRemainingPercent?: number;
+    cutoffDate?: string;
+    rules?: string[];
+    requiredTags?: string[];
+    bioUrl?: string;
+  } | null;
+  myClipsSummary?: {
+    totalClips: number;
+    totalViews: number;
+    totalEarnings: number;
+  } | null;
+  currentTab?: string;
+}
+
+export interface SliceSuggestedAction {
+  label: string;
+  targetTab: 'brief' | 'studio' | 'shield' | 'radar' | 'channels' | 'my_clips';
+  payload?: string;
+}
+
+export interface SliceChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  mood?: SliceMascotMood;
+  suggestedAction?: SliceSuggestedAction;
+  timestamp: string;
+}
+
+export interface SliceChatRequest {
+  message: string;
+  history?: { role: 'user' | 'assistant'; content: string }[];
+  studioContext?: SliceStudioContext | null;
+}
+
+export interface SliceChatResponse {
+  ok: boolean;
+  reply: string;
+  mood: SliceMascotMood;
+  suggestedAction?: SliceSuggestedAction;
+  remainingDailyMessages?: number | null;
+  dailyLimit?: number | null;
+  quotaExceeded?: boolean;
+  error?: string;
+  modelUsed?: string;
+}
+
+
+

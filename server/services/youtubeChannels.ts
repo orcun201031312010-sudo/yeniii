@@ -4,7 +4,7 @@ import type {
   SystemConfig,
   YouTubeShortVideo,
 } from '../../shared/types';
-import { extractYouTubeVideoId } from '../../shared/engine';
+import { checkPrimaryBioUrlCompliance, extractYouTubeVideoId } from '../../shared/engine';
 import { decryptSecret } from '../vault';
 
 const BROWSER_UA =
@@ -468,38 +468,5 @@ export function checkChannelBioCompliance(
   requiredUrls: string[];
   missingUrls: string[];
 } {
-  if (!campaign) {
-    return { status: 'not_required', requiredUrls: [], missingUrls: [] };
-  }
-  const requiredUrls = (campaign.rules?.requiredBioUrls || [])
-    .map((b) => (b?.url || '').trim())
-    .filter(Boolean);
-
-  if (requiredUrls.length === 0) {
-    return { status: 'not_required', requiredUrls: [], missingUrls: [] };
-  }
-
-  const descLower = (channelDescription || '').toLowerCase();
-  const missingUrls: string[] = [];
-
-  for (const rawUrl of requiredUrls) {
-    const normalized = rawUrl
-      .toLowerCase()
-      .replace(/^https?:\/\//, '')
-      .replace(/^www\./, '')
-      .replace(/\/+$/, '');
-    const domainOnly = normalized.split('/')[0];
-    if (
-      !descLower.includes(normalized) &&
-      !(domainOnly && domainOnly.length >= 4 && descLower.includes(domainOnly))
-    ) {
-      missingUrls.push(rawUrl);
-    }
-  }
-
-  return {
-    status: missingUrls.length === 0 ? 'compliant' : 'missing',
-    requiredUrls,
-    missingUrls,
-  };
+  return checkPrimaryBioUrlCompliance(channelDescription, campaign);
 }

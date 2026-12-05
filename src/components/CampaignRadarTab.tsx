@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertCircle,
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
@@ -9,19 +10,30 @@ import {
   Columns3,
   ExternalLink,
   Flame,
+  Layers,
   Loader2,
   Radar,
   Search,
   Square,
   X,
 } from 'lucide-react';
-import type { Campaign, FeaturedCampaignItem } from '../../shared/types';
+import type {
+  BatchScanResponse,
+  Campaign,
+  FeaturedCampaignItem,
+} from '../../shared/types';
 import {
   computeCampaignRulesCount,
   computeEnhancedOpportunityScore,
   normalizeCampaignSlug,
 } from '../../shared/engine';
+import { api } from '../lib/api';
 import { useToast } from './ui/ToastStack';
+import {
+  AnimatedNumber,
+  RadialScoreRing,
+  TiltSpotlightCard,
+} from './MotionPrimitives';
 
 interface CampaignRadarTabProps {
   campaigns: Campaign[];
@@ -31,6 +43,7 @@ interface CampaignRadarTabProps {
   analyzing: boolean;
   onOpenBrief: (campaign: Campaign) => void;
   onAnalyzeUrl: (url: string) => void;
+  onBatchCampaignsAnalyzed?: (campaigns: Campaign[]) => void;
 }
 
 type SortField = 'score' | 'cpm' | 'budget' | 'velocity' | 'payout';
@@ -77,6 +90,7 @@ export function CampaignRadarTab({
   analyzing,
   onOpenBrief,
   onAnalyzeUrl,
+  onBatchCampaignsAnalyzed,
 }: CampaignRadarTabProps) {
   const { pushToast } = useToast();
   const [searchQuery, setSearchQuery] = useState('');
@@ -85,6 +99,63 @@ export function CampaignRadarTab({
   const [sortDir, setSortDir] = useState<'desc' | 'asc'>('desc');
   const [selectedCompareIds, setSelectedCompareIds] = useState<string[]>([]);
   const [showCompareDrawer, setShowCompareDrawer] = useState(false);
+
+  // Batch Scan (Multi-URL) state
+  const [showBatchScanner, setShowBatchScanner] = useState(false);
+  const [batchUrlsText, setBatchUrlsText] = useState('');
+  const [batchScanning, setBatchScanning] = useState(false);
+  const [batchResult, setBatchResult] = useState<BatchScanResponse | null>(null);
+  const [batchError, setBatchError] = useState<string | null>(null);
+
+  const parsedBatchUrls = useMemo(() => {
+    const raw = batchUrlsText
+      .split(/[\r\n,]+/)
+      .map((u) => u.trim())
+      .filter(Boolean);
+    const unique: string[] = [];
+    const seen = new Set<string>();
+    for (const u of raw) {
+      const k = u.toLowerCase().replace(/\/+$/, '');
+      if (seen.has(k)) continue;
+      seen.add(k);
+      unique.push(u);
+      if (unique.length >= 6) break;
+    }
+    return unique;
+  }, [batchUrlsText]);
+
+  async function handleRunBatchScan(e: React.FormEvent) {
+    e.preventDefault();
+    if (parsedBatchUrls.length === 0 || batchScanning) return;
+    setBatchScanning(true);
+    setBatchError(null);
+    try {
+      const res = await api.analyzeBatch(parsedBatchUrls);
+      setBatchResult(res);
+      const scannedCampaigns = (res.items || [])
+        .map((item) => item.campaign)
+        .filter((c): c is Campaign => Boolean(c?.id));
+      if (scannedCampaigns.length > 0) {
+        onBatchCampaignsAnalyzed?.(scannedCampaigns);
+      }
+      pushToast({
+        kind: 'success',
+        title: 'Batch Scan Complete',
+        detail: `Ranked ${res.items.length} campaign(s) by ROI Opportunity Score.`,
+      });
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Unable to complete batch scan.';
+      setBatchError(msg);
+      pushToast({
+        kind: 'error',
+        title: 'Batch Scan Failed',
+        detail: msg,
+      });
+    } finally {
+      setBatchScanning(false);
+    }
+  }
 
   const watchedSet = useMemo(
     () => new Set((watchedSlugs || []).map((s) => normalizeCampaignSlug(s))),
@@ -133,7 +204,13 @@ export function CampaignRadarTab({
         isActive: activeCampaign?.id === c.id,
         isFeatured: Boolean(featuredMatch),
         cpmRate,
-        cpmDisplay: cpmRate !== null && cpmRate > 0 ? `$${cpmRate.toFixed(2)} / 1K` : 'Not stated',
+        cpmDisplay:
+          cpmRate !== null && cpmRate > 0
+            ? `$${cpmRate.toLocaleString('en-US', {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+              })} / 1K`
+            : 'Not stated',
         budgetPercent:
           typeof c.budgetRemainingPercent === 'number'
             ? c.budgetRemainingPercent
@@ -318,6 +395,19 @@ export function CampaignRadarTab({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowBatchScanner((v) => !v)}
+              className={`h-9 px-3.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                showBatchScanner
+                  ? 'bg-indigo-500 text-white shadow-sm'
+                  : 'bg-indigo-500/15 border border-indigo-500/35 text-indigo-300 hover:bg-indigo-500/25'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" strokeWidth={1.75} />
+              <span>{showBatchScanner ? 'Close Batch Scan' : 'Batch Scan (Multi-URL)'}</span>
+            </button>
+
             {campaigns.length >= 2 && (
               <button
                 type="button"
@@ -342,43 +432,214 @@ export function CampaignRadarTab({
           </div>
         </div>
 
+        {/* Inline Multi-URL Batch Scanner */}
+        {showBatchScanner && (
+          <div className="rounded-xl bg-[#0D0D10] border border-zinc-800 p-4 sm:p-5 space-y-4">
+            <form onSubmit={handleRunBatchScan} className="space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs sm:text-sm font-semibold text-zinc-100">
+                    Multi-Campaign Batch ROI Scanner
+                  </h3>
+                  <p className="text-xs text-zinc-400">
+                    Paste up to 6 Content Rewards campaign URLs (one per line or comma-separated) to scan and rank them by Opportunity Score.
+                  </p>
+                </div>
+                <span className="text-[11px] font-mono-num text-zinc-400 whitespace-nowrap">
+                  {parsedBatchUrls.length}/6 URLs ready
+                </span>
+              </div>
+
+              <textarea
+                value={batchUrlsText}
+                onChange={(e) => setBatchUrlsText(e.target.value)}
+                rows={4}
+                placeholder={`https://contentrewards.com/c/campaigns/campaign-one\nhttps://contentrewards.com/c/campaigns/campaign-two`}
+                className="w-full rounded-lg bg-[#111113] border border-zinc-800 px-3 py-2.5 text-xs text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-indigo-500/60 font-mono-num"
+              />
+
+              {batchError && (
+                <div className="rounded-lg bg-rose-500/10 border border-rose-500/25 px-3 py-2 text-xs text-rose-300 flex items-center gap-2">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+                  <span>{batchError}</span>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] text-zinc-500">
+                  Freshly cached briefs (&lt;6h) resolve instantly; new URLs are audited in parallel.
+                </span>
+                <button
+                  type="submit"
+                  disabled={parsedBatchUrls.length === 0 || batchScanning}
+                  className="h-9 px-4 rounded-lg bg-zinc-100 text-zinc-950 hover:bg-white disabled:opacity-50 disabled:cursor-not-allowed text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  {batchScanning ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.75} />
+                      <span>Scanning {parsedBatchUrls.length} Campaign(s)...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Layers className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      <span>Run Batch Scan</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+
+            {batchResult && (
+              <div className="pt-3 border-t border-zinc-800/80 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-medium text-zinc-200">
+                    Ranked Batch Results ({batchResult.items.length} scanned)
+                  </span>
+                  <span className="text-[11px] text-zinc-500">
+                    Sorted descending by ROI Opportunity Score
+                  </span>
+                </div>
+
+                {batchResult.items.length === 0 ? (
+                  <p className="text-xs text-zinc-400">
+                    No valid campaigns could be extracted from those URLs.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {batchResult.items.map((item, idx) => (
+                      <TiltSpotlightCard
+                        key={item.campaign.id}
+                        tone={item.isTopRoiPick ? 'emerald' : 'indigo'}
+                        className={`rounded-lg p-3.5 border ${
+                          item.isTopRoiPick
+                            ? 'bg-emerald-500/[0.06] border-emerald-500/30'
+                            : 'bg-[#111113] border-zinc-800'
+                        }`}
+                      >
+                        <div className="h-full flex flex-col justify-between gap-3">
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="space-y-1.5 min-w-0 flex-1">
+                              <span className="text-[11px] font-mono-num text-zinc-400">
+                                #{idx + 1}
+                                {item.isTopRoiPick ? ' · Top ROI Pick' : ''}
+                              </span>
+                              <div className="text-xs sm:text-sm font-semibold text-zinc-100 truncate">
+                                {item.campaign.title}
+                              </div>
+                              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-zinc-400 font-mono-num">
+                                <span className="text-emerald-400">
+                                  {typeof item.campaign.cpmRate === 'number' && item.campaign.cpmRate > 0 ? (
+                                    <AnimatedNumber
+                                      value={item.campaign.cpmRate}
+                                      prefix="$"
+                                      suffix=" / 1K"
+                                      minimumFractionDigits={2}
+                                      maximumFractionDigits={2}
+                                    />
+                                  ) : (
+                                    'CPM unstated'
+                                  )}
+                                </span>
+                                {typeof item.campaign.budgetRemainingPercent === 'number' && (
+                                  <span>{item.campaign.budgetRemainingPercent}% budget left</span>
+                                )}
+                                {typeof item.estimatedHoursToEmpty === 'number' && (
+                                  <span>~{item.estimatedHoursToEmpty}h runway</span>
+                                )}
+                                {item.channelFitTier && (
+                                  <span className="text-indigo-300">{item.channelFitTier}</span>
+                                )}
+                              </div>
+                            </div>
+
+                            <RadialScoreRing
+                              score={item.opportunityScore}
+                              max={100}
+                              size={46}
+                              strokeWidth={4}
+                              valueClassName="text-[11px] font-semibold"
+                            />
+                          </div>
+
+                          <div className="flex items-center justify-end">
+                            <button
+                              type="button"
+                              onClick={() => onOpenBrief(item.campaign)}
+                              className="h-8 px-3 rounded-lg bg-zinc-100 text-zinc-950 hover:bg-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                            >
+                              <span>Open Brief</span>
+                            </button>
+                          </div>
+                        </div>
+                      </TiltSpotlightCard>
+                    ))}
+                  </div>
+                )}
+
+                {batchResult.errors && batchResult.errors.length > 0 && (
+                  <div className="rounded-lg bg-amber-500/10 border border-amber-500/25 p-3 space-y-1">
+                    <div className="text-[11px] font-medium text-amber-300">
+                      Skipped URLs ({batchResult.errors.length})
+                    </div>
+                    {batchResult.errors.map((errItem) => (
+                      <div key={errItem.url} className="text-[11px] text-zinc-400 truncate">
+                        {errItem.url}: {errItem.error}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Highest ROI Callout Strip */}
         {highestRoiRow && highestRoiRow.campaign && (
-          <div className="rounded-lg bg-emerald-500/[0.06] border border-emerald-500/20 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2.5 text-xs">
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/30 text-[11px] font-medium text-emerald-400">
-                <Award className="w-3.5 h-3.5" strokeWidth={1.75} />
-                <span>Highest ROI Pick</span>
-              </span>
-              <span className="font-semibold text-zinc-100">
-                {highestRoiRow.title}
-              </span>
-              <span className="text-zinc-500">&middot;</span>
-              <span className="font-mono-num text-emerald-400 font-medium">
-                {highestRoiRow.cpmDisplay}
-              </span>
-              <span className="text-zinc-500">&middot;</span>
-              <span className="font-mono-num text-zinc-300">
-                Score {highestRoiRow.opportunityScore}/100
-              </span>
-              {highestRoiRow.budgetPercent !== null && (
-                <>
-                  <span className="text-zinc-500">&middot;</span>
-                  <span className="font-mono-num text-zinc-300">
-                    {highestRoiRow.budgetPercent}% budget left
+          <TiltSpotlightCard
+            tone="emerald"
+            className="rounded-lg bg-emerald-500/[0.06] border border-emerald-500/25 px-4 py-3"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-3.5 min-w-0">
+                <RadialScoreRing
+                  score={highestRoiRow.opportunityScore ?? 0}
+                  max={100}
+                  size={46}
+                  strokeWidth={4}
+                  valueClassName="text-[11px] font-semibold"
+                />
+                <div className="flex flex-wrap items-center gap-2 text-xs min-w-0">
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/30 text-[11px] font-medium text-emerald-400">
+                    <Award className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    <span>Highest ROI Pick</span>
                   </span>
-                </>
-              )}
-            </div>
+                  <span className="font-semibold text-zinc-100 truncate">
+                    {highestRoiRow.title}
+                  </span>
+                  <span className="text-zinc-500">&middot;</span>
+                  <span className="font-mono-num text-emerald-400 font-medium">
+                    {highestRoiRow.cpmDisplay}
+                  </span>
+                  {highestRoiRow.budgetPercent !== null && (
+                    <>
+                      <span className="text-zinc-500">&middot;</span>
+                      <span className="font-mono-num text-zinc-300">
+                        <AnimatedNumber value={highestRoiRow.budgetPercent} suffix="% budget left" />
+                      </span>
+                    </>
+                  )}
+                </div>
+              </div>
 
-            <button
-              type="button"
-              onClick={() => onOpenBrief(highestRoiRow.campaign!)}
-              className="h-8 px-3 rounded-lg bg-zinc-100 text-zinc-950 hover:bg-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 self-start sm:self-auto transition-colors"
-            >
-              <span>Open Brief</span>
-            </button>
-          </div>
+              <button
+                type="button"
+                onClick={() => onOpenBrief(highestRoiRow.campaign!)}
+                className="h-8 px-3 rounded-lg bg-zinc-100 text-zinc-950 hover:bg-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 self-start sm:self-auto transition-colors"
+              >
+                <span>Open Brief</span>
+              </button>
+            </div>
+          </TiltSpotlightCard>
         )}
 
         {/* Filter & Search Bar */}
@@ -515,7 +776,7 @@ export function CampaignRadarTab({
                         }`}
                       >
                         {row.maxPayoutPerClip && row.maxPayoutPerClip > 0
-                          ? `$${row.maxPayoutPerClip.toLocaleString()}`
+                          ? `$${Number(row.maxPayoutPerClip).toLocaleString('en-US')}`
                           : 'Uncapped'}
                       </td>
                     ))}
@@ -531,7 +792,7 @@ export function CampaignRadarTab({
                       >
                         {row.budgetPercent !== null ? `${row.budgetPercent}%` : 'N/A'}
                         {row.budgetRemaining !== null
-                          ? ` ($${Math.round(row.budgetRemaining).toLocaleString()})`
+                          ? ` ($${Math.round(Number(row.budgetRemaining)).toLocaleString('en-US')})`
                           : ''}
                       </td>
                     ))}
@@ -561,7 +822,7 @@ export function CampaignRadarTab({
                         }`}
                       >
                         {row.avgViewsPerDay !== null
-                          ? `${row.avgViewsPerDay.toLocaleString()} / day`
+                          ? `${Number(row.avgViewsPerDay).toLocaleString('en-US')} / day`
                           : '--'}
                       </td>
                     ))}
@@ -844,7 +1105,7 @@ export function CampaignRadarTab({
                             </span>
                             {row.budgetRemaining !== null && (
                               <div className="text-[10px] text-zinc-500">
-                                ${Math.round(row.budgetRemaining).toLocaleString()} left
+                                ${Math.round(Number(row.budgetRemaining)).toLocaleString('en-US')} left
                               </div>
                             )}
                           </div>
@@ -875,14 +1136,14 @@ export function CampaignRadarTab({
 
                       <td className="py-3 px-3 align-middle font-mono-num text-zinc-200 whitespace-nowrap">
                         {row.avgViewsPerDay !== null
-                          ? `${row.avgViewsPerDay.toLocaleString()}/d`
+                          ? `${Number(row.avgViewsPerDay).toLocaleString('en-US')}/d`
                           : '--'}
                       </td>
 
                       <td className="py-3 px-3 align-middle font-mono-num text-zinc-300 whitespace-nowrap">
                         {row.maxPayoutPerClip !== null
                           ? row.maxPayoutPerClip > 0
-                            ? `$${row.maxPayoutPerClip.toLocaleString()}`
+                            ? `$${Number(row.maxPayoutPerClip).toLocaleString('en-US')}`
                             : 'Uncapped'
                           : '--'}
                       </td>

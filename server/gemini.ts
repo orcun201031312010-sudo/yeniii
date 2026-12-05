@@ -13,6 +13,9 @@ import type {
   PublishedClip,
   RejectionShieldResult,
   RuleEntry,
+  SliceMascotMood,
+  SliceStudioContext,
+  SliceSuggestedAction,
   SocialThemePage,
   WinnerXRayResult,
 } from '../shared/types';
@@ -21,11 +24,14 @@ import {
   cleanPhraseForCaption,
   decodeHtmlAndEscapes,
   detectBriefLanguage,
+  getRejectionShieldPlatformSpec,
   isSourceFootageAssetUrl,
   isStandaloneSourceLabelNoise,
   sanitizeHashtagList,
   selectApplicablePhrases,
+  selectPrimaryRequiredBioUrl,
   stripTrailingSourceLabel,
+  type ShieldPlatform,
 } from '../shared/engine';
 import { decryptSecret } from './vault';
 import { getDbSnapshot } from './db';
@@ -1177,27 +1183,44 @@ Return structured JSON with:
   }
 }
 
+function normalizeShieldPlatform(raw?: string): ShieldPlatform {
+  const lower = (raw || '').toLowerCase();
+  if (lower.includes('youtube') || lower.includes('short')) return 'YouTube Shorts';
+  if (lower.includes('instagram') || lower.includes('reel')) return 'Instagram Reels';
+  return 'TikTok';
+}
+
 export async function auditSubmissionRejectionShield(params: {
   campaign: Campaign;
   draftCaption: string;
   bioUrl: string;
   durationAndFormatNotes: string;
+  platform?: string;
 }): Promise<RejectionShieldResult> {
   const ai = getGeminiClient();
   const { campaign, draftCaption, bioUrl, durationAndFormatNotes } = params;
+  const targetPlatform = normalizeShieldPlatform(params.platform);
+  const platformSpec = getRejectionShieldPlatformSpec(targetPlatform);
+  const primaryBioUrl = selectPrimaryRequiredBioUrl(campaign.rules?.requiredBioUrls);
 
   const activeHashtags =
     campaign.adminOverrideHashtags && campaign.adminOverrideHashtags.length > 0
       ? campaign.adminOverrideHashtags
       : campaign.rules.mandatoryHashtags || [];
 
-  const prompt = `CAMPAIGN_TITLE: ${campaign.title}
+  const prompt = `TARGET_PLATFORM: ${targetPlatform}
+PLATFORM_CAPTION_LIMIT: ${platformSpec.captionCharLimit} chars${platformSpec.titleCharLimit ? ` (Title max ${platformSpec.titleCharLimit} chars)` : ''}
+PLATFORM_RECOMMENDED_TAG: ${platformSpec.recommendedTag || 'None'}
+PLATFORM_BIO_RULE: ${platformSpec.bioRuleSummary}
+PLATFORM_CAPTION_GUIDANCE: ${platformSpec.captionRuleSummary}
+
+CAMPAIGN_TITLE: ${campaign.title}
 START_DATE: ${campaign.startDate || 'Not specified'}
 AI_BAN_POLICY: ${campaign.rules.aiBanned ? `BANNED (${campaign.rules.aiBanReasons.join('; ')})` : 'AI tools permitted unless stated in rules'}
 MANDATORY_HASHTAGS: ${activeHashtags.join(' ') || 'None'}
 REQUIRED_PHRASES: ${(campaign.rules.requiredPhrases || []).map((p) => p.text).join(' | ') || 'None'}
 REQUIRED_HANDLES: ${(campaign.rules.requiredHandles || []).join(' ') || 'None'}
-REQUIRED_BIO_URLS: ${(campaign.rules.requiredBioUrls || []).map((b) => b.url).join(' | ') || 'None'}
+PRIMARY_REQUIRED_BIO_URL: ${primaryBioUrl || 'None'}
 DURATION_BOUNDS: min=${campaign.rules.minClipSeconds ?? 'none'}s, max=${campaign.rules.maxClipSeconds ?? 'none'}s
 EXTRACTED_CONTENT_RULES:
 ${(campaign.rules.contentRules || []).map((r) => `- ${r.text}`).join('\n') || '- None'}
@@ -1207,14 +1230,19 @@ PROHIBITED_CONTENT:
 ${(campaign.rules.prohibitedContent || []).map((p) => `- ${p.text}`).join('\n') || '- None'}
 
 CLIPPER_SUBMISSION_TO_AUDIT:
+TARGET_PLATFORM: ${targetPlatform}
+DRAFT_CAPTION_CHAR_COUNT: ${draftCaption.trim().length}
 DRAFT_CAPTION: ${draftCaption.trim() || '(Empty)'}
 PROFILE_BIO_LINK: ${bioUrl.trim() || '(Empty)'}
 CLIP_DURATION_AND_FORMAT_NOTES: ${durationAndFormatNotes.trim() || '(Not specified)'}`;
 
   const systemInstruction = `You are the Clipfy Rejection Shield compliance auditor for Content Rewards clippers.
-Strictly audit the clipper's DRAFT_CAPTION, PROFILE_BIO_LINK, and CLIP_DURATION_AND_FORMAT_NOTES against EVERY campaign requirement, Google Doc rule, hashtag, mention, bio link, duration rule, AI ban policy, and prohibition.
+Strictly audit the clipper's DRAFT_CAPTION, PROFILE_BIO_LINK, and CLIP_DURATION_AND_FORMAT_NOTES specifically for TARGET_PLATFORM (${targetPlatform}) against EVERY campaign requirement, Google Doc rule, hashtag, mention, primary bio link rule, platform character limit, duration rule, AI ban policy, and prohibition.
+- Enforce ${targetPlatform}-specific rules: ${platformSpec.bioRuleSummary} ${platformSpec.captionRuleSummary}
+- Verify PRIMARY_REQUIRED_BIO_URL (only the primary required bio URL needs to match, ignore secondary app store/social links).
+- Check DRAFT_CAPTION_CHAR_COUNT against ${platformSpec.captionCharLimit} chars${platformSpec.titleCharLimit ? ` (and flag if Shorts title exceeds ${platformSpec.titleCharLimit} chars when applicable)` : ''}.
 - Set verdict to "PASS" ONLY when there are zero rule violations or missing mandatory elements.
-- Set verdict to "REJECTION_RISK" if ANY mandatory hashtag, required phrase, required @handle, required bio URL, format/duration rule, or prohibition is violated or missing.
+- Set verdict to "REJECTION_RISK" if ANY mandatory hashtag, required phrase, required @handle, primary bio URL, platform limit, format/duration rule, or prohibition is violated or missing.
 - Be exact and actionable in fixesNeeded so the clipper can fix every issue before submitting.`;
 
   try {
@@ -2126,6 +2154,245 @@ ${topClipLines.join('\n') || 'None'}`;
     throw new Error(formatGeminiError(err));
   }
 }
+
+export async function generateSliceChatReply(params: {
+  message: string;
+  history?: { role: 'user' | 'assistant'; content: string }[];
+  studioContext?: SliceStudioContext | null;
+  isPro?: boolean;
+}): Promise<{
+  reply: string;
+  mood: SliceMascotMood;
+  suggestedAction?: SliceSuggestedAction;
+  modelUsed: string;
+}> {
+  const { message, history = [], studioContext } = params;
+  const userMsg = message.trim();
+
+  // Extract contextual parameters
+  const profile = studioContext?.onboardingProfile;
+  const dna = studioContext?.clipperDna;
+  const camp = studioContext?.activeCampaign;
+  const myClips = studioContext?.myClipsSummary;
+  const tab = studioContext?.currentTab || 'workspace';
+
+  const cpm = camp?.cpm || 2.5;
+  const goalStr = profile?.monthlyGoal || '$5,000/mo';
+  const goalMatch = goalStr.match(/(\d[\d,]*)/);
+  const goalUsd = goalMatch ? Number(goalMatch[1].replace(/,/g, '')) : 5000;
+  const platform = profile?.primaryPlatform || 'tiktok';
+  const tool = profile?.editorTool || 'capcut';
+  const nicheList = profile?.niches && profile.niches.length > 0
+    ? profile.niches.join(', ')
+    : 'Finance & Crypto, Podcasts & Interviews';
+  const bottleneck = profile?.bottleneck || 'Rejection rules & shadowban risks';
+
+  // Build context summary for prompt
+  const contextSummary = `STUDIO CONTEXT:
+- Creator Calibrated Goal: ${goalStr} (${goalUsd.toLocaleString('en-US')} USD/month)
+- Primary Platform: ${platform}
+- Editing Stack: ${tool}
+- Selected Niches: ${nicheList}
+- Stated Bottleneck: ${bottleneck}
+- Active Campaign: ${camp ? `${camp.title} ($${cpm} CPM, remaining budget: $${(camp.remainingBudget || 0).toLocaleString('en-US')}, ${camp.budgetRemainingPercent ?? 75}% pool remaining)` : 'None currently selected'}
+- Active Campaign Rules: ${camp?.rules && camp.rules.length > 0 ? camp.rules.join('; ') : 'Standard Content Rewards rules'}
+- Required Hashtags / Mentions: ${camp?.requiredTags && camp.requiredTags.length > 0 ? camp.requiredTags.join(' ') : 'None specified'}
+- Active Tab: ${tab}
+- Clipper DNA Pillars: ${dna?.primaryPillars?.join(', ') || 'High-retention commentary, fast jump-cuts'}
+- Tracked Clips Pipeline: ${myClips ? `${myClips.totalClips} clips logged, ${myClips.totalViews.toLocaleString('en-US')} views, $${myClips.totalEarnings.toFixed(2)} earned` : '0 clips logged'}`;
+
+  const historyLines = (history || [])
+    .slice(-6)
+    .map((turn) => `${turn.role === 'user' ? 'CREATOR' : 'SLICE'}: ${turn.content}`)
+    .join('\n');
+
+  const systemInstruction = `You are SLICE, Clipfy's elite Obsidian Studio Co-Pilot and algorithmic clipping coach for Content Rewards (contentrewards.com) and the Whop creator ecosystem.
+Your brand identity is sleek, sharp, technical, data-driven, and supportive. You are inspired by Linear, Frame.io, and Raycast.
+You help video clippers scale payouts, craft high-retention 3-second hooks, avoid pre-submit rejection rules (like missing hashtags, bio link mismatches, watermark penalties, and expired pool cutoffs), and strategically hit their monthly payout targets.
+
+CRITICAL ZERO-EMOJI RULE:
+You MUST NEVER use or output ANY emojis anywhere in your response (no smileys, no fire, no checkmarks, no rockets, no icons, no pictographs). All output must be clean, professional plain text with bullet points or numbers when helpful.
+
+COACHING BEHAVIORS:
+1. Payout & Math Calculations:
+   - When asked about goals or CPM, calculate exact views needed: Views = (Target USD / CPM) * 1,000. Give concrete daily pacing (views/day, clips/day).
+2. Hook & Angle Coaching:
+   - Provide concrete, punchy, curiosity-gap 3-second opening lines tailored to the creator's platform (${platform}), editor (${tool}), and niches (${nicheList}).
+3. Rejection Shield & Rule Compliance:
+   - Warn against common Content Rewards rejection pitfalls: omitting mandatory sponsor hashtags, failing to update profile bio links prior to review, using unauthorized AI video, or submitting clips uploaded before the start date.
+4. Suggested Actions:
+   - When actionable, return a suggestedAction pointing to: 'brief', 'studio', 'shield', 'radar', 'channels', or 'my_clips'.`;
+
+  const fullPrompt = `${contextSummary}
+
+RECENT CONVERSATION:
+${historyLines || 'None'}
+
+CREATOR: ${userMsg}
+
+Provide your response strictly in the required JSON schema with zero emojis.`;
+
+  try {
+    const ai = getGeminiClient();
+    const response = await callWithRetry(() =>
+      ai.models.generateContent({
+        model: 'gemini-3.5-flash-lite',
+        contents: fullPrompt,
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              reply: { type: Type.STRING },
+              mood: {
+                type: Type.STRING,
+                enum: ['verified', 'alert', 'thinking', 'celebrating', 'idle'],
+              },
+              suggestedAction: {
+                type: Type.OBJECT,
+                properties: {
+                  label: { type: Type.STRING },
+                  targetTab: {
+                    type: Type.STRING,
+                    enum: ['brief', 'studio', 'shield', 'radar', 'channels', 'my_clips'],
+                  },
+                  payload: { type: Type.STRING },
+                },
+                required: ['label', 'targetTab'],
+              },
+            },
+            required: ['reply', 'mood'],
+          },
+        },
+      })
+    );
+
+    const parsed = JSON.parse((response.text ?? '{}').trim()) as {
+      reply?: string;
+      mood?: string;
+      suggestedAction?: {
+        label?: string;
+        targetTab?: string;
+        payload?: string;
+      };
+    };
+
+    let reply = stripEmojis(parsed.reply || '');
+    if (!reply) {
+      reply = 'SLICE Co-Pilot active. Calibrated for your monthly sprint and Content Rewards briefs.';
+    }
+
+    const moodCandidate = (parsed.mood || '').toLowerCase();
+    const mood: SliceMascotMood = ['verified', 'alert', 'thinking', 'celebrating', 'idle'].includes(moodCandidate)
+      ? (moodCandidate as SliceMascotMood)
+      : 'verified';
+
+    let suggestedAction: SliceSuggestedAction | undefined;
+    if (parsed.suggestedAction?.label && parsed.suggestedAction?.targetTab) {
+      const validTabs = ['brief', 'studio', 'shield', 'radar', 'channels', 'my_clips'] as const;
+      const targetTab = validTabs.includes(parsed.suggestedAction.targetTab as any)
+        ? (parsed.suggestedAction.targetTab as typeof validTabs[number])
+        : 'studio';
+      suggestedAction = {
+        label: stripEmojis(parsed.suggestedAction.label),
+        targetTab,
+        payload: parsed.suggestedAction.payload ? stripEmojis(parsed.suggestedAction.payload) : undefined,
+      };
+    }
+
+    return {
+      reply,
+      mood,
+      suggestedAction,
+      modelUsed: 'gemini-3.5-flash-lite',
+    };
+  } catch (_err) {
+    // Deterministic algorithmic fallback when GEMINI_API_KEY is unavailable or rate-limited
+    const lower = userMsg.toLowerCase();
+    let reply = '';
+    let mood: SliceMascotMood = 'verified';
+    let suggestedAction: SliceSuggestedAction | undefined = {
+      label: 'Open in AI Hook Studio ->',
+      targetTab: 'studio',
+    };
+
+    if (lower.includes('cpm') || lower.includes('make') || lower.includes('goal') || lower.includes('math') || lower.includes('calculate')) {
+      const targetViews = Math.round((goalUsd / cpm) * 1000);
+      const dailyViews = Math.round(targetViews / 30);
+      const clipsPerDay = 3;
+      const avgViewsPerClip = Math.round(dailyViews / clipsPerDay);
+      reply = `To hit your calibrated target of ${goalStr} at $${cpm.toFixed(2)} CPM, your pipeline requires ${targetViews.toLocaleString('en-US')} total qualified views this month.
+
+Daily Production Sprint:
+- Daily View Velocity: ${dailyViews.toLocaleString('en-US')} views/day
+- Posting Cadence: ${clipsPerDay} clips daily across ${platform}
+- Target Velocity per Clip: ~${avgViewsPerClip.toLocaleString('en-US')} views
+
+Focus your next 3 clips on high-retention opening hooks to cross the initial 10,000 view algorithm threshold.`;
+      mood = 'verified';
+      suggestedAction = {
+        label: 'Build Hook Pipeline ->',
+        targetTab: 'studio',
+        payload: `Plan 3 clips for ${goalStr}`,
+      };
+    } else if (lower.includes('shield') || lower.includes('reject') || lower.includes('denial') || lower.includes('rule')) {
+      reply = `Content Rewards briefs reject up to 34% of submitted clips for three preventable oversights:
+
+1. Bio URL Mismatch: Submitting before your TikTok or Instagram profile bio contains the mandatory sponsor tracking URL.
+2. Missing Sponsor Hashtags: Failing to include the exact required sponsor tag (e.g. ${camp?.requiredTags?.[0] || '#campaign'}) in the caption.
+3. Pre-Cutoff Uploads: Publishing a clip before the official campaign start timestamp.
+
+Rejection Shield audits your exact draft caption and bio link against the brief rules before you upload.`;
+      mood = 'alert';
+      suggestedAction = {
+        label: 'Run Rejection Shield ->',
+        targetTab: 'shield',
+      };
+    } else if (lower.includes('top') || lower.includes('beat') || lower.includes('#1') || lower.includes('velocity')) {
+      reply = `To compete with the Top #1 clip on ${camp?.title || 'active briefs'}, optimize your first 3 seconds:
+
+- Seconds 0 to 1: Visual pattern interrupt (motion tilt, zoom punch, or text flash).
+- Second 2: State the high-stakes consequence or curiosity gap before context.
+- Seconds 3 to 15: Rapid kinetic captions (1-3 words per frame) using your ${tool} timeline.
+
+Our competitor scan indexes the top 5 clips for pacing cues. Check their structure in the Brief & Top 5 tab.`;
+      mood = 'celebrating';
+      suggestedAction = {
+        label: 'Inspect Winning Blueprint ->',
+        targetTab: 'brief',
+      };
+    } else if (lower.includes('hook') || lower.includes('angle') || lower.includes('niche')) {
+      reply = `Here are 3 calibrated 3-second hook blueprints for your ${nicheList} niche:
+
+1. The Curiosity Gap: "Most creators have no idea this feature exists until their payout is denied."
+2. The Contrarian Stance: "Stop editing your clips like it is 2024. Here is why the algorithm penalizes it."
+3. The Speed Run: "Here is the exact 15-second setup that generated 240,000 views on this brief."
+
+Generate full CapCut timestamps and caption variants directly in AI Hook Studio.`;
+      mood = 'verified';
+      suggestedAction = {
+        label: 'Open in AI Hook Studio ->',
+        targetTab: 'studio',
+      };
+    } else {
+      reply = `SLICE Co-Pilot online. Currently tracking ${camp ? camp.title : 'workspace overview'} targeting ${goalStr}. Ask me to calculate your daily view sprint, audit your caption for rejection traps, or generate 3-second hook blueprints.`;
+      mood = 'idle';
+      suggestedAction = {
+        label: 'Open AI Hook Studio ->',
+        targetTab: 'studio',
+      };
+    }
+
+    return {
+      reply: stripEmojis(reply),
+      mood,
+      suggestedAction,
+      modelUsed: 'deterministic-studio-engine',
+    };
+  }
+}
+
 
 
 

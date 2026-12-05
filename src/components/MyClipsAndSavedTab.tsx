@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Award,
@@ -39,12 +39,22 @@ import {
 import { api, type TrackerPayload } from '../lib/api';
 import { CelebrationBurst } from './ui/CelebrationBurst';
 import { useToast } from './ui/ToastStack';
+import {
+  AnimatedNumber,
+  InteractiveAreaChart,
+  TiltSpotlightCard,
+  type AreaChartPoint,
+} from './MotionPrimitives';
+import { SliceMascot3D } from './BrandMark';
+import { FlexCardModal } from './FlexCardModal';
+import { playCopyTick, playScanComplete } from '../utils/studioSound';
 
 interface MyClipsAndSavedTabProps {
   campaigns: Campaign[];
   activeCampaign: Campaign | null;
   user?: PublicUser | null;
   hasConnectedYouTube?: boolean;
+  initialTracker?: TrackerPayload | null;
   onUserUpdated?: (user: PublicUser) => void;
   onSelectCampaign: (campaign: Campaign) => void;
   onCampaignsChanged: (campaigns: Campaign[]) => void;
@@ -76,17 +86,27 @@ export function MyClipsAndSavedTab({
   activeCampaign,
   user,
   hasConnectedYouTube = false,
+  initialTracker = null,
   onUserUpdated,
   onSelectCampaign,
   onCampaignsChanged,
   onTrackerUpdated,
 }: MyClipsAndSavedTabProps) {
   const { pushToast } = useToast();
-  const [tracker, setTracker] = useState<TrackerPayload | null>(null);
-  const [loadingTracker, setLoadingTracker] = useState(true);
+  const [tracker, setTracker] = useState<TrackerPayload | null>(initialTracker);
+  const [loadingTracker, setLoadingTracker] = useState<boolean>(!initialTracker);
+  const [momentumMetric, setMomentumMetric] = useState<'views' | 'earnings'>('views');
   const [syncing, setSyncing] = useState(false);
   const [syncingYouTube, setSyncingYouTube] = useState(false);
   const [autoImportMatched, setAutoImportMatched] = useState(true);
+  const [flexCardOpen, setFlexCardOpen] = useState(false);
+
+  const onTrackerUpdatedRef = useRef(onTrackerUpdated);
+  onTrackerUpdatedRef.current = onTrackerUpdated;
+  const pushToastRef = useRef(pushToast);
+  pushToastRef.current = pushToast;
+  const hasTrackerDataRef = useRef(Boolean(initialTracker));
+  hasTrackerDataRef.current = Boolean(tracker);
 
   // Monthly Goal editing state
   const [editingGoal, setEditingGoal] = useState(false);
@@ -114,26 +134,43 @@ export function MyClipsAndSavedTab({
   const [selectedCompareIds, setSelectedCompareIds] = useState<string[]>([]);
   const [showCompareMatrix, setShowCompareMatrix] = useState(false);
 
-  const loadTracker = useCallback(async () => {
-    setLoadingTracker(true);
-    try {
-      const data = await api.listTrackerClips();
-      setTracker(data);
-      onTrackerUpdated?.(data);
-    } catch (err) {
-      pushToast({
-        kind: 'error',
-        title: 'Failed to Load Clips',
-        detail: err instanceof Error ? err.message : 'Unable to fetch tracked clips.',
-      });
-    } finally {
+  useEffect(() => {
+    if (initialTracker) {
+      setTracker(initialTracker);
       setLoadingTracker(false);
     }
-  }, [pushToast, onTrackerUpdated]);
+  }, [initialTracker]);
 
   useEffect(() => {
-    void loadTracker();
-  }, [loadTracker]);
+    let cancelled = false;
+    if (!hasTrackerDataRef.current) {
+      setLoadingTracker(true);
+    }
+    api
+      .listTrackerClips()
+      .then((data) => {
+        if (cancelled) return;
+        setTracker(data);
+        onTrackerUpdatedRef.current?.(data);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        pushToastRef.current({
+          kind: 'error',
+          title: 'Failed to Load Clips',
+          detail: err instanceof Error ? err.message : 'Unable to fetch tracked clips.',
+        });
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoadingTracker(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     const resolvedGoal = tracker?.monthlyGoalUsd ?? user?.monthlyGoalUsd;
@@ -242,6 +279,10 @@ export function MyClipsAndSavedTab({
       });
       setTracker(payload);
       onTrackerUpdated?.(payload);
+      if (payload.user) {
+        onUserUpdated?.(payload.user);
+      }
+      playScanComplete();
       setPostUrl('');
       setInitialViews('0');
       setAddBurst(true);
@@ -341,6 +382,10 @@ export function MyClipsAndSavedTab({
       });
       setTracker(payload);
       onTrackerUpdated?.(payload);
+      if (payload.user) {
+        onUserUpdated?.(payload.user);
+      }
+      playScanComplete();
       pushToast({
         kind: 'success',
         title: 'YouTube Views Synced',
@@ -384,7 +429,7 @@ export function MyClipsAndSavedTab({
       pushToast({
         kind: 'success',
         title: 'Monthly Goal Updated',
-        detail: `Target set to $${parsedGoal.toLocaleString()} per month.`,
+        detail: `Target set to $${parsedGoal.toLocaleString('en-US')} per month.`,
       });
     } catch (err) {
       pushToast({
@@ -431,6 +476,7 @@ export function MyClipsAndSavedTab({
     a.download = `clipfy-payout-ledger-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
+    playCopyTick();
   }
 
   async function handleTogglePin(campaign: Campaign) {
@@ -477,7 +523,11 @@ export function MyClipsAndSavedTab({
     }
   }
 
-  const clips = tracker?.clips || [];
+  const clips = useMemo(() => tracker?.clips || [], [tracker?.clips]);
+  const totalTrackedViews = useMemo(
+    () => clips.reduce((sum, clip) => sum + (Number(clip.views) || 0), 0),
+    [clips]
+  );
   const payoutSummary = useMemo(
     () =>
       computeMonthlyPayoutSummary(
@@ -555,6 +605,14 @@ export function MyClipsAndSavedTab({
               <Download className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} />
               <span>Export CSV</span>
             </button>
+            <button
+              type="button"
+              onClick={() => setFlexCardOpen(true)}
+              className="h-9 px-3.5 rounded-lg bg-[#18181B] border border-emerald-500/30 hover:border-emerald-400/60 text-xs font-medium text-emerald-300 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+            >
+              <Award className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} />
+              <span>Share Flex Card</span>
+            </button>
           </div>
         </div>
 
@@ -624,13 +682,13 @@ export function MyClipsAndSavedTab({
               <div className="flex flex-wrap items-baseline gap-2.5">
                 <span className="text-2xl sm:text-3xl font-semibold tabular-nums font-mono-num text-emerald-400">
                   $
-                  {payoutSummary.verifiedPaidTotal.toLocaleString(undefined, {
+                  {Number(payoutSummary.verifiedPaidTotal).toLocaleString('en-US', {
                     minimumFractionDigits: 2,
                     maximumFractionDigits: 2,
                   })}
                 </span>
                 <span className="text-xs tabular-nums font-mono-num text-zinc-400">
-                  paid of ${payoutSummary.monthlyGoalUsd.toLocaleString()} target ({payoutSummary.progressPercent}%)
+                  paid of ${Number(payoutSummary.monthlyGoalUsd).toLocaleString('en-US')} target ({payoutSummary.progressPercent}%)
                 </span>
               </div>
             </div>
@@ -642,7 +700,7 @@ export function MyClipsAndSavedTab({
                 </div>
                 <div className="text-base font-semibold tabular-nums font-mono-num text-zinc-100">
                   $
-                  {payoutSummary.verifiedPaidTotal.toLocaleString(undefined, {
+                  {Number(payoutSummary.verifiedPaidTotal).toLocaleString('en-US', {
                     minimumFractionDigits: 2,
                     maximumFractionDigits: 2,
                   })}
@@ -655,7 +713,7 @@ export function MyClipsAndSavedTab({
                 </div>
                 <div className="text-base font-semibold tabular-nums font-mono-num text-zinc-100">
                   $
-                  {payoutSummary.approvedPendingTotal.toLocaleString(undefined, {
+                  {Number(payoutSummary.approvedPendingTotal).toLocaleString('en-US', {
                     minimumFractionDigits: 2,
                     maximumFractionDigits: 2,
                   })}
@@ -668,7 +726,7 @@ export function MyClipsAndSavedTab({
                 </div>
                 <div className="text-base font-semibold tabular-nums font-mono-num text-zinc-100">
                   $
-                  {payoutSummary.totalEstimatedEarnings.toLocaleString(undefined, {
+                  {Number(payoutSummary.totalEstimatedEarnings).toLocaleString('en-US', {
                     minimumFractionDigits: 2,
                     maximumFractionDigits: 2,
                   })}
@@ -693,73 +751,251 @@ export function MyClipsAndSavedTab({
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] tabular-nums font-mono-num text-zinc-500">
               <span>
-                Approved: ${payoutSummary.approvedTotal.toFixed(2)} &middot; Pending Review: ${payoutSummary.pendingReviewTotal.toFixed(2)}
+                Approved: ${Number(payoutSummary.approvedTotal).toLocaleString('en-US', {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                })} &middot; Pending Review: ${Number(payoutSummary.pendingReviewTotal).toLocaleString('en-US', {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                })}
               </span>
               <span>
-                Pipeline Pace: {payoutSummary.pipelineProgressPercent}% of ${payoutSummary.monthlyGoalUsd.toLocaleString()} goal
+                Pipeline Pace: {payoutSummary.pipelineProgressPercent}% of ${Number(payoutSummary.monthlyGoalUsd).toLocaleString('en-US')} goal
               </span>
             </div>
           </div>
         </div>
 
-        {/* Portfolio KPIs + Platform Earnings Split */}
+        {/* Portfolio KPIs */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-          <div className="rounded-lg bg-[#09090B] border border-zinc-800/80 p-4 space-y-1">
-            <div className="flex items-center gap-1.5 text-xs font-medium text-zinc-400">
-              <Film className="w-3.5 h-3.5 text-zinc-500" strokeWidth={1.75} />
-              <span>Logged Clips</span>
+          <TiltSpotlightCard
+            tone="neutral"
+            className="rounded-lg bg-[#09090B] border border-zinc-800/80 p-4"
+          >
+            <div className="space-y-1">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-zinc-400">
+                <Film className="w-3.5 h-3.5 text-zinc-500" strokeWidth={1.75} />
+                <span>Logged Clips</span>
+              </div>
+              <div className="text-2xl font-semibold font-mono-num text-zinc-100">
+                <AnimatedNumber value={clips.length} />
+              </div>
             </div>
-            <div className="text-2xl font-semibold font-mono-num text-zinc-100">
-              {clips.length}
-            </div>
-          </div>
+          </TiltSpotlightCard>
 
-          <div className="rounded-lg bg-[#09090B] border border-zinc-800/80 p-4 space-y-1">
-            <div className="flex items-center gap-1.5 text-xs font-medium text-zinc-400">
-              <Eye className="w-3.5 h-3.5 text-indigo-400" strokeWidth={1.75} />
-              <span>Tracked Views</span>
+          <TiltSpotlightCard
+            tone="indigo"
+            className="rounded-lg bg-[#09090B] border border-zinc-800/80 p-4"
+          >
+            <div className="space-y-1">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-zinc-400">
+                <Eye className="w-3.5 h-3.5 text-indigo-400" strokeWidth={1.75} />
+                <span>Tracked Views</span>
+              </div>
+              <div className="text-2xl font-semibold font-mono-num text-zinc-100">
+                <AnimatedNumber value={Number(totalTrackedViews)} />
+              </div>
             </div>
-            <div className="text-2xl font-semibold font-mono-num text-zinc-100">
-              {(tracker?.totalViews || 0).toLocaleString()}
-            </div>
-          </div>
+          </TiltSpotlightCard>
 
-          <div className="rounded-lg bg-[#09090B] border border-zinc-800/80 p-4 space-y-2.5">
-            <div className="flex items-center justify-between gap-2 text-xs font-medium text-zinc-400">
-              <span className="inline-flex items-center gap-1.5">
+          <TiltSpotlightCard
+            tone="emerald"
+            className="rounded-lg bg-[#09090B] border border-zinc-800/80 p-4"
+          >
+            <div className="space-y-1">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-zinc-400">
                 <DollarSign className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} />
-                <span>Platform Earnings Split</span>
-              </span>
-              <span className="text-[11px] font-mono-num text-zinc-500">
-                ${payoutSummary.totalEstimatedEarnings.toFixed(2)}
-              </span>
+                <span>Estimated Earnings</span>
+              </div>
+              <div className="text-2xl font-semibold font-mono-num text-emerald-400">
+                <AnimatedNumber
+                  value={Number(payoutSummary.totalEstimatedEarnings)}
+                  prefix="$"
+                  minimumFractionDigits={2}
+                  maximumFractionDigits={2}
+                />
+              </div>
             </div>
-            <div className="w-full h-2 rounded-full bg-zinc-900 overflow-hidden flex">
-              {payoutSummary.totalEstimatedEarnings > 0 ? (
-                payoutSummary.platformBreakdown.map((item) =>
-                  item.sharePercent > 0 ? (
-                    <div
-                      key={item.platform}
-                      style={{ width: `${item.sharePercent}%` }}
-                      title={`${item.label}: $${item.earnings.toFixed(2)} (${item.sharePercent}%)`}
-                      className={`h-full ${platformBarColors[item.platform]} transition-all duration-500`}
-                    />
-                  ) : null
-                )
-              ) : (
-                <div className="w-full h-full bg-zinc-800/70" />
-              )}
+          </TiltSpotlightCard>
+        </div>
+
+        {/* Earnings & View Momentum Chart + Animated Platform Earnings Split */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
+          <div className="lg:col-span-7 rounded-lg bg-[#09090B] border border-zinc-800/80 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <h3 className="text-xs sm:text-sm font-semibold text-zinc-100">
+                  Earnings &amp; View Momentum
+                </h3>
+                <p className="text-[11px] text-zinc-500">
+                  7-day cumulative portfolio curve across tracked clips
+                </p>
+              </div>
+
+              <div
+                role="tablist"
+                aria-label="Momentum metric"
+                className="inline-flex rounded-lg bg-[#111113] border border-zinc-800 p-0.5 gap-0.5"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={momentumMetric === 'views'}
+                  onClick={() => setMomentumMetric('views')}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-medium cursor-pointer transition-colors ${
+                    momentumMetric === 'views'
+                      ? 'bg-zinc-100 text-zinc-950'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  Views
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={momentumMetric === 'earnings'}
+                  onClick={() => setMomentumMetric('earnings')}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-medium cursor-pointer transition-colors ${
+                    momentumMetric === 'earnings'
+                      ? 'bg-zinc-100 text-zinc-950'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  Earnings
+                </button>
+              </div>
             </div>
-            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] tabular-nums font-mono-num text-zinc-400">
-              {payoutSummary.platformBreakdown.map((item) => (
-                <span key={item.platform} className="inline-flex items-center gap-1.5">
-                  <span className={`w-1.5 h-1.5 rounded-full ${platformDotColors[item.platform]}`} />
-                  <span>{item.platform === 'youtube' ? 'YT Shorts' : item.platform === 'instagram' ? 'IG Reels' : 'TikTok'}</span>
-                  <span className="text-zinc-200">${item.earnings.toFixed(2)}</span>
-                </span>
-              ))}
-            </div>
+
+            {(() => {
+              const now = Date.now();
+              const points: AreaChartPoint[] = [];
+              for (let i = 0; i < 7; i++) {
+                const daysAgo = 6 - i;
+                const dayEnd = new Date(now - daysAgo * 86_400_000);
+                dayEnd.setHours(23, 59, 59, 999);
+                const dayEndMs = dayEnd.getTime();
+                const dayLabel = dayEnd.toLocaleDateString('en-US', {
+                  month: 'short',
+                  day: 'numeric',
+                });
+
+                let cumViews = 0;
+                let cumEarnings = 0;
+                for (const c of clips) {
+                  const createdMs = Date.parse(c.createdAt || '');
+                  const effectiveMs = Number.isFinite(createdMs) ? createdMs : now;
+                  if (effectiveMs <= dayEndMs) {
+                    cumViews += Math.max(0, Number(c.views) || 0);
+                    cumEarnings += Math.max(0, Number(c.estimatedEarnings) || 0);
+                  }
+                }
+
+                points.push({
+                  label: dayLabel,
+                  value:
+                    momentumMetric === 'earnings'
+                      ? Number(cumEarnings.toFixed(2))
+                      : cumViews,
+                  secondaryLabel:
+                    momentumMetric === 'earnings'
+                      ? `${Math.round(cumViews).toLocaleString('en-US')} tracked views`
+                      : `$${cumEarnings.toLocaleString('en-US', {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
+                        })} est. payout`,
+                });
+              }
+
+              return (
+                <InteractiveAreaChart
+                  data={clips.length > 0 ? points : []}
+                  tone={momentumMetric === 'earnings' ? 'emerald' : 'cyan'}
+                  valueFormat={momentumMetric === 'earnings' ? 'currency' : 'compact'}
+                  valueSuffix={momentumMetric === 'earnings' ? '' : ' views'}
+                  height={145}
+                  emptyLabel="Log your first clip below to chart 7-day view and earnings momentum."
+                />
+              );
+            })()}
           </div>
+
+          <TiltSpotlightCard
+            tone="emerald"
+            className="lg:col-span-5 rounded-lg bg-[#09090B] border border-zinc-800/80 p-4"
+          >
+            <div className="h-full flex flex-col justify-between gap-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-zinc-100">
+                  <DollarSign className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} />
+                  <span>Platform Earnings Split</span>
+                </div>
+                <span className="text-xs font-mono-num font-semibold text-emerald-400">
+                  <AnimatedNumber
+                    value={Number(payoutSummary.totalEstimatedEarnings)}
+                    prefix="$"
+                    minimumFractionDigits={2}
+                    maximumFractionDigits={2}
+                  />
+                </span>
+              </div>
+
+              <div className="w-full h-2 rounded-full bg-zinc-900 overflow-hidden flex">
+                {payoutSummary.totalEstimatedEarnings > 0 ? (
+                  payoutSummary.platformBreakdown.map((item) =>
+                    item.sharePercent > 0 ? (
+                      <div
+                        key={item.platform}
+                        style={{ width: `${item.sharePercent}%` }}
+                        title={`${item.label}: $${Number(item.earnings).toLocaleString('en-US', {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
+                        })} (${item.sharePercent}%)`}
+                        className={`h-full ${platformBarColors[item.platform]} animate-bar-grow`}
+                      />
+                    ) : null
+                  )
+                ) : (
+                  <div className="w-full h-full bg-zinc-800/70" />
+                )}
+              </div>
+
+              <div className="space-y-2.5">
+                {payoutSummary.platformBreakdown.map((item) => {
+                  const shortName =
+                    item.platform === 'youtube'
+                      ? 'YouTube Shorts'
+                      : item.platform === 'instagram'
+                      ? 'Instagram Reels'
+                      : 'TikTok';
+                  return (
+                    <div key={item.platform} className="space-y-1">
+                      <div className="flex items-center justify-between gap-2 text-[11px] font-mono-num">
+                        <span className="inline-flex items-center gap-1.5 text-zinc-300 font-sans font-medium">
+                          <span className={`w-1.5 h-1.5 rounded-full ${platformDotColors[item.platform]}`} />
+                          <span>{shortName}</span>
+                        </span>
+                        <span className="text-zinc-200">
+                          <AnimatedNumber
+                            value={Number(item.earnings)}
+                            prefix="$"
+                            minimumFractionDigits={2}
+                            maximumFractionDigits={2}
+                          />
+                          <span className="text-zinc-500 ml-1.5">({item.sharePercent}%)</span>
+                        </span>
+                      </div>
+                      <div className="w-full h-1.5 rounded-full bg-zinc-900 overflow-hidden">
+                        <div
+                          style={{ width: `${Math.max(item.sharePercent > 0 ? 4 : 0, item.sharePercent)}%` }}
+                          className={`h-full rounded-full ${platformBarColors[item.platform]} animate-bar-grow`}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </TiltSpotlightCard>
         </div>
 
         {tracker?.hasLowBudgetWarning && (
@@ -882,8 +1118,13 @@ export function MyClipsAndSavedTab({
             <span>Loading tracked clips...</span>
           </div>
         ) : clips.length === 0 ? (
-          <div className="rounded-lg bg-[#09090B] border border-zinc-800/80 p-8 text-center text-xs sm:text-sm text-zinc-400">
-            No published clips logged yet. Paste a TikTok, YouTube Shorts, or Instagram Reels link above to start tracking earnings.
+          <div className="rounded-lg bg-[#09090B] border border-zinc-800/80 p-8 text-center space-y-3">
+            <div className="flex justify-center">
+              <SliceMascot3D size="md" mood="idle" />
+            </div>
+            <p className="text-xs sm:text-sm text-zinc-400 max-w-md mx-auto leading-relaxed">
+              No published clips logged yet. Paste a TikTok, YouTube Shorts, or Instagram Reels link above to start tracking earnings.
+            </p>
           </div>
         ) : (
           <div className="divide-y divide-zinc-800/70 rounded-lg bg-[#09090B] border border-zinc-800/80 overflow-hidden">
@@ -922,12 +1163,15 @@ export function MyClipsAndSavedTab({
                       <ExternalLink className="w-3 h-3 shrink-0" strokeWidth={1.75} />
                     </a>
                     <div className="text-[11px] font-mono-num text-zinc-500">
-                      CPM ${clip.cpmRate.toFixed(2)} &middot; Max/clip{' '}
+                      CPM ${Number(clip.cpmRate).toLocaleString('en-US', {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })} &middot; Max/clip{' '}
                       {clip.maxPayoutPerClip > 0
-                        ? `$${clip.maxPayoutPerClip.toLocaleString()}`
+                        ? `$${Number(clip.maxPayoutPerClip).toLocaleString('en-US')}`
                         : 'Uncapped'}
                       {clip.lastSyncedAt
-                        ? ` · Synced ${new Date(clip.lastSyncedAt).toLocaleString()}`
+                        ? ` · Synced ${new Date(clip.lastSyncedAt).toLocaleString('en-US')}`
                         : ''}
                     </div>
                   </div>
@@ -999,7 +1243,10 @@ export function MyClipsAndSavedTab({
                     </div>
 
                     <span className="min-w-[84px] text-right font-mono-num text-sm font-semibold text-emerald-400">
-                      ${clip.estimatedEarnings.toFixed(2)}
+                      ${Number(clip.estimatedEarnings).toLocaleString('en-US', {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}
                     </span>
 
                     <button
@@ -1123,7 +1370,12 @@ export function MyClipsAndSavedTab({
                           row.campaign.id === highestRoiId ? 'bg-emerald-500/[0.04]' : ''
                         }`}
                       >
-                        {row.cpmRate > 0 ? `$${row.cpmRate.toFixed(2)} / 1K` : 'Not stated'}
+                        {row.cpmRate > 0
+                          ? `$${Number(row.cpmRate).toLocaleString('en-US', {
+                              minimumFractionDigits: 2,
+                              maximumFractionDigits: 2,
+                            })} / 1K`
+                          : 'Not stated'}
                       </td>
                     ))}
                   </tr>
@@ -1140,7 +1392,7 @@ export function MyClipsAndSavedTab({
                           ? `${row.budgetPercent}%`
                           : 'N/A'}
                         {row.budgetRemaining !== null
-                          ? ` ($${Math.round(row.budgetRemaining).toLocaleString()})`
+                          ? ` ($${Math.round(Number(row.budgetRemaining)).toLocaleString('en-US')})`
                           : ''}
                       </td>
                     ))}
@@ -1169,7 +1421,7 @@ export function MyClipsAndSavedTab({
                           row.campaign.id === highestRoiId ? 'bg-emerald-500/[0.04]' : ''
                         }`}
                       >
-                        {row.avgViewsPerDay.toLocaleString()} / day
+                        {Number(row.avgViewsPerDay).toLocaleString('en-US')} / day
                       </td>
                     ))}
                   </tr>
@@ -1245,8 +1497,13 @@ export function MyClipsAndSavedTab({
                         )}
                       </div>
                       <p className="text-[11px] font-mono-num text-zinc-500">
-                        {c.cpmRate ? `$${c.cpmRate.toFixed(2)} CPM` : 'CPM N/A'} &middot;{' '}
-                        {c.startDate ? `Start ${c.startDate}` : 'No start date'} &middot;{' '}
+                        {c.cpmRate
+                          ? `$${Number(c.cpmRate).toLocaleString('en-US', {
+                              minimumFractionDigits: 2,
+                              maximumFractionDigits: 2,
+                            })} CPM`
+                          : 'CPM N/A'}{' '}
+                        &middot; {c.startDate ? `Start ${c.startDate}` : 'No start date'} &middot;{' '}
                         {topCount} Top video(s)
                       </p>
                     </div>
@@ -1292,6 +1549,18 @@ export function MyClipsAndSavedTab({
           </div>
         )}
       </section>
+
+      <FlexCardModal
+        isOpen={flexCardOpen}
+        onClose={() => setFlexCardOpen(false)}
+        handle={user?.handle || user?.name || user?.email?.split('@')[0] || 'clipper'}
+        initialShowPublicHandle={user?.showOnLeaderboard ?? true}
+        clipperDna={user?.clipperDna}
+        verifiedEarningsUsd={payoutSummary.totalEstimatedEarnings}
+        totalViews={totalTrackedViews}
+        clipCount={clips.length}
+        streakDays={user?.streakDays ?? 0}
+      />
     </div>
   );
 }

@@ -10,7 +10,9 @@ import {
   cleanPhraseForCaption,
   decodeHtmlAndEscapes,
   extractInstagramShortcode,
+  extractOfficialBrandSlugs,
   extractYouTubeVideoId,
+  isOfficialBrandCreatorHandle,
   isValidVideoPostUrl,
   normalizeApifyActorId,
   sanitizeHashtagList,
@@ -1350,6 +1352,7 @@ export function applyUniversalVideoGate(params: {
   startDate?: string;
   strictMatchTerms: string[];
   rules?: CampaignRules;
+  campaignContext?: { title?: string; summary?: string };
 }): {
   videos: CandidateVideo[];
   platformStats: PlatformStats[];
@@ -1370,6 +1373,10 @@ export function applyUniversalVideoGate(params: {
         .filter((t) => t.length >= 2)
     )
   );
+  const officialBrandSlugs = extractOfficialBrandSlugs(
+    params.rules,
+    params.campaignContext
+  );
 
   const platforms: PlatformStats['platform'][] = [
     'TikTok',
@@ -1389,6 +1396,11 @@ export function applyUniversalVideoGate(params: {
 
   for (const v of params.candidates) {
     if (!v.isManualLink && !isValidVideoPostUrl(v.videoUrl, v.platform)) {
+      continue;
+    }
+
+    // Rule 0: Exclude brand's own official account so only genuine third-party clippers appear in Top 5
+    if (!v.isManualLink && isOfficialBrandCreatorHandle(v, officialBrandSlugs)) {
       continue;
     }
 
@@ -1519,6 +1531,7 @@ export async function runCompetitorDiscovery(params: {
   startDate?: string;
   systemConfig: SystemConfig;
   existingVideos?: CandidateVideo[];
+  campaignContext?: { title?: string; summary?: string };
 }): Promise<{
   videos: CandidateVideo[];
   platformStats: PlatformStats[];
@@ -1604,6 +1617,7 @@ export async function runCompetitorDiscovery(params: {
     startDate: params.startDate,
     strictMatchTerms: params.strictMatchTerms,
     rules: params.rules,
+    campaignContext: params.campaignContext,
   });
 
   const providerMap = new Map<

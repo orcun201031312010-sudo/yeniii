@@ -549,13 +549,16 @@ export function AccountModal({
                         <div>
                           <div className="font-medium text-zinc-100">{rcpt.plan}</div>
                           <div className="text-[11px] text-zinc-500 font-mono-num">
-                            {new Date(rcpt.createdAt).toLocaleDateString()} &bull; ID: {rcpt.id}
+                            {new Date(rcpt.createdAt).toLocaleDateString('en-US')} &bull; ID: {rcpt.id}
                           </div>
                         </div>
                       </div>
                       <div className="text-right">
                         <div className="font-mono-num font-semibold text-emerald-400">
-                          ${rcpt.amount.toFixed(2)}
+                          ${Number(rcpt.amount).toLocaleString('en-US', {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          })}
                         </div>
                         <span className="text-[10px] text-zinc-500 uppercase">
                           {rcpt.provider === 'whop'

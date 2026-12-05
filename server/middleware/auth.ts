@@ -46,6 +46,30 @@ export async function requireAuth(
   }
 }
 
+export function optionalAuth(
+  req: AuthedRequest,
+  _res: Response,
+  next: NextFunction
+): void {
+  try {
+    const authHeader = req.headers.authorization || '';
+    const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    if (bearer) {
+      const sessionPayload = verifySessionToken(bearer);
+      if (sessionPayload?.userId) {
+        const db = getDbSnapshot();
+        const user = db.users.find((u) => u.id === sessionPayload.userId);
+        if (user && !user.suspended) {
+          req.user = user;
+        }
+      }
+    }
+  } catch {
+    // Continue unauthenticated
+  }
+  next();
+}
+
 export function requireAdmin(
   req: AuthedRequest,
   res: Response,

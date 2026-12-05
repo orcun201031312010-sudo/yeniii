@@ -2,6 +2,7 @@ import type {
   ActivityItem,
   AdminAuditFeedItem,
   AdminOverview,
+  BatchScanResponse,
   Campaign,
   CampaignRules,
   CaptionVariationItem,
@@ -15,6 +16,8 @@ import type {
   GlobalAnnouncement,
   HighIntentFreeUser,
   HookAndBlueprintStudioResult,
+  LeaderboardLeague,
+  LeaderboardResponse,
   PlanTier,
   PreflightCheckInput,
   PreflightResult,
@@ -22,7 +25,9 @@ import type {
   PromoValidationResult,
   PublicAuditFeedItem,
   PublicBotSessionEntry,
+  PublicReviewsResponse,
   PublicUser,
+  PublicVerifiedReview,
   PublishedClip,
   PublishedClipStatus,
   RadarCampaign,
@@ -30,6 +35,9 @@ import type {
   RemixBlueprint,
   RemixDefaults,
   RemixJob,
+  SharedCampaignSnapshot,
+  SliceChatRequest,
+  SliceChatResponse,
   SocialThemePage,
   SupportChatMessage,
   SupportThread,
@@ -101,8 +109,9 @@ async function apiRequest<T>(
   }
 
   if (!resp.ok) {
+    const diagnostic = rawText.trim() ? rawText.trim().slice(0, 140) : `HTTP ${resp.status} (Empty)`;
     const err = new Error(
-      data?.error || `Request failed with HTTP ${resp.status}`
+      data?.error || `HTTP ${resp.status}: ${diagnostic}`
     ) as Error & { status?: number; code?: string };
     err.status = resp.status;
     const maybeCode = (data as { code?: unknown } | null)?.code;
@@ -112,7 +121,8 @@ async function apiRequest<T>(
     throw err;
   }
   if (!data || typeof data !== 'object') {
-    throw new Error('Server returned an unexpected non-JSON response.');
+    const diagnostic = rawText.trim() ? rawText.trim().slice(0, 160) : `HTTP ${resp.status} (Empty)`;
+    throw new Error(`HTTP ${resp.status}: ${diagnostic}`);
   }
   return data;
 }
@@ -161,6 +171,7 @@ export interface TrackerPayload {
 export interface SyncYouTubeClipsResponse extends TrackerPayload {
   syncedCount: number;
   autoImportedCount: number;
+  user?: PublicUser;
 }
 
 export interface HookVariationResponse {
@@ -224,6 +235,23 @@ export const api = {
 
   getPublicAuditFeed: () =>
     apiRequest<{ feed: PublicAuditFeedItem[]; foundingSpotsClaimed?: number }>('/api/public/audit-feed'),
+  getPublicReviews: () =>
+    apiRequest<PublicReviewsResponse>('/api/public/reviews'),
+  submitVerifiedReview: (payload: {
+    rating: number;
+    platformNiche: string;
+    quote: string;
+    resultTag?: string;
+    privacyMode: 'public' | 'masked';
+  }) =>
+    apiRequest<{
+      review: PublicVerifiedReview;
+      reviews: PublicVerifiedReview[];
+      metrics: PublicReviewsResponse['metrics'];
+    }>('/api/reviews', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   listCampaigns: () => apiRequest<{ campaigns: Campaign[] }>('/api/campaigns'),
   getWorkspaceMeta: () =>
     apiRequest<WorkspaceMetaPayload>('/api/campaigns/workspace-meta'),
@@ -234,14 +262,31 @@ export const api = {
       '/api/campaigns/radar/discover',
       { method: 'POST' }
     ),
+  createCampaignSnapshot: (campaignId: string) =>
+    apiRequest<{ token: string; snapshot: SharedCampaignSnapshot }>(
+      '/api/snapshots',
+      {
+        method: 'POST',
+        body: JSON.stringify({ campaignId }),
+      }
+    ),
+  getPublicSnapshot: (token: string) =>
+    apiRequest<{ snapshot: SharedCampaignSnapshot }>(
+      `/api/public/snapshots/${encodeURIComponent(token)}`
+    ),
   analyzeCampaign: (url: string, forceRefresh = false) =>
-    apiRequest<{ campaign: Campaign; cached?: boolean }>(
+    apiRequest<{ campaign: Campaign; cached?: boolean; user?: PublicUser }>(
       '/api/campaigns/analyze',
       {
         method: 'POST',
         body: JSON.stringify({ url, forceRefresh }),
       }
     ),
+  analyzeBatch: (urls: string[], forceRefresh = false) =>
+    apiRequest<BatchScanResponse>('/api/analyze-batch', {
+      method: 'POST',
+      body: JSON.stringify({ urls, forceRefresh }),
+    }),
   rerunCampaign: (id: string) =>
     apiRequest<{ campaign: Campaign }>(`/api/campaigns/${id}/rerun`, {
       method: 'POST',
@@ -313,6 +358,7 @@ export const api = {
       draftCaption: string;
       bioUrl: string;
       durationAndFormatNotes: string;
+      platform?: 'TikTok' | 'YouTube Shorts' | 'Instagram Reels';
     }
   ) =>
     apiRequest<{ audit: RejectionShieldResult }>(
@@ -412,6 +458,12 @@ export const api = {
     highThinking: boolean;
   }) =>
     apiRequest<{ reply: string; modelUsed: string }>('/api/copilot/chat', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  sliceChat: (payload: SliceChatRequest) =>
+    apiRequest<SliceChatResponse>('/api/slice/chat', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
@@ -548,7 +600,7 @@ export const api = {
     status?: PublishedClipStatus;
     notes?: string;
   }) =>
-    apiRequest<TrackerPayload>('/api/tracker/clips', {
+    apiRequest<TrackerPayload & { user?: PublicUser }>('/api/tracker/clips', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
@@ -1037,7 +1089,17 @@ export const api = {
     ),
   getBillingHistory: () =>
     apiRequest<{ receipts: any[] }>('/api/user/billing-history'),
-  getLeaderboard: () => apiRequest<{ leaderboard: any[] }>('/api/leaderboard'),
+  getLeaderboard: (params?: { league?: LeaderboardLeague; platform?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.league) qs.set('league', params.league);
+    if (params?.platform && params.platform !== 'all') {
+      qs.set('platform', params.platform);
+    }
+    const query = qs.toString();
+    return apiRequest<LeaderboardResponse>(
+      query ? `/api/leaderboard?${query}` : '/api/leaderboard'
+    );
+  },
   updateLeaderboardOptIn: (showOnLeaderboard: boolean) =>
     apiRequest<{ user: PublicUser; success: boolean }>('/api/leaderboard-optin', {
       method: 'PUT',

@@ -44,6 +44,7 @@ import {
 import { generateHooksWithGemini } from '../gemini';
 import {
   checkBotSessionHealth,
+  clearRuntimeContentRewardsCookieCache,
   getEnvContentRewardsCookie,
   testLiveContentRewardsAccess,
   verifyContentRewardsSession,
@@ -1220,6 +1221,7 @@ adminRouter.post('/bots', requireAdmin, async (req: AuthedRequest, res) => {
 });
 
 adminRouter.delete('/bots/:id', requireAdmin, async (req: AuthedRequest, res) => {
+  clearRuntimeContentRewardsCookieCache(req.params.id);
   const botPool = await mutateDb((db) => {
     db.systemConfig.botPool = (db.systemConfig.botPool || []).filter(
       (b) => b.id !== req.params.id
@@ -1260,6 +1262,12 @@ adminRouter.post('/bots/health-check', requireAdmin, async (req: AuthedRequest, 
       target.status = r.health.status;
       target.lastCheckedAt = r.health.lastCheckedAt;
       target.lastError = r.health.lastError;
+      if (r.health.updatedCookiesEncrypted) {
+        target.cookiesEncrypted = r.health.updatedCookiesEncrypted;
+      }
+      if (r.health.updatedCookieSummary) {
+        target.cookieSummary = r.health.updatedCookieSummary;
+      }
     }
     const primary = (db.systemConfig.botPool || []).find(
       (b) => b.status === 'active'
@@ -1324,6 +1332,7 @@ adminRouter.post('/bot-session', requireAdmin, async (req: AuthedRequest, res) =
           successCount: 0,
         });
       } else {
+        clearRuntimeContentRewardsCookieCache(db.systemConfig.botPool[0].id);
         db.systemConfig.botPool[0] = {
           ...db.systemConfig.botPool[0],
           cookiesEncrypted: encrypted,
@@ -1705,6 +1714,7 @@ adminRouter.post('/cookie-health/update', requireAdmin, async (req: AuthedReques
       verified.status === 'active' ? 'active' : 'expired';
 
     const updatedConfig = await mutateDb((db) => {
+      clearRuntimeContentRewardsCookieCache('admin_cookie_override');
       db.systemConfig.botCookiesEncrypted = encrypted;
       db.systemConfig.botCookieSummary = verified.summary;
       db.systemConfig.botStatus = verified.status;

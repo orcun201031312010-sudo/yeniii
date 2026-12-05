@@ -78,6 +78,17 @@ export const LegalModal: React.FC<LegalModalProps> = ({
                 suspend accounts exhibiting abusive automation, rate-limit
                 circumvention, or fraudulent activity.
               </p>
+              <h3 className="text-zinc-100 font-medium text-sm mt-4">
+                3. Platform Independence &amp; No Payout Guarantee
+              </h3>
+              <p>
+                Clipfy is an independent creator analytics studio and is not
+                affiliated with, endorsed by, or sponsored by Content Rewards,
+                Whop, YouTube, TikTok, or Meta. Clipfy provides automated brief
+                parsing, compliance checks, and payout estimates for
+                informational purposes only without guaranteeing campaign pool
+                availability, view approval, or third-party brand payouts.
+              </p>
             </>
           )}
 
@@ -93,8 +104,8 @@ export const LegalModal: React.FC<LegalModalProps> = ({
               <p>
                 We collect your account registration details (email, encrypted
                 password hash), channel kits, saved clips, and workspace
-                preferences stored securely via Supabase and backend local JSON
-                fallback.
+                preferences stored securely via Supabase and encrypted cloud
+                database infrastructure.
               </p>
               <h3 className="text-zinc-100 font-medium text-sm mt-4">
                 2. Data Usage &amp; Security
@@ -104,31 +115,53 @@ export const LegalModal: React.FC<LegalModalProps> = ({
                 industry-standard encryption for all session tokens and
                 credentials.
               </p>
+              <h3 className="text-zinc-100 font-medium text-sm mt-4">
+                3. YouTube API Services &amp; Connected Channels
+              </h3>
+              <p>
+                Clipfy uses YouTube API Services to retrieve public channel
+                metadata and Shorts performance metrics when you link your
+                channel. Data accessed through YouTube API Services is governed
+                by the{' '}
+                <a
+                  href="https://policies.google.com/privacy"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-indigo-400 hover:text-indigo-300 underline underline-offset-2"
+                >
+                  Google Privacy Policy (https://policies.google.com/privacy)
+                </a>
+                , and you may unlink your connected channel data at any time
+                inside workspace settings.
+              </p>
             </>
           )}
 
           {type === 'refund' && (
             <>
               <p>
-                Clipfy Pro is billed on a monthly or annual subscription basis
-                with instant access to premium AI analysis, automated rules, and
-                unlimited workspace kits.
+                Clipfy Pro and Clipfy Agency (5-seat team plan) are billed
+                securely via Whop on a recurring subscription basis with instant
+                access to premium AI analysis, automated brief rules, team seat
+                management, and unlimited workspace kits.
               </p>
               <h3 className="text-zinc-100 font-medium text-sm mt-4">
                 1. Refund Eligibility
               </h3>
               <p>
-                If you are unsatisfied with Clipfy Pro within 7 days of your
-                initial subscription charge, you may request a full refund by
-                contacting support.
+                First-time subscribers who are unsatisfied with Clipfy Pro or
+                Clipfy Agency within 7 days of their initial subscription charge
+                may request a full refund via Whop support, subject to fair-use
+                verification (excluding accounts exhibiting excessive automated
+                AI or Winner X-Ray extraction abuse).
               </p>
               <h3 className="text-zinc-100 font-medium text-sm mt-4">
                 2. Subscription Cancellation
               </h3>
               <p>
-                You may cancel your Pro subscription at any time from your
-                account settings or billing portal. Cancellation takes effect at
-                the end of the current billing cycle.
+                You may cancel your Pro or Agency subscription at any time from
+                your account settings or Whop billing portal. Cancellation takes
+                effect at the end of the current billing cycle.
               </p>
             </>
           )}
