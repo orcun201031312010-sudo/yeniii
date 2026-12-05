@@ -234,6 +234,110 @@
   transform: translateX(440%) skewX(-18deg);
 }
 
+@keyframes studio-cta-auto-sweep {
+  0%, 58% {
+    transform: translateX(-120%) skewX(-18deg);
+  }
+  84%, 100% {
+    transform: translateX(440%) skewX(-18deg);
+  }
+}
+
+.studio-cta-sheen-auto {
+  position: relative;
+  overflow: hidden;
+}
+
+.studio-cta-sheen-auto::after {
+  content: '';
+  position: absolute;
+  top: -25%;
+  bottom: -25%;
+  left: -65%;
+  width: 42%;
+  background: linear-gradient(
+    105deg,
+    transparent 0%,
+    rgba(16, 185, 129, 0.28) 35%,
+    rgba(255, 255, 255, 0.85) 50%,
+    rgba(16, 185, 129, 0.22) 65%,
+    transparent 100%
+  );
+  transform: translateX(-120%) skewX(-18deg);
+  animation: studio-cta-auto-sweep 4.4s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  pointer-events: none;
+}
+
+/* Kinetic Pricing Odometer Digit Reels & Emerald Glow Flash */
+.odometer-digit-slot {
+  display: inline-block;
+  position: relative;
+  height: 1.2em;
+  line-height: 1.2em;
+  overflow: hidden;
+  vertical-align: bottom;
+}
+
+.odometer-digit-track {
+  display: flex;
+  flex-direction: column;
+  will-change: transform;
+  transition: transform 760ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.odometer-digit-cell {
+  display: block;
+  height: 1.2em;
+  line-height: 1.2em;
+}
+
+@keyframes odometer-emerald-flash {
+  0% {
+    color: inherit;
+    text-shadow: none;
+  }
+  55% {
+    color: #34D399;
+    text-shadow: 0 0 18px rgba(52, 211, 153, 0.65);
+  }
+  100% {
+    color: inherit;
+    text-shadow: none;
+  }
+}
+
+.animate-odometer-flash {
+  animation: odometer-emerald-flash 860ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes pricing-strike-draw {
+  0% {
+    transform: translateY(-50%) rotate(-5deg) scaleX(0);
+    opacity: 0.4;
+  }
+  100% {
+    transform: translateY(-50%) rotate(-5deg) scaleX(1);
+    opacity: 1;
+  }
+}
+
+.pricing-strike-line {
+  position: absolute;
+  left: -2px;
+  right: -2px;
+  top: 52%;
+  height: 1.75px;
+  border-radius: 9999px;
+  background: linear-gradient(90deg, rgba(161, 161, 170, 0.85), rgba(52, 211, 153, 0.9));
+  transform-origin: left center;
+  transform: translateY(-50%) rotate(-5deg) scaleX(0);
+  pointer-events: none;
+}
+
+.pricing-strike-line--drawn {
+  animation: pricing-strike-draw 380ms cubic-bezier(0.16, 1, 0.3, 1) 320ms forwards;
+}
+
 /* Viewport-Entry Batch Fill Transition */
 .pricing-batch-fill {
   transform-origin: left center;
@@ -390,7 +494,7 @@ input[type="range"].clipfy-slider-emerald::-moz-range-thumb {
 
 @keyframes studio-area-fade {
   0% {
-    opacity: 0;
+    opacity: 0.35;
   }
   100% {
     opacity: 1;
@@ -399,8 +503,8 @@ input[type="range"].clipfy-slider-emerald::-moz-range-thumb {
 
 @keyframes studio-row-stagger {
   0% {
-    opacity: 0;
-    transform: translateY(8px);
+    opacity: 0.55;
+    transform: translateY(4px);
   }
   100% {
     opacity: 1;
@@ -491,6 +595,43 @@ input[type="range"].clipfy-slider-emerald::-moz-range-thumb {
   }
 }
 
+@keyframes showcase-3d-enter {
+  0% {
+    opacity: 0.92;
+    transform: perspective(1200px) rotateX(3deg) translateY(8px) scale(0.994);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(1200px) rotateX(0deg) translateY(0px) scale(1);
+  }
+}
+
+@keyframes showcase-laser-sweep {
+  0% {
+    opacity: 0;
+    transform: translateY(-10%);
+  }
+  18% {
+    opacity: 1;
+  }
+  85% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(112%);
+  }
+}
+
+@keyframes emerald-liquid-sheen {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
 .animate-studio-enter {
   animation: studio-enter 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
@@ -520,15 +661,15 @@ input[type="range"].clipfy-slider-emerald::-moz-range-thumb {
 .animate-svg-draw-once {
   stroke-dasharray: 420;
   stroke-dashoffset: 0;
-  animation: studio-svg-draw 1.15s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: studio-svg-draw 520ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .animate-area-fade {
-  animation: studio-area-fade 900ms ease-out both;
+  animation: studio-area-fade 450ms ease-out both;
 }
 
 .animate-row-stagger {
-  animation: studio-row-stagger 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: studio-row-stagger 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
   animation-delay: var(--stagger-delay, 0ms);
 }
 
@@ -565,6 +706,35 @@ input[type="range"].clipfy-slider-emerald::-moz-range-thumb {
 
 .animate-ecosystem-dash {
   animation: studio-dash-flow 1.8s linear infinite;
+}
+
+.showcase-perspective-stage {
+  perspective: 1200px;
+}
+
+.showcase-perspective-frame {
+  transform-origin: 50% 20%;
+  animation: showcase-3d-enter 560ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-showcase-laser {
+  animation: showcase-laser-sweep 450ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.emerald-liquid-bar {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(90deg, #059669 0%, #10B981 55%, #34D399 100%);
+  box-shadow: 0 0 12px rgba(16, 185, 129, 0.4);
+}
+
+.emerald-liquid-bar::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.38), transparent);
+  animation: emerald-liquid-sheen 2.4s ease-in-out infinite;
 }
 
 /* Minimalist Precision Range Slider */
@@ -729,19 +899,31 @@ input[type="range"].clipfy-slider::-moz-range-thumb {
   .slice-orbit-ring,
   .slice-orbit-ring--fast,
   .slice-visor-scanning,
-  .slice-verified-aura {
+  .slice-verified-aura,
+  .showcase-perspective-frame,
+  .animate-showcase-laser,
+  .emerald-liquid-bar::after,
+  .studio-cta-sheen-auto::after,
+  .animate-odometer-flash,
+  .pricing-strike-line--drawn {
     animation: none !important;
   }
   .tilt-spotlight-card,
   .slice-mascot-pod,
-  .slice-eye-track {
+  .slice-eye-track,
+  .odometer-digit-track {
     transform: none !important;
   }
   .studio-sliding-pill,
   .pricing-batch-fill,
   .pricing-roi-fill,
-  .studio-cta-sheen::after {
+  .studio-cta-sheen::after,
+  .odometer-digit-track {
     transition: none !important;
+  }
+  .pricing-strike-line--drawn {
+    transform: translateY(-50%) rotate(-5deg) scaleX(1) !important;
+    opacity: 1 !important;
   }
 }
 

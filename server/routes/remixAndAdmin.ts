@@ -2507,6 +2507,29 @@ adminRouter.patch('/support-threads/:id/status', requireModeratorOrAdmin, async 
   }
 });
 
+adminRouter.delete('/reviews/:id', requireAdmin, async (req: AuthedRequest, res) => {
+  try {
+    const result = await mutateDb((db) => {
+      if (!Array.isArray(db.verifiedReviews)) db.verifiedReviews = [];
+      const exists = db.verifiedReviews.some((r) => r.id === req.params.id);
+      if (!exists) throw new Error('Review not found.');
+      db.verifiedReviews = db.verifiedReviews.filter((r) => r.id !== req.params.id);
+      return {
+        ok: true,
+        deletedId: req.params.id,
+        reviews: (db.verifiedReviews || []).map((r) => {
+          const { userId: _u, approved: _a, ...rest } = r;
+          return rest;
+        }),
+      };
+    });
+    res.json(result);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Unable to delete review.';
+    res.status(msg === 'Review not found.' ? 404 : 400).json({ error: msg });
+  }
+});
+
 adminRouter.delete('/support-threads/:id', requireAdmin, async (req: AuthedRequest, res) => {
   try {
     const result = await mutateDb((db) => {

@@ -70,7 +70,7 @@ test('Upgrades V4 (1): extractAllowedPlatforms narrows explicit restrictions & d
   );
 });
 
-test('Upgrades V4 (2): runCompetitorDiscovery skips disallowed platforms & enforces maxItems/resultsLimit = 8', async () => {
+test('Upgrades V4 (2): runCompetitorDiscovery skips disallowed platforms & enforces maxItems/resultsLimit = 12', async () => {
   const { runCompetitorDiscovery } = await import('./services/discovery');
   const { encryptSecret } = await import('./vault');
 
@@ -136,14 +136,14 @@ test('Upgrades V4 (2): runCompetitorDiscovery skips disallowed platforms & enfor
   );
   const igCall = apifyCalls.find((c) => c.actorId === 'apify~instagram-hashtag-scraper');
   assert.ok(igCall, 'Instagram Apify scraper should run when allowed');
-  assert.equal(igCall.input.resultsLimit, 8);
-  assert.equal(igCall.input.maxItems, 8);
+  assert.equal(igCall.input.resultsLimit, 12);
+  assert.equal(igCall.input.maxItems, 12);
 
   const ttStatA = resYtIg.platformStats.find((s) => s.platform === 'TikTok');
   assert.equal(ttStatA?.status, 'skipped');
   assert.equal(ttStatA?.foundCount, 0);
 
-  // Case B: tiktok only -> Instagram & YouTube must be skipped, TikTok capped at 8
+  // Case B: tiktok only -> Instagram & YouTube must be skipped, TikTok capped at 12
   apifyCalls.length = 0;
   const resTikTokOnly = await runCompetitorDiscovery({
     campaignId: 'camp-v4-tt',
@@ -157,9 +157,9 @@ test('Upgrades V4 (2): runCompetitorDiscovery skips disallowed platforms & enfor
 
   assert.equal(apifyCalls.length, 1);
   assert.equal(apifyCalls[0].actorId, 'clockworks~tiktok-scraper');
-  assert.equal(apifyCalls[0].input.resultsPerPage, 8);
-  assert.equal(apifyCalls[0].input.resultsLimit, 8);
-  assert.equal(apifyCalls[0].input.maxItems, 8);
+  assert.equal(apifyCalls[0].input.resultsPerPage, 12);
+  assert.equal(apifyCalls[0].input.resultsLimit, 12);
+  assert.equal(apifyCalls[0].input.maxItems, 12);
 
   const igStatB = resTikTokOnly.platformStats.find(
     (s) => s.platform === 'Instagram Reels'

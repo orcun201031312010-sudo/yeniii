@@ -24,6 +24,11 @@ import {
 import { ClipfyLogo, SliceMascot3D, type SliceMascotMood } from './BrandMark';
 import { AnimatedNumber, TiltSpotlightCard } from './MotionPrimitives';
 import { api, setAuthToken } from '../lib/api';
+import {
+  captureReferralCodeFromUrl,
+  clearStoredReferralCode,
+  getStoredReferralCode,
+} from '../lib/growthPack';
 import { useToast } from './ui/ToastStack';
 import { playScanComplete, playCopyTick } from '../utils/studioSound';
 import { trackEvent } from '../utils/telemetry';
@@ -64,6 +69,9 @@ export function SliceOnboardingModal({
   const [isLoginMode, setIsLoginMode] = useState<boolean>(initialMode === 'login');
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const [referralCode] = useState<string | null>(
+    () => captureReferralCodeFromUrl() || getStoredReferralCode()
+  );
 
   useEffect(() => {
     if (isLoginMode) return;
@@ -153,9 +161,11 @@ export function SliceOnboardingModal({
           name: displayName.trim() || 'Clipper Pro',
           email: email.trim(),
           password,
+          referralCode: referralCode || undefined,
         });
         if (regRes?.token && regRes?.user) {
           setAuthToken(regRes.token);
+          clearStoredReferralCode();
           trackEvent('onboarding_completed', {
             page: '/onboarding',
             metadata: {
@@ -167,7 +177,9 @@ export function SliceOnboardingModal({
           pushToast({
             kind: 'success',
             title: 'Studio Pass Unlocked',
-            detail: 'Your 5-step Clipper DNA calibration has been saved.',
+            detail: referralCode
+              ? 'Your 5-step Clipper DNA calibration and +15 Bonus Credits are active.'
+              : 'Your 5-step Clipper DNA calibration has been saved.',
           });
           onAuthenticated(regRes.user);
         } else {
@@ -327,7 +339,12 @@ export function SliceOnboardingModal({
               {/* SLICE Header Callout */}
               <div className="flex items-center gap-3 p-3.5 rounded-xl bg-[#111113] border border-zinc-800">
                 <SliceMascot3D mood={mascotMood} size="sm" interactive={false} />
-                <div className="space-y-0.5">
+                <div className="space-y-1 flex-1 min-w-0">
+                  {referralCode && (
+                    <div className="inline-flex flex-wrap items-center gap-1.5 px-2 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/30 text-[11px] font-medium text-emerald-300">
+                      <span>Invited via Studio Partner — Complete calibration to unlock +15 Bonus Credits</span>
+                    </div>
+                  )}
                   <h4 className="text-xs font-semibold text-zinc-100">
                     {step === 1 && 'Step 1: Select your operation mode'}
                     {step === 2 && 'Step 2: Choose primary platform & editing stack'}

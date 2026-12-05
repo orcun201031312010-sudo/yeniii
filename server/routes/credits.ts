@@ -70,7 +70,7 @@ creditsRouter.get('/', requireAuth, (req: AuthedRequest, res) => {
   });
 });
 
-creditsRouter.post('/claim-daily', requireAuth, async (req: AuthedRequest, res) => {
+const handleDailyClaim = async (req: AuthedRequest, res: any) => {
   const now = new Date();
   const nowMs = now.getTime();
   const nowIso = now.toISOString();
@@ -134,4 +134,7 @@ creditsRouter.post('/claim-daily', requireAuth, async (req: AuthedRequest, res) 
   }
 
   res.json(result);
-});
+};
+
+creditsRouter.post('/claim-daily', requireAuth, handleDailyClaim);
+creditsRouter.post('/daily-claim', requireAuth, handleDailyClaim);

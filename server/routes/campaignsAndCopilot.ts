@@ -817,6 +817,7 @@ export async function executeCampaignPipeline(params: {
     campaignSlug,
     searchQueries: scraped.searchQueries,
     strictMatchTerms: scraped.strictMatchTerms,
+    searchStrategy: scraped.searchStrategy,
     rules: finalRules,
     allowedPlatforms,
     startDate: scraped.startDate,
@@ -892,6 +893,8 @@ export async function executeCampaignPipeline(params: {
     subjectEntities: scraped.subjectEntities,
     searchQueries: scraped.searchQueries,
     strictMatchTerms: scraped.strictMatchTerms,
+    searchStrategy: scraped.searchStrategy,
+    platformDiagnostics: discovery.platformDiagnostics,
     materials: scraped.materials,
     platformStats: discovery.platformStats,
     videos: isolatedVideos,
@@ -938,6 +941,24 @@ export async function executeCampaignPipeline(params: {
       db.campaigns[idx] = campaignRecord;
     } else {
       db.campaigns.unshift(campaignRecord);
+    }
+
+    // Overwrite all shared campaign copies with fresh scraper results
+    for (const otherCamp of db.campaigns) {
+      if (otherCamp.id !== campaignRecord.id && otherCamp.campaignSlug === campaignSlug) {
+        otherCamp.topVideos = isolatedVideos.map((v) => ({ ...v, campaignId: otherCamp.id }));
+        otherCamp.videos = isolatedVideos.map((v) => ({ ...v, campaignId: otherCamp.id }));
+        otherCamp.platformStats = discovery.platformStats;
+        otherCamp.kpis = discovery.kpis;
+        otherCamp.rules = finalRules;
+        otherCamp.subjectEntities = scraped.subjectEntities;
+        otherCamp.searchQueries = scraped.searchQueries;
+        otherCamp.strictMatchTerms = scraped.strictMatchTerms;
+        otherCamp.searchStrategy = scraped.searchStrategy;
+        otherCamp.servedFromCache = false;
+        otherCamp.cachedAt = nowIso;
+        otherCamp.updatedAt = nowIso;
+      }
     }
 
     const owner = db.users.find((u) => u.id === params.userId);
@@ -1091,6 +1112,7 @@ export async function serveCachedCampaignToUser(params: {
       candidates: isolatedRaw,
       startDate: freshCached.startDate,
       strictMatchTerms: resolveStrictMatchTerms(freshCached),
+      searchStrategy: freshCached.searchStrategy,
       rules: cleanRules,
       campaignContext: {
         title: freshCached.title,
@@ -1347,13 +1369,14 @@ campaignsRouter.post('/:id/rerun', analyzeRateLimiter, async (req: AuthedRequest
 
   const campaignSlug =
     existing.campaignSlug || normalizeCampaignSlug(existing.crCampaignId || existing.id);
+  const isAdmin = Boolean(req.user?.is_admin);
   const refreshGate = checkCampaignRefreshCooldown(
     db,
     campaignSlug,
-    Boolean(req.user?.is_admin),
+    isAdmin,
     Date.now()
   );
-  if (refreshGate.blocked) {
+  if (refreshGate.blocked && !isAdmin) {
     const minsLeft = Math.ceil(refreshGate.retryAfterSeconds / 60);
     res.status(429).json({
       error: `Refresh cooldown active for this campaign. Try again in ${minsLeft} min (${refreshGate.retryAfterSeconds}s).`,
@@ -1362,23 +1385,27 @@ campaignsRouter.post('/:id/rerun', analyzeRateLimiter, async (req: AuthedRequest
     return;
   }
 
-  const chargeResult = await mutateDb((mDb) =>
-    chargeCreditsAtomic(mDb, {
-      actorUserId: req.user!.id,
-      amount: CREDIT_ACTION_COSTS.live_analyze,
-      reason: `Live campaign refresh & Top 5 audit (${existing.title})`,
-      campaignId: existing.id,
-    })
-  );
-  if (!chargeResult.ok) {
-    res.status(402).json({
-      ok: false,
-      code: 'INSUFFICIENT_CREDITS',
-      error: `Insufficient credits. Required ${CREDIT_ACTION_COSTS.live_analyze}, you have ${chargeResult.balance}.`,
-      required: CREDIT_ACTION_COSTS.live_analyze,
-      balance: chargeResult.balance,
-    });
-    return;
+  let creditsCharged = 0;
+  if (!isAdmin) {
+    const chargeResult = await mutateDb((mDb) =>
+      chargeCreditsAtomic(mDb, {
+        actorUserId: req.user!.id,
+        amount: CREDIT_ACTION_COSTS.live_analyze,
+        reason: `Live campaign refresh & Top 5 audit (${existing.title})`,
+        campaignId: existing.id,
+      })
+    );
+    if (!chargeResult.ok) {
+      res.status(402).json({
+        ok: false,
+        code: 'INSUFFICIENT_CREDITS',
+        error: `Insufficient credits. Required ${CREDIT_ACTION_COSTS.live_analyze}, you have ${chargeResult.balance}.`,
+        required: CREDIT_ACTION_COSTS.live_analyze,
+        balance: chargeResult.balance,
+      });
+      return;
+    }
+    creditsCharged = CREDIT_ACTION_COSTS.live_analyze;
   }
 
   try {
@@ -1394,16 +1421,18 @@ campaignsRouter.post('/:id/rerun', analyzeRateLimiter, async (req: AuthedRequest
     res.json({
       campaign,
       cached: false,
-      creditsCharged: CREDIT_ACTION_COSTS.live_analyze,
+      creditsCharged,
       ...(latestOwner ? { user: toPublicUser(latestOwner, latestSnap) } : {}),
     });
   } catch (err) {
-    await refundCreditsAtomic({
-      actorUserId: req.user!.id,
-      amount: CREDIT_ACTION_COSTS.live_analyze,
-      reason: `Automatic credit refund: campaign re-run failed (${existing.title})`,
-      campaignId: existing.id,
-    }).catch(() => {});
+    if (creditsCharged > 0) {
+      await refundCreditsAtomic({
+        actorUserId: req.user!.id,
+        amount: creditsCharged,
+        reason: `Automatic credit refund: campaign re-run failed (${existing.title})`,
+        campaignId: existing.id,
+      }).catch(() => {});
+    }
     res.status(400).json({
       error:
         err instanceof Error ? err.message : 'Failed to re-run campaign audit.',
@@ -1439,6 +1468,7 @@ campaignsRouter.post('/:id/reverify', async (req: AuthedRequest, res) => {
         candidates: raw,
         startDate: c.startDate,
         strictMatchTerms: resolveStrictMatchTerms(c),
+        searchStrategy: c.searchStrategy,
         rules: c.rules,
         campaignContext: {
           title: c.title,
@@ -1554,6 +1584,7 @@ campaignsRouter.post('/:id/add-video', async (req: AuthedRequest, res) => {
         candidates: [manualRaw, ...existingRaw],
         startDate: c.startDate,
         strictMatchTerms: resolveStrictMatchTerms(c),
+        searchStrategy: c.searchStrategy,
         rules: c.rules,
         campaignContext: {
           title: c.title,

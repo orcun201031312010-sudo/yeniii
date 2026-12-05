@@ -31,6 +31,7 @@ import type {
 } from '../shared/types';
 import { computeVideoViewsPerDay, normalizeCampaignSlug } from '../shared/engine';
 import { api, getAuthToken, setAuthToken, type TrackerPayload } from './lib/api';
+import { captureReferralCodeFromUrl } from './lib/growthPack';
 import { AdminAccessModal } from './components/AdminAccessModal';
 import { AdminPanelModal } from './components/AdminPanelModal';
 import { AuthScreen } from './components/AuthScreen';
@@ -224,6 +225,7 @@ function ClipfyWorkspace() {
   useEffect(() => {
     let cancelled = false;
 
+    captureReferralCodeFromUrl();
     const params = new URLSearchParams(window.location.search);
     const autostart = params.get('autostart') === '1';
 
@@ -1778,6 +1780,9 @@ onUserUpdated={(u) => {
           user={user}
           isOpen={referralModalOpen}
           onClose={() => setReferralModalOpen(false)}
+          onUserUpdated={(u) => {
+            if (u?.id) setUser(u);
+          }}
         />
       )}
 
@@ -1801,7 +1806,7 @@ onUserUpdated={(u) => {
           open={accountModalOpen}
           user={user}
           onClose={() => setAccountModalOpen(false)}
-          onUserUpdated={(u) => {
+          onUserUpdated={(u: PublicUser) => {
             if (u?.id) setUser(u);
           }}
           onOpenUpgrade={() => setPricingModalOpen(true)}

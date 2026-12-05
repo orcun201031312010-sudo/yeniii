@@ -208,9 +208,12 @@ reviewsRouter.post('/', requireAuth, reviewSubmitLimiter, async (req: AuthedRequ
     typeof body.quote === 'string'
       ? body.quote.replace(/\s+/g, ' ').trim()
       : '';
-  if (quote.length < 10) {
+
+  // Anti-spam filter: reject submissions shorter than 18 chars or with 5+ identical consecutive characters
+  const spamRepetitionRx = /(.)\1{4,}/;
+  if (quote.length < 18 || spamRepetitionRx.test(quote)) {
     res.status(400).json({
-      error: 'Review text must be at least 10 characters.',
+      error: 'Please enter a genuine, detailed review (at least 18 characters without repeated spam characters).',
     });
     return;
   }

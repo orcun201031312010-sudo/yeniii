@@ -3,6 +3,7 @@ import type {
   AllowedPlatform,
   BotSessionEntry,
   CampaignRules,
+  CampaignSearchStrategy,
   CookieHealthCheckResult,
   DiscoveredCatalogCampaign,
   ProvidedMaterial,
@@ -1768,6 +1769,7 @@ export interface CampaignScrapeResult {
   subjectEntities: string[];
   searchQueries: string[];
   strictMatchTerms: string[];
+  searchStrategy?: CampaignSearchStrategy;
   cpmRateText: string;
   economics: {
     cpmRate: number;
@@ -2929,6 +2931,7 @@ export async function fetchAndParseCampaign(params: {
     subjectEntities: aiAnalysis.subjectEntities,
     searchQueries: aiAnalysis.searchQueries,
     strictMatchTerms: aiAnalysis.strictMatchTerms,
+    searchStrategy: aiAnalysis.searchStrategy,
     cpmRateText: aiAnalysis.cpmRateText,
     economics,
     botStatusUpdates,

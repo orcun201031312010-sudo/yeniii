@@ -320,11 +320,18 @@ authRouter.post('/register', authRateLimiter, async (req, res) => {
       password?: unknown;
       name?: unknown;
       refCode?: unknown;
+      referralCode?: unknown;
     };
     const email = typeof body.email === 'string' ? body.email : '';
     const password = typeof body.password === 'string' ? body.password : '';
     const name = typeof body.name === 'string' ? body.name : '';
-    const refCode = typeof body.refCode === 'string' ? body.refCode.trim() : '';
+    const rawRef =
+      typeof body.referralCode === 'string' && body.referralCode.trim()
+        ? body.referralCode
+        : typeof body.refCode === 'string'
+        ? body.refCode
+        : '';
+    const refCode = rawRef.trim().toUpperCase();
 
     if (!email.trim() || !password || !name.trim()) {
       res.status(400).json({ error: 'Name, email, and password are required.' });
@@ -348,11 +355,15 @@ authRouter.post('/register', authRateLimiter, async (req, res) => {
       const isAdmin = isFirst || getConfiguredAdminEmails().includes(cleanEmail);
       const referralCode = `CLIP-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
       let referredByEmail: string | undefined;
+      let referralWelcomeBonus = 0;
 
       if (refCode) {
-        const referrer = db.users.find((u) => u.referralCode === refCode);
+        const referrer = db.users.find(
+          (u) => (u.referralCode || '').trim().toUpperCase() === refCode
+        );
         if (referrer && referrer.email !== cleanEmail) {
           referredByEmail = referrer.email;
+          referralWelcomeBonus = 15;
           referrer.referredCount = (referrer.referredCount || 0) + 1;
           referrer.referredUsers = referrer.referredUsers || [];
           referrer.referredUsers.push({
@@ -364,13 +375,13 @@ authRouter.post('/register', authRateLimiter, async (req, res) => {
           grantCreditsToWallet(db, {
             targetUserId: referrer.id,
             delta: 15,
-            reason: `Viral Referral Conversion Bonus (${cleanEmail})`,
+            reason: `Studio Partner Referral Bonus (${cleanEmail})`,
             resolveTeamPool: false,
           });
           appendActivity(db, {
             userId: referrer.id,
             type: 'admin_adjustment',
-            title: 'Referral Conversion Bonus (+15 Credits)',
+            title: 'Referral Partner Bonus (+15 Credits)',
             detail: `${cleanEmail} joined with your referral link. Credited +15 studio credits.`,
             creditsDelta: 15,
           });
@@ -378,30 +389,24 @@ authRouter.post('/register', authRateLimiter, async (req, res) => {
             userId: referrer.id,
             type: 'referral_reward',
             title: 'Referral Bonus: +15 Credits',
-            message: `${cleanEmail} registered using your referral link (+15 Credits added to your wallet).`,
+            message: `${cleanEmail} registered using your Studio Partner link (+15 Credits added to your wallet).`,
           });
 
-          if (referrer.referredCount >= 3 && referrer.planTier === 'free') {
-            referrer.planTier = 'pro';
-            grantCreditsToWallet(db, {
-              targetUserId: referrer.id,
-              delta: 50,
-              reason: 'Viral Referral Reward: Free Pro Upgrade',
-              newMonthlyAllocation: PLAN_MONTHLY_ALLOCATIONS.pro,
-              resolveTeamPool: false,
-            });
-            appendActivity(db, {
-              userId: referrer.id,
-              type: 'admin_adjustment',
-              title: 'Free Pro Unlocked via Referrals',
-              detail: `Reached ${referrer.referredCount} successful clipper referrals. Upgraded to Pro + 50 bonus credits.`,
-              creditsDelta: 50,
-            });
+          if (referrer.referredCount === 3 && !referrer.referralProClaimedAt) {
             appendNotification(db, {
               userId: referrer.id,
               type: 'referral_reward',
-              title: 'Free Pro Unlocked via Referrals',
-              message: `3 clippers joined with your referral link — enjoy Clipfy Pro + 50 bonus credits.`,
+              title: 'Milestone 1 Unlocked: 3 Verified Referrals',
+              message:
+                'You reached 3 referrals. Open Referrals to claim 30 Days of Clipfy Pro and +500 Credits.',
+            });
+          } else if (referrer.referredCount === 10 && !referrer.referralAgencyClaimedAt) {
+            appendNotification(db, {
+              userId: referrer.id,
+              type: 'referral_reward',
+              title: 'Milestone 2 Unlocked: 10 Verified Referrals',
+              message:
+                'You reached 10 referrals. Open Referrals to claim your Clipfy Agency 5-Seat Pool.',
             });
           }
         }
@@ -410,7 +415,29 @@ authRouter.post('/register', authRateLimiter, async (req, res) => {
       const initialAllocation = isAdmin
         ? PLAN_MONTHLY_ALLOCATIONS.pro
         : PLAN_MONTHLY_ALLOCATIONS.free;
+      const totalStartingCredits = initialAllocation + referralWelcomeBonus;
       const nowIso = new Date().toISOString();
+      const initialLedgerEntries = [
+        ...(referralWelcomeBonus > 0
+          ? [
+              {
+                id: `wled_ref_${Date.now()}`,
+                delta: referralWelcomeBonus,
+                reason: `Studio Partner Referral Welcome Bonus (${referredByEmail || refCode})`,
+                timestamp: nowIso,
+              },
+            ]
+          : []),
+        {
+          id: `wled_init_${Date.now()}`,
+          delta: initialAllocation,
+          reason: isFirst
+            ? 'Initial admin workspace grant'
+            : 'New creator welcome credit grant',
+          timestamp: nowIso,
+        },
+      ];
+
       const newUser: User = {
         id: `usr_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
         email: cleanEmail,
@@ -421,20 +448,11 @@ authRouter.post('/register', authRateLimiter, async (req, res) => {
         planTier: isAdmin ? 'pro' : 'free',
         suspended: false,
         campaignsAnalyzedCount: 0,
-        credits: initialAllocation,
+        credits: totalStartingCredits,
         creditWallet: {
-          balance: initialAllocation,
+          balance: totalStartingCredits,
           monthlyAllocation: initialAllocation,
-          ledger: [
-            {
-              id: `wled_init_${Date.now()}`,
-              delta: initialAllocation,
-              reason: isFirst
-                ? 'Initial admin workspace grant'
-                : 'New creator welcome credit grant',
-              timestamp: nowIso,
-            },
-          ],
+          ledger: initialLedgerEntries,
         },
         totalSpentCredits: 0,
         personalCrStatus: 'not_connected',
@@ -467,16 +485,33 @@ authRouter.post('/register', authRateLimiter, async (req, res) => {
         title: isFirst
           ? 'First Admin Account Registered'
           : 'Creator Account Registered',
-        detail: `Granted ${newUser.credits} initial credits.`,
-        creditsDelta: newUser.credits,
+        detail:
+          referralWelcomeBonus > 0
+            ? `Granted ${initialAllocation} starting credits + ${referralWelcomeBonus} referral bonus credits.`
+            : `Granted ${newUser.credits} initial credits.`,
+        creditsDelta: totalStartingCredits,
       });
       appendCreditLedger(db, {
         userId: newUser.id,
-        delta: newUser.credits,
+        delta: initialAllocation,
         reason: isFirst
           ? 'Initial admin workspace grant'
           : 'New creator welcome credit grant',
       });
+      if (referralWelcomeBonus > 0) {
+        appendCreditLedger(db, {
+          userId: newUser.id,
+          delta: referralWelcomeBonus,
+          reason: `Studio Partner Referral Welcome Bonus (${referredByEmail || refCode})`,
+        });
+        appendNotification(db, {
+          userId: newUser.id,
+          type: 'referral_reward',
+          title: '+15 Referral Bonus Credits Added',
+          message:
+            'Your Studio Partner invite unlocked +15 Bonus Credits in your wallet.',
+        });
+      }
       return newUser;
     });
 
@@ -932,6 +967,126 @@ userRouter.delete('/agency-seats', async (req: AuthedRequest, res) => {
   } catch (err) {
     res.status(400).json({
       error: err instanceof Error ? err.message : 'Unable to remove Agency seat.',
+    });
+  }
+});
+
+userRouter.post('/referrals/claim-pro', async (req: AuthedRequest, res) => {
+  try {
+    const result = await mutateDb((db) => {
+      const u = db.users.find((item) => item.id === req.user!.id);
+      if (!u) throw new Error('User not found.');
+      const count = Number(u.referredCount ?? u.referredUsers?.length ?? 0);
+      if (count < 3) {
+        throw new Error(`You need at least 3 verified referrals to claim this reward (${count}/3).`);
+      }
+      if (u.referralProClaimedAt) {
+        throw new Error('30 Days of Clipfy Pro referral reward has already been claimed.');
+      }
+
+      const nowMs = Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+      const expiresIso = new Date(nowMs + 30 * 86_400_000).toISOString();
+
+      if (u.planTier !== 'agency') {
+        u.planTier = 'pro';
+      }
+      u.referralProClaimedAt = nowIso;
+      u.referralProExpiresAt = expiresIso;
+
+      grantCreditsToWallet(db, {
+        targetUserId: u.id,
+        delta: 500,
+        reason: 'Referral Milestone 1 Reward: 30 Days Clipfy Pro (+500 Credits)',
+        newMonthlyAllocation:
+          u.planTier === 'agency'
+            ? PLAN_MONTHLY_ALLOCATIONS.agency
+            : PLAN_MONTHLY_ALLOCATIONS.pro,
+        resolveTeamPool: false,
+      });
+      syncUserCreditWallet(db, u);
+
+      appendActivity(db, {
+        userId: u.id,
+        type: 'admin_adjustment',
+        title: 'Claimed 30 Days Clipfy Pro (+500 Credits)',
+        detail: `Unlocked Milestone 1 referral reward at ${count} verified referrals.`,
+        creditsDelta: 500,
+      });
+      appendNotification(db, {
+        userId: u.id,
+        type: 'referral_reward',
+        title: '30 Days of Clipfy Pro Unlocked',
+        message: 'Your 3-referral milestone unlocked Clipfy Pro and +500 Studio Credits.',
+      });
+
+      return toPublicUser(u, db);
+    });
+
+    res.json({
+      success: true,
+      user: result,
+      message: '30 Days of Clipfy Pro and +500 Studio Credits unlocked.',
+    });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Unable to claim Pro referral reward.',
+    });
+  }
+});
+
+userRouter.post('/referrals/claim-agency', async (req: AuthedRequest, res) => {
+  try {
+    const result = await mutateDb((db) => {
+      const u = db.users.find((item) => item.id === req.user!.id);
+      if (!u) throw new Error('User not found.');
+      const count = Number(u.referredCount ?? u.referredUsers?.length ?? 0);
+      if (count < 10) {
+        throw new Error(`You need at least 10 verified referrals to claim Agency Pool (${count}/10).`);
+      }
+      if (u.referralAgencyClaimedAt) {
+        throw new Error('Clipfy Agency 5-Seat Pool referral reward has already been claimed.');
+      }
+
+      const nowIso = new Date().toISOString();
+      u.planTier = 'agency';
+      u.referralAgencyClaimedAt = nowIso;
+      u.referralAgencyStatus = 'priority_whop_affiliate';
+
+      grantCreditsToWallet(db, {
+        targetUserId: u.id,
+        delta: 500,
+        reason: 'Referral Milestone 2 Reward: Clipfy Agency 5-Seat Pool (+500 Credits)',
+        newMonthlyAllocation: PLAN_MONTHLY_ALLOCATIONS.agency,
+        resolveTeamPool: false,
+      });
+      syncUserCreditWallet(db, u);
+
+      appendActivity(db, {
+        userId: u.id,
+        type: 'admin_adjustment',
+        title: 'Claimed Clipfy Agency 5-Seat Pool',
+        detail: `Unlocked Milestone 2 referral reward at ${count} verified referrals with Priority Whop Affiliate status.`,
+        creditsDelta: 500,
+      });
+      appendNotification(db, {
+        userId: u.id,
+        type: 'referral_reward',
+        title: 'Clipfy Agency 5-Seat Pool Unlocked',
+        message: 'Your 10-referral milestone unlocked Clipfy Agency (5 seats), Priority Whop Affiliate status, and +500 Credits.',
+      });
+
+      return toPublicUser(u, db);
+    });
+
+    res.json({
+      success: true,
+      user: result,
+      message: 'Clipfy Agency 5-Seat Pool and Priority Whop Affiliate status unlocked.',
+    });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Unable to claim Agency referral reward.',
     });
   }
 });

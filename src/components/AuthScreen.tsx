@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import type { PublicUser } from '../../shared/types';
 import { api, setAuthToken } from '../lib/api';
+import { clearStoredReferralCode, getStoredReferralCode } from '../lib/growthPack';
 import { ClipfyLogo } from './BrandMark';
 
 interface AuthScreenProps {
@@ -94,13 +95,16 @@ export function AuthScreen({
     setError(null);
     setLoading(true);
     try {
-      const refCode = localStorage.getItem('clipfy_ref') || undefined;
+      const refCode = getStoredReferralCode() || undefined;
       const res =
         mode === 'register'
-          ? await api.register({ name, email, password, refCode })
+          ? await api.register({ name, email, password, referralCode: refCode, refCode })
           : await api.login({ email, password });
       if (!res?.token || !res?.user?.id) {
         throw new Error('Sign-in did not return a valid account.');
+      }
+      if (mode === 'register') {
+        clearStoredReferralCode();
       }
       setAuthToken(res.token);
       onAuthenticated(res.user);

@@ -52,9 +52,11 @@ import {
   inferRecurringHashtagsFromClips,
   isStandaloneSourceLabelNoise,
   normalizeAllowedPlatforms,
+  selectPrimaryRequiredBioUrl,
   stripTrailingSourceLabel,
 } from '../../shared/engine';
 import { api } from '../lib/api';
+import { buildDiscordRulesSummary } from '../lib/growthPack';
 import { CelebrationBurst } from './ui/CelebrationBurst';
 import {
   AnimatedNumber,
@@ -130,6 +132,7 @@ export function CampaignRulesPanel({
   const [burstId, setBurstId] = useState<string | null>(null);
   const [shareUrl, setShareUrl] = useState<string | null>(null);
   const [sharingBrief, setSharingBrief] = useState(false);
+  const [shareBarOpen, setShareBarOpen] = useState(false);
 
   const allowedPlatforms = useMemo(
     () => normalizeAllowedPlatforms(campaign.allowedPlatforms),
@@ -164,6 +167,7 @@ export function CampaignRulesPanel({
   useEffect(() => {
     setShareUrl(null);
     setSharingBrief(false);
+    setShareBarOpen(false);
   }, [campaign.id]);
 
   useEffect(() => {
@@ -438,27 +442,62 @@ export function CampaignRulesPanel({
     playCopyTick();
     setCopiedId(id);
     setBurstId(id);
-    window.setTimeout(() => setCopiedId(null), 1700);
-    window.setTimeout(() => setBurstId(null), 800);
+    window.setTimeout(() => {
+      setCopiedId((prev) => (prev === id ? null : prev));
+    }, 2200);
+    window.setTimeout(() => {
+      setBurstId((prev) => (prev === id ? null : prev));
+    }, 800);
   }
 
-  async function handleShareBrief() {
-    const plainSummary = buildShareBriefText();
-    if (shareUrl) {
-      copyValue('share-brief', `${plainSummary}\n\nLive Read-Only Brief: ${shareUrl}`);
-      return;
-    }
+  async function ensurePublicBriefUrl(): Promise<string | null> {
+    if (shareUrl) return shareUrl;
     setSharingBrief(true);
     try {
       const res = await api.createCampaignSnapshot(campaign.id);
       const liveUrl = `${window.location.origin}/?brief=${res.token}`;
       setShareUrl(liveUrl);
-      copyValue('share-brief', `${plainSummary}\n\nLive Read-Only Brief: ${liveUrl}`);
+      return liveUrl;
     } catch {
-      copyValue('share-brief', plainSummary);
+      return null;
     } finally {
       setSharingBrief(false);
     }
+  }
+
+  async function handleShareBrief() {
+    setShareBarOpen(true);
+    const liveUrl = await ensurePublicBriefUrl();
+    if (liveUrl) {
+      copyValue('share-brief-url', liveUrl);
+    } else {
+      copyValue('share-brief', buildShareBriefText());
+    }
+  }
+
+  async function handleCopyPublicBriefUrl() {
+    const liveUrl = shareUrl || (await ensurePublicBriefUrl());
+    if (liveUrl) {
+      copyValue('share-brief-url', liveUrl);
+    }
+  }
+
+  async function handleCopyDiscordRulesSummary() {
+    const liveUrl = shareUrl || (await ensurePublicBriefUrl());
+    const primaryBioUrl =
+      selectPrimaryRequiredBioUrl(rules.requiredBioUrls) ||
+      rules.requiredBioUrls?.[0]?.url ||
+      null;
+    const markdown = buildDiscordRulesSummary({
+      title: campaign.title,
+      cpmRate: campaign.cpmRate,
+      cutoffDate: campaign.startDate || null,
+      requiredBioUrl: primaryBioUrl,
+      requiredMentions: allHandles,
+      mandatoryHashtags: effectiveHashtags,
+      publicBriefUrl: liveUrl,
+    });
+    copyValue('share-discord-summary', markdown);
   }
 
   async function handleInspectFolder(targetUrl: string, forceRefresh = false) {
@@ -681,23 +720,21 @@ export function CampaignRulesPanel({
                   type="button"
                   disabled={sharingBrief}
                   onClick={() => void handleShareBrief()}
-                  title="Generate live read-only brief link and copy editor summary"
+                  aria-expanded={shareBarOpen || Boolean(shareUrl)}
+                  title="Generate live read-only brief link and Discord rules summary"
                   className={`relative rounded-lg px-3 py-1.5 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors disabled:opacity-60 ${
-                    copiedId === 'share-brief'
+                    copiedId === 'share-brief-url' || copiedId === 'share-discord-summary'
                       ? 'bg-emerald-500/15 border border-emerald-500/30 text-emerald-400'
                       : 'bg-[#18181B] border border-zinc-700 hover:border-zinc-500 text-zinc-200'
                   }`}
                 >
-                  <CelebrationBurst active={burstId === 'share-brief'} />
+                  <CelebrationBurst
+                    active={burstId === 'share-brief-url' || burstId === 'share-discord-summary'}
+                  />
                   {sharingBrief ? (
                     <>
                       <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-400" strokeWidth={1.75} />
                       <span>Creating Link...</span>
-                    </>
-                  ) : copiedId === 'share-brief' ? (
-                    <>
-                      <Check className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} />
-                      <span>Brief &amp; Link Copied</span>
                     </>
                   ) : (
                     <>
@@ -708,44 +745,6 @@ export function CampaignRulesPanel({
                 </button>
               </div>
             </div>
-
-            {shareUrl && (
-              <div className="rounded-lg bg-[#09090B] border border-emerald-500/30 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div className="flex items-center gap-2 min-w-0">
-                  <Link2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" strokeWidth={1.75} />
-                  <span className="text-zinc-400 shrink-0">Public Brief Link:</span>
-                  <span className="font-code text-emerald-300 truncate">{shareUrl}</span>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => copyValue('share-url-pill', shareUrl)}
-                    className="h-7 px-2.5 rounded-md bg-[#18181B] border border-zinc-800 hover:border-zinc-600 text-[11px] font-medium text-zinc-200 inline-flex items-center gap-1 cursor-pointer transition-colors"
-                  >
-                    {copiedId === 'share-url-pill' ? (
-                      <>
-                        <Check className="w-3 h-3 text-emerald-400" strokeWidth={1.75} />
-                        <span>Copied</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3 h-3 text-zinc-400" strokeWidth={1.75} />
-                        <span>Copy URL</span>
-                      </>
-                    )}
-                  </button>
-                  <a
-                    href={shareUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="h-7 px-2.5 rounded-md bg-emerald-500/10 border border-emerald-500/30 hover:bg-emerald-500/20 text-[11px] font-medium text-emerald-300 inline-flex items-center gap-1 transition-colors"
-                  >
-                    <span>Preview</span>
-                    <ExternalLink className="w-3 h-3" strokeWidth={1.75} />
-                  </a>
-                </div>
-              </div>
-            )}
 
             {campaign.summary && (
               <p className="text-xs sm:text-sm text-zinc-400 max-w-3xl leading-relaxed">
@@ -951,6 +950,67 @@ export function CampaignRulesPanel({
             </TiltSpotlightCard>
           </div>
         </div>
+
+        {(shareBarOpen || shareUrl) && (
+          <div className="rounded-xl bg-[#09090B] border border-emerald-500/30 px-4 py-3 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-2 min-w-0 flex-1">
+              <Link2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" strokeWidth={1.75} />
+              <span className="text-zinc-400 shrink-0">Public Brief URL:</span>
+              <span className="font-code text-emerald-300 truncate">
+                {shareUrl || 'Generating shareable link...'}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={sharingBrief}
+                onClick={() => void handleCopyPublicBriefUrl()}
+                className="h-8 px-3 rounded-lg bg-[#18181B] border border-zinc-800 hover:border-zinc-600 text-[11px] font-medium text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-60 whitespace-nowrap"
+              >
+                {copiedId === 'share-brief-url' ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} />
+                    <span>Brief URL Copied</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5 text-zinc-400" strokeWidth={1.75} />
+                    <span>Copy Public Brief URL</span>
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                disabled={sharingBrief}
+                onClick={() => void handleCopyDiscordRulesSummary()}
+                className="h-8 px-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 hover:bg-emerald-500/20 text-[11px] font-medium text-emerald-300 inline-flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-60 whitespace-nowrap"
+              >
+                {copiedId === 'share-discord-summary' ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} />
+                    <span>Discord Rules Copied</span>
+                  </>
+                ) : (
+                  <>
+                    <FileText className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} />
+                    <span>Copy Discord Rules Summary</span>
+                  </>
+                )}
+              </button>
+              {shareUrl && (
+                <a
+                  href={shareUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="h-8 px-3 rounded-lg bg-[#18181B] border border-zinc-800 hover:border-zinc-600 text-[11px] font-medium text-zinc-300 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                >
+                  <span>Preview</span>
+                  <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.75} />
+                </a>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* 3-Column Metric Row */}
         <div

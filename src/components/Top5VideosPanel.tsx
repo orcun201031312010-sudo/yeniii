@@ -315,6 +315,26 @@ export function Top5VideosPanel({
         </div>
       )}
 
+      {campaign.platformDiagnostics && (
+        <div className="space-y-1">
+          {selectedPlatform === 'TikTok' && campaign.platformDiagnostics.tiktok && (
+            <div className="p-3 rounded-lg bg-[#09090B] border border-zinc-800/80 text-xs text-zinc-400">
+              <span className="font-medium text-zinc-200">TikTok Status:</span> {campaign.platformDiagnostics.tiktok}
+            </div>
+          )}
+          {selectedPlatform === 'Instagram Reels' && campaign.platformDiagnostics.instagram && (
+            <div className="p-3 rounded-lg bg-[#09090B] border border-zinc-800/80 text-xs text-zinc-400">
+              <span className="font-medium text-zinc-200">Instagram Status:</span> {campaign.platformDiagnostics.instagram}
+            </div>
+          )}
+          {selectedPlatform === 'YouTube Shorts' && campaign.platformDiagnostics.youtube && (
+            <div className="p-3 rounded-lg bg-[#09090B] border border-zinc-800/80 text-xs text-zinc-400">
+              <span className="font-medium text-zinc-200">YouTube Status:</span> {campaign.platformDiagnostics.youtube}
+            </div>
+          )}
+        </div>
+      )}
+
       {visibleTop5.length === 0 ? (
         <div className="rounded-lg bg-[#09090B] border border-zinc-800/80 p-10 text-center space-y-2.5">
           <div className="w-9 h-9 rounded-lg bg-[#111113] border border-zinc-800 flex items-center justify-center mx-auto text-zinc-400">

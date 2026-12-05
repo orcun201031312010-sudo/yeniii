@@ -643,3 +643,5 @@ export function AccountModal({
     </div>
   );
 }
+
+export { AccountModal as AccountSettingsModal };

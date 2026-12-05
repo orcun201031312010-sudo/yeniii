@@ -213,6 +213,138 @@ export const AnimatedNumber: React.FC<AnimatedNumberProps> = ({
   );
 };
 
+const ODOMETER_REEL_DIGITS = [
+  '0', '1', '2', '3', '4', '5', '6', '7', '8', '9',
+  '0', '1', '2', '3', '4', '5', '6', '7', '8', '9',
+];
+
+export interface OdometerPriceProps {
+  value: number;
+  prefix?: string;
+  active?: boolean;
+  cycleKey?: string | number;
+  emeraldFlash?: boolean;
+  className?: string;
+}
+
+export const OdometerPrice: React.FC<OdometerPriceProps> = ({
+  value,
+  prefix = '$',
+  active = true,
+  cycleKey,
+  emeraldFlash = true,
+  className = '',
+}) => {
+  const safeVal = Math.max(0, Math.round(Number.isFinite(value) ? value : 0));
+  const digits = String(safeVal).split('');
+  const [bankOffset, setBankOffset] = useState<0 | 10>(() =>
+    prefersReducedMotion() ? 0 : active && safeVal > 0 ? 10 : 0
+  );
+  const [flashing, setFlashing] = useState(false);
+  const prevCycleRef = useRef(cycleKey);
+  const prevValRef = useRef(safeVal);
+  const wasActiveRef = useRef(active);
+
+  useEffect(() => {
+    if (prefersReducedMotion()) {
+      setBankOffset(0);
+      setFlashing(false);
+      return;
+    }
+
+    if (!active) {
+      wasActiveRef.current = false;
+      setBankOffset(0);
+      return;
+    }
+
+    const becameActive = !wasActiveRef.current && active;
+    const valueChanged = prevValRef.current !== safeVal;
+    const cycleChanged = prevCycleRef.current !== cycleKey && valueChanged;
+    wasActiveRef.current = true;
+    prevCycleRef.current = cycleKey;
+    prevValRef.current = safeVal;
+
+    if (becameActive) {
+      setBankOffset(safeVal > 0 ? 10 : 0);
+    } else if (cycleChanged) {
+      setBankOffset((prev) => (prev === 10 ? 0 : 10));
+    }
+
+    if ((becameActive || cycleChanged) && emeraldFlash) {
+      setFlashing(true);
+      const timer = window.setTimeout(() => setFlashing(false), 880);
+      return () => window.clearTimeout(timer);
+    }
+  }, [active, cycleKey, emeraldFlash, safeVal]);
+
+  const reduced = prefersReducedMotion();
+
+  return (
+    <span
+      className={`inline-flex items-baseline font-mono-num tabular-nums ${
+        flashing ? 'animate-odometer-flash' : ''
+      } ${className}`}
+      aria-label={`${prefix}${safeVal}`}
+    >
+      {prefix && <span aria-hidden="true">{prefix}</span>}
+      {digits.map((ch, idx) => {
+        const numericDigit = Math.max(0, Math.min(9, Number(ch) || 0));
+        const targetIndex = reduced ? numericDigit : active ? bankOffset + numericDigit : 0;
+        return (
+          <span key={`pos-${digits.length - idx}`} aria-hidden="true" className="odometer-digit-slot">
+            <span
+              className="odometer-digit-track"
+              style={{
+                transform: `translate3d(0, -${targetIndex * 1.2}em, 0)`,
+                transitionDelay: `${idx * 45}ms`,
+              }}
+            >
+              {ODOMETER_REEL_DIGITS.map((d, rowIdx) => (
+                <span key={rowIdx} className="odometer-digit-cell">
+                  {d}
+                </span>
+              ))}
+            </span>
+          </span>
+        );
+      })}
+    </span>
+  );
+};
+
+export interface AnimatedStrikethroughPriceProps {
+  text: string;
+  active?: boolean;
+  cycleKey?: string | number;
+  className?: string;
+}
+
+export const AnimatedStrikethroughPrice: React.FC<AnimatedStrikethroughPriceProps> = ({
+  text,
+  active = true,
+  cycleKey,
+  className = '',
+}) => {
+  const [drawKey, setDrawKey] = useState(0);
+
+  useEffect(() => {
+    if (!active) return;
+    setDrawKey((k) => k + 1);
+  }, [active, cycleKey, text]);
+
+  return (
+    <span className={`relative inline-block font-mono-num tabular-nums text-zinc-500 ${className}`}>
+      <span>{text}</span>
+      <span
+        key={drawKey}
+        aria-hidden="true"
+        className={`pricing-strike-line ${active ? 'pricing-strike-line--drawn' : ''}`}
+      />
+    </span>
+  );
+};
+
 export interface RadialScoreRingProps {
   score: number;
   max?: number;
@@ -356,6 +488,7 @@ export interface InteractiveAreaChartProps {
   valueSuffix?: string;
   height?: number;
   emptyLabel?: string;
+  showLiveEndpointPulse?: boolean;
   className?: string;
 }
 
@@ -434,6 +567,7 @@ export const InteractiveAreaChart: React.FC<InteractiveAreaChartProps> = ({
   valueSuffix = '',
   height = 160,
   emptyLabel = 'No activity recorded yet',
+  showLiveEndpointPulse = false,
   className = '',
 }) => {
   const uid = useId().replace(/:/g, '');
@@ -600,6 +734,30 @@ export const InteractiveAreaChart: React.FC<InteractiveAreaChartProps> = ({
               pathLength={400}
               className="animate-svg-draw-once"
             />
+
+            {/* Glowing Live Endpoint Dot */}
+            {showLiveEndpointPulse && coords.length > 0 && (
+              <g>
+                <circle
+                  cx={coords[coords.length - 1].x}
+                  cy={coords[coords.length - 1].y}
+                  r="7"
+                  fill="rgba(16, 185, 129, 0.24)"
+                  className="animate-ping"
+                  style={{
+                    transformOrigin: `${coords[coords.length - 1].x}px ${coords[coords.length - 1].y}px`,
+                  }}
+                />
+                <circle
+                  cx={coords[coords.length - 1].x}
+                  cy={coords[coords.length - 1].y}
+                  r="3.6"
+                  fill="#34D399"
+                  stroke="#09090B"
+                  strokeWidth="1.6"
+                />
+              </g>
+            )}
 
             {/* Hover Crosshair & Active Node */}
             {activeCoord && (

@@ -217,9 +217,13 @@ export function createAnalyzeRawRouter(
         avgEngagement: 0,
       };
       let queriesUsed: string[] = [];
+      let platformDiagnostics: { tiktok?: string; youtube?: string; instagram?: string } = {};
 
       const shouldRunDiscovery =
-        body.runDiscovery !== false && extracted.searchQueries.length > 0;
+        body.runDiscovery !== false &&
+        (extracted.searchQueries.length > 0 ||
+          (extracted.searchStrategy?.primaryHashtags.length ?? 0) > 0 ||
+          (extracted.searchStrategy?.fallbackKeywords.length ?? 0) > 0);
       if (shouldRunDiscovery) {
         try {
           const discovery = await runCompetitorDiscovery({
@@ -227,6 +231,7 @@ export function createAnalyzeRawRouter(
             campaignSlug,
             searchQueries: extracted.searchQueries,
             strictMatchTerms: extracted.strictMatchTerms,
+            searchStrategy: extracted.searchStrategy,
             rules: finalRules,
             allowedPlatforms,
             startDate: extracted.startDate,
@@ -240,6 +245,7 @@ export function createAnalyzeRawRouter(
           platformStats = discovery.platformStats;
           kpis = discovery.kpis;
           queriesUsed = discovery.queriesUsed;
+          platformDiagnostics = discovery.platformDiagnostics;
 
           if (finalRules.mandatoryHashtags.length === 0 && videos.length >= 2) {
             const inferred = inferRecurringHashtagsFromClips(videos, 2);
@@ -285,6 +291,11 @@ export function createAnalyzeRawRouter(
           `Parsed via Smart Brief Fallback (${sourceMode}) using ${extracted.modelUsed}`,
           `Allowed platforms: ${allowedPlatforms.join(', ')}`,
           `Subject entities: ${extracted.subjectEntities.join(', ') || 'None'}`,
+          ...(extracted.searchStrategy?.primaryHashtags.length
+            ? [
+                `Search strategy primary tags: ${extracted.searchStrategy.primaryHashtags.join(', ')}`,
+              ]
+            : []),
           ...(queriesUsed.length > 0
             ? [`Discovery queries executed: ${queriesUsed.join(', ')}`]
             : []),
@@ -294,6 +305,8 @@ export function createAnalyzeRawRouter(
         subjectEntities: extracted.subjectEntities,
         searchQueries: extracted.searchQueries,
         strictMatchTerms: extracted.strictMatchTerms,
+        searchStrategy: extracted.searchStrategy,
+        platformDiagnostics,
         materials: extracted.sourceAssets,
         platformStats,
         videos,

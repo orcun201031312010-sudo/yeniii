@@ -4,6 +4,7 @@ import type {
   BioUrlEntry,
   Campaign,
   CampaignRules,
+  CampaignSearchStrategy,
   CaptionVariationItem,
   ChannelKit,
   ClipperDNA,
@@ -111,6 +112,7 @@ export interface RawGeminiCampaignSchemaOutput {
   cleanRules: string[];
   prohibited: string[];
   sourceAssets: string[];
+  searchStrategy?: Partial<CampaignSearchStrategy>;
 }
 
 export interface NormalizedGeminiCampaignAnalysis {
@@ -131,6 +133,7 @@ export interface NormalizedGeminiCampaignAnalysis {
   sourceAssets: ProvidedMaterial[];
   aiBanned: boolean;
   aiBanReasons: string[];
+  searchStrategy?: CampaignSearchStrategy;
 }
 
 const FORBIDDEN_GENERIC_ENTITY_WORDS = new Set([
@@ -168,22 +171,55 @@ const FORBIDDEN_GENERIC_ENTITY_WORDS = new Set([
   'business',
   'entrepreneur',
   'link in bio',
+  'university',
+  'enrollment',
+  'enroll',
+  'bio',
+  'link',
+  'university-enroll',
+  'enrollment link',
+  'in their bio',
 ]);
+
+const BIO_URL_PHRASE_REGEX =
+  /\b(?:enroll(?:ment)?\s+link|in\s+(?:their\s+)?bio|link\s+in\s+(?:the\s+)?bio|bio\s+link|university[\s-]enroll|click\s+(?:the\s+)?link|website\s+in\s+bio|profile\s+link|check\s+bio|link\s+below|apply\s+link|course\s+link)\b/i;
 
 const EXTRA_UI_NOISE_RE =
   /^(?:see\s+video|watch\s+video|open\s+link|click\s+here|google\s*doc|notion\s*doc|campaign\s+page|join\s+campaign|apply\s+to\s+join)$/i;
 
+const DEFAULT_EXCLUDED_NOISE_TERMS = [
+  'university',
+  'enroll',
+  'enrollment',
+  'bio',
+  'link',
+  'clipping',
+  'viral',
+  'campaign',
+  'clips',
+  'shorts',
+  'reels',
+  'bounty',
+];
+
+function stripEmojisAndExtraSpaces(raw: string): string {
+  return decodeHtmlAndEscapes(raw || '')
+    .replace(/\p{Extended_Pictographic}|\uFE0F|\u200D/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function isGenericNoiseEntity(term: string): boolean {
-  const clean = decodeHtmlAndEscapes(term || '')
-    .trim()
-    .toLowerCase();
+  const clean = stripEmojisAndExtraSpaces(term || '').toLowerCase();
   if (!clean || clean.length < 2) return true;
+  if (BIO_URL_PHRASE_REGEX.test(clean)) return true;
+  if (clean.includes('university') || clean.includes('enrollment')) return true;
   const bare = clean.replace(/^[#@]+/, '').trim();
   return FORBIDDEN_GENERIC_ENTITY_WORDS.has(clean) || FORBIDDEN_GENERIC_ENTITY_WORDS.has(bare);
 }
 
 function cleanRuleBullet(raw: string): string {
-  return decodeHtmlAndEscapes(raw || '')
+  return stripEmojisAndExtraSpaces(raw || '')
     .replace(/^[\s\-–—•*·]+/, '')
     .replace(/\s*(?:[-–—|·]\s*|\(\s*)(?:see\s+video|google\s*docs?|notion(?:\s+doc)?|campaign\s+page)\)?\s*$/gi, '')
     .replace(/\s+/g, ' ')
@@ -194,7 +230,7 @@ function dedupeStringsCaseInsensitive(items: string[]): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const item of items) {
-    const clean = decodeHtmlAndEscapes(item || '').replace(/\s+/g, ' ').trim();
+    const clean = stripEmojisAndExtraSpaces(item || '');
     if (!clean) continue;
     const key = clean.toLowerCase();
     if (seen.has(key)) continue;
@@ -232,12 +268,17 @@ export function normalizeGeminiCampaignAnalysis(
   const cpmRateText = decodeHtmlAndEscapes(raw.cpmRate || '').trim();
   const cpmRateNumber = parseCpmRateNumber(cpmRateText);
 
-  const subjectEntities = dedupeStringsCaseInsensitive(
-    (raw.subjectEntities || []).filter((s) => !isGenericNoiseEntity(s))
-  );
+  const cleanEntitiesAndTerms = (list: string[], noiseSet: Set<string>) =>
+    dedupeStringsCaseInsensitive(list).filter((term) => {
+      if (isGenericNoiseEntity(term)) return false;
+      const lower = term.toLowerCase().trim();
+      const bare = lower.replace(/^[#@]+/, '');
+      if (noiseSet.has(lower) || noiseSet.has(bare)) return false;
+      return true;
+    });
 
   const mandatoryHashtags = sanitizeHashtagList(
-    (raw.mandatoryHashtags || []).map((t) => decodeHtmlAndEscapes(t))
+    (raw.mandatoryHashtags || []).map((t) => stripEmojisAndExtraSpaces(t))
   );
 
   const requiredHandles: string[] = [];
@@ -246,7 +287,7 @@ export function normalizeGeminiCampaignAnalysis(
   const seenBioUrls = new Set<string>();
 
   for (const entry of raw.accountMentionsAndLinks || []) {
-    const clean = decodeHtmlAndEscapes(entry || '').trim();
+    const clean = stripEmojisAndExtraSpaces(entry || '');
     if (!clean) continue;
     if (/^https?:\/\//i.test(clean)) {
       const lower = clean.toLowerCase();
@@ -271,11 +312,44 @@ export function normalizeGeminiCampaignAnalysis(
     }
   }
 
+  // Build protected signal slugs so excludedNoiseTerms never accidentally blocks a real campaign handle/tag
+  const protectedTagAndHandleSlugs = new Set<string>([
+    ...mandatoryHashtags
+      .map((t) => t.toLowerCase().replace(/[^a-z0-9]/g, ''))
+      .filter((s) => s.length >= 2),
+    ...requiredHandles
+      .map((h) => h.toLowerCase().replace(/[^a-z0-9]/g, ''))
+      .filter((s) => s.length >= 2),
+  ]);
+
+  const rawNoiseTerms = Array.isArray(raw.searchStrategy?.excludedNoiseTerms)
+    ? raw.searchStrategy!.excludedNoiseTerms
+    : [];
+  const excludedNoiseTermsSet = new Set<string>();
+  const excludedNoiseTerms: string[] = [];
+  for (const candidateNoise of [...rawNoiseTerms, ...DEFAULT_EXCLUDED_NOISE_TERMS]) {
+    const clean = stripEmojisAndExtraSpaces(String(candidateNoise || ''))
+      .toLowerCase()
+      .replace(/^[#@]+/, '');
+    if (!clean || clean.length < 2) continue;
+    const compact = clean.replace(/[^a-z0-9]/g, '');
+    if (protectedTagAndHandleSlugs.has(compact)) continue;
+    if (!excludedNoiseTermsSet.has(clean)) {
+      excludedNoiseTermsSet.add(clean);
+      excludedNoiseTerms.push(clean);
+    }
+  }
+
+  const subjectEntities = cleanEntitiesAndTerms(
+    raw.subjectEntities || [],
+    excludedNoiseTermsSet
+  );
+
   const requiredPhrases: RuleEntry[] = [];
   const seenPhrases = new Set<string>();
   for (const rawPhrase of raw.requiredCaptionPhrases || []) {
     const clean = cleanPhraseForCaption(
-      stripTrailingSourceLabel(decodeHtmlAndEscapes(rawPhrase || ''))
+      stripTrailingSourceLabel(stripEmojisAndExtraSpaces(rawPhrase || ''))
     );
     if (clean.length < 3 || isStandaloneSourceLabelNoise(clean)) continue;
     const key = clean.toLowerCase();
@@ -328,25 +402,85 @@ export function normalizeGeminiCampaignAnalysis(
     ...cleanRules.map((r) => r.text),
   ].filter((t) => aiBanRx.test(t));
 
+  // Normalize AI-driven searchStrategy (with deterministic fallback when omitted)
+  const toCleanHashtagSlug = (input: string): string => {
+    const cleaned = stripEmojisAndExtraSpaces(input);
+    if (!cleaned || isGenericNoiseEntity(cleaned)) return '';
+    const slug = cleaned.toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (slug.length < 3) return '';
+    if (excludedNoiseTermsSet.has(slug) || FORBIDDEN_GENERIC_ENTITY_WORDS.has(slug)) {
+      return '';
+    }
+    return slug;
+  };
+
+  const primaryHashtagSlugs: string[] = [];
+  const seenPrimarySlugs = new Set<string>();
+  const primaryCandidateSources = [
+    ...(Array.isArray(raw.searchStrategy?.primaryHashtags)
+      ? raw.searchStrategy!.primaryHashtags
+      : []),
+    ...mandatoryHashtags,
+    ...requiredHandles,
+    ...subjectEntities,
+  ];
+  for (const src of primaryCandidateSources) {
+    const slug = toCleanHashtagSlug(src);
+    if (!slug || seenPrimarySlugs.has(slug)) continue;
+    seenPrimarySlugs.add(slug);
+    primaryHashtagSlugs.push(slug);
+    if (primaryHashtagSlugs.length >= 3) break;
+  }
+
+  const rawFallbackKeywords = Array.isArray(raw.searchStrategy?.fallbackKeywords)
+    ? raw.searchStrategy!.fallbackKeywords
+    : [];
+  const cleanedRawFallback = cleanEntitiesAndTerms(
+    rawFallbackKeywords,
+    excludedNoiseTermsSet
+  ).filter((kw) => kw.length >= 3);
+
+  const fallbackKeywords = (
+    cleanedRawFallback.length >= 2
+      ? cleanedRawFallback
+      : cleanEntitiesAndTerms(
+          [
+            ...cleanedRawFallback,
+            ...subjectEntities,
+            ...requiredHandles.map((h) => h.replace(/^@+/, '')),
+            ...(raw.searchQueries || []).map((q) => q.replace(/^[#@]+/, '')),
+          ],
+          excludedNoiseTermsSet
+        ).filter((kw) => kw.length >= 3)
+  ).slice(0, 3);
+
+  const searchStrategy: CampaignSearchStrategy = {
+    primaryHashtags: primaryHashtagSlugs,
+    fallbackKeywords,
+    excludedNoiseTerms: excludedNoiseTerms.slice(0, 20),
+  };
+
   const strictMatchTerms = dedupeStringsCaseInsensitive([
-    ...(raw.strictMatchTerms || []).filter((t) => !isGenericNoiseEntity(t)),
+    ...cleanEntitiesAndTerms(raw.strictMatchTerms || [], excludedNoiseTermsSet),
     ...subjectEntities,
     ...requiredHandles,
     ...mandatoryHashtags.filter((t) => !isGenericNoiseEntity(t)),
+    ...searchStrategy.fallbackKeywords,
   ]);
 
-  const rawQueries = dedupeStringsCaseInsensitive(
-    (raw.searchQueries || []).filter((q) => !isGenericNoiseEntity(q))
+  const rawQueries = cleanEntitiesAndTerms(
+    raw.searchQueries || [],
+    excludedNoiseTermsSet
   );
-  const searchQueries = (
-    rawQueries.length > 0
-      ? rawQueries
-      : dedupeStringsCaseInsensitive([
-          ...subjectEntities,
-          ...mandatoryHashtags.filter((t) => !isGenericNoiseEntity(t)),
-          ...requiredHandles,
-        ])
-  ).slice(0, 5);
+  const priorityTags = mandatoryHashtags.filter((t) => !isGenericNoiseEntity(t));
+  const priorityHandles = requiredHandles.filter((h) => !isGenericNoiseEntity(h));
+  const searchQueries = dedupeStringsCaseInsensitive([
+    ...priorityTags,
+    ...priorityHandles,
+    ...subjectEntities,
+    ...searchStrategy.fallbackKeywords,
+    ...rawQueries,
+  ]).slice(0, 5);
 
   const sourceAssetMaterials: ProvidedMaterial[] = [];
   const seenAssetUrls = new Set<string>();
@@ -366,7 +500,7 @@ export function normalizeGeminiCampaignAnalysis(
   const allowedPlatforms = normalizeAllowedPlatforms(raw.allowedPlatforms);
 
   return {
-    campaignTitle,
+    campaignTitle: stripEmojisAndExtraSpaces(campaignTitle) || context.fallbackTitle,
     startDate,
     cpmRateText:
       cpmRateText || (cpmRateNumber ? `$${cpmRateNumber.toFixed(2)} / 1K views` : ''),
@@ -384,6 +518,7 @@ export function normalizeGeminiCampaignAnalysis(
     sourceAssets: sourceAssetMaterials,
     aiBanned: aiBanReasons.length > 0,
     aiBanReasons: Array.from(new Set(aiBanReasons)),
+    searchStrategy,
   };
 }
 
@@ -453,7 +588,12 @@ CRITICAL RULES:
 10. cleanRules: Deduplicated, human-readable rule bullets with UI/navigation noise like "Google Doc", "Notion", "Campaign page", and "See video" stripped.
 11. prohibited: Clear restriction and ban bullets (AI video bans, re-upload bans, restricted topics, etc.).
 12. sourceAssets: Extracted Google Drive (drive.google.com), Dropbox (dropbox.com), MEGA (mega.nz), and raw YouTube footage URLs (youtube.com/watch or youtu.be) from the page, linked docs, and EXTRACTED_HYPERLINKS_FROM_PAGE_AND_DOCS.
-13. allowedPlatforms: Return an array containing ONLY values from ["tiktok", "youtube", "instagram"]. If the campaign or linked Google Doc explicitly restricts accepted platforms (e.g., "YouTube Shorts & Instagram Reels only", "TikTok only", "No TikTok"), return only the permitted platforms. If no platform restriction is stated, return all three: ["tiktok", "youtube", "instagram"].`;
+13. allowedPlatforms: Return an array containing ONLY values from ["tiktok", "youtube", "instagram"]. If the campaign or linked Google Doc explicitly restricts accepted platforms (e.g., "YouTube Shorts & Instagram Reels only", "TikTok only", "No TikTok"), return only the permitted platforms. If no platform restriction is stated, return all three: ["tiktok", "youtube", "instagram"].
+14. searchStrategy (CRITICAL UNIVERSAL SEARCH ARCHITECT):
+   - primaryHashtags: Up to 3 clean, lowercase alphanumeric hashtag slugs ([a-z0-9]+, NO # symbol, NO spaces, NO emojis) that clippers actually put in TikTok/Instagram captions for this specific campaign (e.g. ["crawfordlegacygroup", "cashonlyjon", "jonathancrawford"]). Derived from mandatory #hashtags, required @mentions (without @), or unique brand/app/podcast/creator slugs.
+   - fallbackKeywords: 2 to 3 exact creator, host, podcast, mobile app, game, or brand names (e.g. ["Jonathan Crawford", "Suki Lee"], ZERO emojis) used if primaryHashtags return fewer than 2 valid clips.
+   - excludedNoiseTerms: Words from bio link URLs, enrollment links, or generic instructions ("university", "enroll", "enrollment", "bio", "link", "clipping", "viral", "campaign") that must NEVER be matched as standalone topics.
+   - STRICT BIO-LINK & ZERO-EMOJI INSTRUCTION: Strictly ignore words appearing inside bio link URLs, domain slugs, or "put X link in bio" / "enrollment link in bio" instructions when building primaryHashtags, fallbackKeywords, subjectEntities, and searchQueries. Output ZERO emojis anywhere in any JSON field.`;
 
   try {
     const response = await callWithRetry(() =>
@@ -509,6 +649,28 @@ CRITICAL RULES:
                 type: Type.ARRAY,
                 items: { type: Type.STRING },
               },
+              searchStrategy: {
+                type: Type.OBJECT,
+                properties: {
+                  primaryHashtags: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
+                  },
+                  fallbackKeywords: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
+                  },
+                  excludedNoiseTerms: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
+                  },
+                },
+                required: [
+                  'primaryHashtags',
+                  'fallbackKeywords',
+                  'excludedNoiseTerms',
+                ],
+              },
             },
             required: [
               'campaignTitle',
@@ -524,6 +686,7 @@ CRITICAL RULES:
               'cleanRules',
               'prohibited',
               'sourceAssets',
+              'searchStrategy',
             ],
           },
         },
@@ -609,7 +772,12 @@ CRITICAL RULES:
 14. accountMentionsAndLinks: All required @handles and required bio URLs (https://...).
 15. cleanRules: Deduplicated, clear requirement bullets (duration, resolution, format, watermark/disclosure rules). Zero emojis.
 16. prohibited: Clear ban bullets (AI video bans, re-upload bans, restricted topics, watermarks). Zero emojis.
-17. sourceAssets: Extracted Google Drive, Dropbox, MEGA, or raw YouTube footage URLs if present in the text/screenshot.`;
+17. sourceAssets: Extracted Google Drive, Dropbox, MEGA, or raw YouTube footage URLs if present in the text/screenshot.
+18. searchStrategy (CRITICAL UNIVERSAL SEARCH ARCHITECT):
+   - primaryHashtags: Up to 3 clean, lowercase alphanumeric hashtag slugs ([a-z0-9]+, NO # symbol, NO spaces, NO emojis) that clippers actually put in TikTok/Instagram captions for this specific campaign (e.g. ["crawfordlegacygroup", "cashonlyjon", "jonathancrawford"]).
+   - fallbackKeywords: 2 to 3 exact creator, host, podcast, mobile app, game, or brand names (e.g. ["Jonathan Crawford", "Suki Lee"], ZERO emojis) used if primaryHashtags return fewer than 2 valid clips.
+   - excludedNoiseTerms: Words from bio link URLs, enrollment links, or generic instructions ("university", "enroll", "enrollment", "bio", "link", "clipping", "viral", "campaign") that must NEVER be matched as standalone topics.
+   - STRICT BIO-LINK & ZERO-EMOJI INSTRUCTION: Strictly ignore words appearing inside bio link URLs or "put X link in bio" instructions when building primaryHashtags, fallbackKeywords, subjectEntities, and searchQueries. Output ZERO emojis anywhere.`;
 
   const hasImage = Boolean(params.imageBase64 && params.imageMimeType);
   const contents = hasImage
@@ -686,6 +854,28 @@ CRITICAL RULES:
                 type: Type.ARRAY,
                 items: { type: Type.STRING },
               },
+              searchStrategy: {
+                type: Type.OBJECT,
+                properties: {
+                  primaryHashtags: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
+                  },
+                  fallbackKeywords: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
+                  },
+                  excludedNoiseTerms: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
+                  },
+                },
+                required: [
+                  'primaryHashtags',
+                  'fallbackKeywords',
+                  'excludedNoiseTerms',
+                ],
+              },
             },
             required: [
               'campaignTitle',
@@ -702,6 +892,7 @@ CRITICAL RULES:
               'cleanRules',
               'prohibited',
               'sourceAssets',
+              'searchStrategy',
             ],
           },
         },

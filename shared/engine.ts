@@ -162,6 +162,11 @@ const GENERIC_PLATFORM_HASHTAGS = new Set([
 
 const GENERIC_BROAD_HASHTAGS = new Set([
   ...GENERIC_PLATFORM_HASHTAGS,
+  '#sharktank',
+  '#sharktankindia',
+  '#sharktankus',
+  '#smallbusiness',
+  '#podcastclips',
   '#mindset',
   '#motivation',
   '#motivational',
@@ -243,6 +248,11 @@ const GENERIC_BROAD_WORDS = new Set([
   'moments',
   'highlights',
   'highlight',
+  'university',
+  'enrollment',
+  'enroll',
+  'link',
+  'bio',
 ]);
 
 /**
@@ -1508,6 +1518,12 @@ const DISCOVERY_BOILERPLATE = new Set([
   'reels',
   'reel',
   'viral',
+  'university',
+  'enrollment',
+  'enroll',
+  'link',
+  'bio',
+  'university-enroll',
   'x27',
   'kitchen',
   'appliances',
@@ -1693,7 +1709,11 @@ export function extractCampaignSubjects(context: {
         brandPart &&
         brandPart.length >= 4 &&
         !DISCOVERY_BOILERPLATE.has(brandPart) &&
-        !GENERIC_BROAD_WORDS.has(brandPart)
+        !GENERIC_BROAD_WORDS.has(brandPart) &&
+        !brandPart.includes('enroll') &&
+        !brandPart.includes('university') &&
+        !brandPart.includes('link') &&
+        !brandPart.includes('bio')
       ) {
         subjectTerms.add(brandPart);
         if (!primarySubject) primarySubject = brandPart;
@@ -1718,6 +1738,18 @@ export function extractCampaignSubjects(context: {
     if (!cleanedPair) continue;
     const lowerPair = cleanedPair.toLowerCase();
     if (NON_SUBJECT_PROPER_PHRASES.has(lowerPair)) continue;
+    if (
+      lowerPair.includes('university') ||
+      lowerPair.includes('enrollment') ||
+      lowerPair.includes('enroll') ||
+      lowerPair.includes('bio') ||
+      lowerPair.includes('link') ||
+      lowerPair.includes('campaign') ||
+      lowerPair.includes('clipping') ||
+      lowerPair.includes('viral')
+    ) {
+      continue;
+    }
     if (cleanedPair.split(/\s+/).length >= 2) {
       addSubjectPhrase(cleanedPair, false);
       if (!primarySubject && subjectTerms.size > 0) primarySubject = cleanedPair;

@@ -210,6 +210,7 @@ export const api = {
     email: string;
     password: string;
     refCode?: string;
+    referralCode?: string;
   }) =>
     assertAuthSessionPayload(
       await apiRequest<{ token?: string; user?: PublicUser; error?: string }>(
@@ -1110,6 +1111,16 @@ export const api = {
       {
         method: 'DELETE',
       }
+    ),
+  claimReferralProReward: () =>
+    apiRequest<{ success: boolean; user: PublicUser; message: string }>(
+      '/api/user/referrals/claim-pro',
+      { method: 'POST' }
+    ),
+  claimReferralAgencyReward: () =>
+    apiRequest<{ success: boolean; user: PublicUser; message: string }>(
+      '/api/user/referrals/claim-agency',
+      { method: 'POST' }
     ),
   updateProfile: (payload: {
     name?: string;

@@ -252,6 +252,10 @@ export interface User {
   referredBy?: string;
   referredCount?: number;
   referredUsers?: { email: string; createdAt: string; planTier?: string }[];
+  referralProClaimedAt?: string;
+  referralProExpiresAt?: string;
+  referralAgencyClaimedAt?: string;
+  referralAgencyStatus?: 'none' | 'priority_whop_affiliate';
   showOnLeaderboard?: boolean;
   leaderboardPrivacy?: 'public' | 'masked';
   receipts?: BillingReceipt[];
@@ -444,6 +448,12 @@ export interface CampaignKPIs {
   avgEngagement: number;
 }
 
+export interface CampaignSearchStrategy {
+  primaryHashtags: string[];
+  fallbackKeywords: string[];
+  excludedNoiseTerms: string[];
+}
+
 export interface Campaign {
   id: string;
   userId: string;
@@ -482,6 +492,12 @@ export interface Campaign {
   subjectEntities?: string[];
   searchQueries?: string[];
   strictMatchTerms?: string[];
+  searchStrategy?: CampaignSearchStrategy;
+  platformDiagnostics?: {
+    tiktok?: string;
+    youtube?: string;
+    instagram?: string;
+  };
   budgetBurn?: BudgetBurnMetrics;
   updatedAt: string;
 }

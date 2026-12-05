@@ -3,13 +3,19 @@ import {
   ArrowRight,
   BadgeCheck,
   Check,
+  Clock,
   Minus,
   RotateCcw,
   ShieldCheck,
   Users,
   X,
 } from 'lucide-react';
-import { AnimatedNumber, TiltSpotlightCard } from './MotionPrimitives';
+import {
+  AnimatedStrikethroughPrice,
+  OdometerPrice,
+  TiltSpotlightCard,
+} from './MotionPrimitives';
+import { formatLaunchCountdown, getOrInitLaunchWindowEndMs } from '../lib/growthPack';
 import { trackEvent } from '../utils/telemetry';
 
 interface PricingModalProps {
@@ -20,36 +26,38 @@ interface PricingModalProps {
 
 export function PricingModal({ open, onClose, onSelectPlan }: PricingModalProps) {
   const [billingCycle, setBillingCycle] = useState<'monthly' | 'yearly'>('monthly');
-  const [batchRevealed, setBatchRevealed] = useState(false);
+  const [pricesRevealed, setPricesRevealed] = useState(false);
+  const [launchWindowEndMs, setLaunchWindowEndMs] = useState<number>(() =>
+    getOrInitLaunchWindowEndMs()
+  );
+  const [countdownNowMs, setCountdownNowMs] = useState<number>(() => Date.now());
 
   const billingPillRef = useRef<HTMLDivElement>(null);
   const monthlyBtnRef = useRef<HTMLButtonElement>(null);
   const yearlyBtnRef = useRef<HTMLButtonElement>(null);
-  const batchFillRef = useRef<HTMLDivElement>(null);
-
-  const foundingSpotsClaimed = 38;
-  const foundingSpotsTotal = 50;
-  const foundingClaimedPct = Math.round((foundingSpotsClaimed / foundingSpotsTotal) * 100);
 
   useEffect(() => {
     if (!open) {
-      setBatchRevealed(false);
+      setPricesRevealed(false);
       return;
     }
     const raf = window.requestAnimationFrame(() => {
-      setBatchRevealed(true);
+      setPricesRevealed(true);
     });
     return () => window.cancelAnimationFrame(raf);
   }, [open]);
 
   useEffect(() => {
-    if (batchFillRef.current) {
-      batchFillRef.current.style.setProperty(
-        '--batch-scale',
-        batchRevealed ? String(foundingClaimedPct / 100) : '0'
-      );
-    }
-  }, [batchRevealed, foundingClaimedPct]);
+    if (!open) return;
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      if (now >= launchWindowEndMs) {
+        setLaunchWindowEndMs(getOrInitLaunchWindowEndMs(now));
+      }
+      setCountdownNowMs(now);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [open, launchWindowEndMs]);
 
   useEffect(() => {
     if (!open) return;
@@ -71,6 +79,11 @@ export function PricingModal({ open, onClose, onSelectPlan }: PricingModalProps)
   if (!open) return null;
 
   const isYearly = billingCycle === 'yearly';
+  const remainingSeconds = Math.max(
+    0,
+    Math.floor((launchWindowEndMs - countdownNowMs) / 1000)
+  );
+  const countdownText = formatLaunchCountdown(remainingSeconds);
 
   return (
     <div
@@ -97,7 +110,7 @@ export function PricingModal({ open, onClose, onSelectPlan }: PricingModalProps)
         <div className="relative z-10 flex items-start justify-between gap-4 border-b border-zinc-800/80 pb-5">
           <div className="space-y-1">
             <div className="text-xs font-medium text-emerald-400">
-              Founding Access — Lock in $9/mo before standard $19/mo pricing
+              Founding Rate Lock — Lock in $9/mo before standard $19/mo public pricing activates
             </div>
             <h2
               id="pricing-modal-title"
@@ -119,36 +132,29 @@ export function PricingModal({ open, onClose, onSelectPlan }: PricingModalProps)
           </button>
         </div>
 
-        {/* Animated Founding Member Batch Progress Bar */}
-        <div className="relative z-10 rounded-xl bg-[#09090B]/95 border border-emerald-500/30 p-4 sm:px-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="space-y-0.5">
-            <div className="flex items-center gap-2 text-xs sm:text-sm font-semibold text-zinc-100 font-mono-num">
+        {/* Pulsing Launch Window Urgency Strip */}
+        <div className="relative z-10 bg-[#111113] border border-emerald-500/30 rounded-2xl px-5 py-3.5 flex flex-col sm:flex-row items-center justify-between gap-3">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 text-center sm:text-left">
+            <span className="inline-flex items-center justify-center gap-2 px-2.5 py-1 rounded-md bg-emerald-500/15 border border-emerald-500/35 text-[11px] font-mono-num font-semibold tracking-wide text-emerald-300 self-center sm:self-auto shrink-0">
               <span className="relative flex h-2 w-2 shrink-0" aria-hidden="true">
                 <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75 animate-ping" />
                 <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
               </span>
-              <span>
-                Founding Member Batch:{' '}
-                <AnimatedNumber value={batchRevealed ? foundingSpotsClaimed : 0} /> / {foundingSpotsTotal} Spots Claimed
-              </span>
-            </div>
-            <p className="text-xs text-zinc-400">
-              Lock in $9/mo for life before standard $19/mo pricing activates.
+              <span>FOUNDING RATE LOCK ACTIVE</span>
+            </span>
+            <p className="text-xs text-zinc-300">
+              Lock in $9/mo for life before standard $19/mo public pricing activates.
             </p>
           </div>
-          <div className="w-full md:w-64 space-y-1.5 shrink-0">
-            <div className="flex items-center justify-between text-[11px] font-mono-num">
-              <span className="text-zinc-400">Batch Allocation</span>
-              <span className="text-emerald-400 font-semibold">
-                <AnimatedNumber value={batchRevealed ? foundingClaimedPct : 0} suffix="% Claimed" /> ({foundingSpotsTotal - foundingSpotsClaimed} Left)
-              </span>
-            </div>
-            <div className="h-2 w-full rounded-full bg-zinc-800 overflow-hidden">
-              <div
-                ref={batchFillRef}
-                className="pricing-batch-fill h-full w-full rounded-full bg-gradient-to-r from-emerald-500 to-emerald-400 shadow-[0_0_12px_rgba(16,185,129,0.45)]"
-              />
-            </div>
+          <div className="flex flex-wrap items-center justify-center gap-2 shrink-0">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#09090B] border border-zinc-800 text-xs font-mono-num tabular-nums font-medium text-emerald-300">
+              <Clock className="w-3.5 h-3.5 text-emerald-400 shrink-0" strokeWidth={1.75} />
+              <span>{countdownText}</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-500/10 border border-emerald-500/25 text-[11px] font-medium text-emerald-300">
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" strokeWidth={1.75} />
+              <span>1-Clip Break-Even Guarantee</span>
+            </span>
           </div>
         </div>
 
@@ -206,8 +212,14 @@ export function PricingModal({ open, onClose, onSelectPlan }: PricingModalProps)
               <div className="space-y-4">
                 <div className="space-y-1">
                   <span className="text-xs font-medium text-zinc-400">Starter</span>
-                  <div className="text-3xl font-semibold font-mono-num text-zinc-100">
-                    <AnimatedNumber value={0} prefix="$" />{' '}
+                  <div className="text-3xl font-semibold font-mono-num text-zinc-100 flex items-baseline gap-1.5">
+                    <OdometerPrice
+                      value={0}
+                      prefix="$"
+                      active={pricesRevealed}
+                      cycleKey={billingCycle}
+                      emeraldFlash={false}
+                    />
                     <span className="text-xs font-normal text-zinc-500">/ forever</span>
                   </div>
                   <p className="text-xs text-zinc-400">
@@ -221,7 +233,7 @@ export function PricingModal({ open, onClose, onSelectPlan }: PricingModalProps)
                       className="w-4 h-4 text-emerald-400 shrink-0 transition-all group-hover/card:drop-shadow-[0_0_6px_rgba(52,211,153,0.6)]"
                       strokeWidth={1.75}
                     />
-                    <span>2 campaign analyses per day</span>
+                    <span>3 campaign analyses per day</span>
                   </li>
                   <li className="flex items-center gap-2 text-zinc-200 transition-colors group-hover/card:text-white">
                     <Check
@@ -262,17 +274,19 @@ export function PricingModal({ open, onClose, onSelectPlan }: PricingModalProps)
           <TiltSpotlightCard
             tone="emerald"
             maxTiltDeg={4.5}
-            className="group/card relative rounded-xl bg-gradient-to-b from-zinc-800/60 via-[#131317] to-[#111113] border border-emerald-500/35 p-6 md:-translate-y-2 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.14),0_28px_70px_rgba(16,185,129,0.14)] overflow-hidden animate-row-stagger [animation-delay:80ms]"
+            className="group/card relative rounded-xl bg-gradient-to-b from-zinc-800/60 via-[#131317] to-[#111113] border border-emerald-500/35 p-6 md:-translate-y-2 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.14),0_28px_70px_rgba(16,185,129,0.14)] animate-row-stagger [animation-delay:80ms]"
           >
-            <div aria-hidden="true" className="pricing-pro-beam" />
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-emerald-400 to-transparent animate-pro-glow"
-            />
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-x-6 -top-12 h-24 rounded-full bg-emerald-500/20 blur-2xl animate-pro-glow"
-            />
+            <div className="pointer-events-none absolute inset-0 rounded-[inherit] overflow-hidden">
+              <div aria-hidden="true" className="pricing-pro-beam" />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-emerald-400 to-transparent animate-pro-glow"
+              />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-6 -top-12 h-24 rounded-full bg-emerald-500/20 blur-2xl animate-pro-glow"
+              />
+            </div>
 
             <div className="relative h-full flex flex-col justify-between space-y-6">
               <div className="space-y-4">
@@ -285,11 +299,19 @@ export function PricingModal({ open, onClose, onSelectPlan }: PricingModalProps)
                   </div>
                   <div className="flex items-baseline gap-2 pt-0.5">
                     <span className="text-3xl font-semibold font-mono-num text-zinc-50">
-                      <AnimatedNumber value={isYearly ? 6 : 9} prefix="$" />
+                      <OdometerPrice
+                        value={isYearly ? 6 : 9}
+                        prefix="$"
+                        active={pricesRevealed}
+                        cycleKey={billingCycle}
+                      />
                     </span>
-                    <span className="text-xs text-zinc-500 line-through font-mono-num">
-                      ${isYearly ? '12' : '19'}/mo
-                    </span>
+                    <AnimatedStrikethroughPrice
+                      text={`$${isYearly ? '12' : '19'}/mo`}
+                      active={pricesRevealed}
+                      cycleKey={billingCycle}
+                      className="text-xs"
+                    />
                     <span className="text-xs text-zinc-400">
                       / month {isYearly ? '(billed $72/yr)' : ''}
                     </span>
@@ -347,7 +369,7 @@ export function PricingModal({ open, onClose, onSelectPlan }: PricingModalProps)
                   });
                   onSelectPlan(billingCycle, 'pro');
                 }}
-                className="studio-cta-sheen relative w-full py-3 px-4 rounded-lg bg-white text-zinc-950 hover:bg-zinc-100 text-xs sm:text-sm font-semibold cursor-pointer shadow-lg transition-colors inline-flex items-center justify-center gap-2"
+                className="studio-cta-sheen studio-cta-sheen-auto relative w-full py-3 px-4 rounded-lg bg-white text-zinc-950 hover:bg-zinc-100 text-xs sm:text-sm font-semibold cursor-pointer shadow-lg transition-colors inline-flex items-center justify-center gap-2"
               >
                 <span>
                   {isYearly ? 'Lock In $6/mo Founding Rate' : 'Lock In $9/mo Founding Rate'}
@@ -375,11 +397,19 @@ export function PricingModal({ open, onClose, onSelectPlan }: PricingModalProps)
                   </div>
                   <div className="flex items-baseline gap-2">
                     <span className="text-3xl font-semibold font-mono-num text-zinc-50">
-                      <AnimatedNumber value={isYearly ? 19 : 29} prefix="$" />
+                      <OdometerPrice
+                        value={isYearly ? 19 : 29}
+                        prefix="$"
+                        active={pricesRevealed}
+                        cycleKey={billingCycle}
+                      />
                     </span>
-                    <span className="text-xs text-zinc-500 line-through font-mono-num">
-                      ${isYearly ? '39' : '59'}/mo
-                    </span>
+                    <AnimatedStrikethroughPrice
+                      text={`$${isYearly ? '39' : '59'}/mo`}
+                      active={pricesRevealed}
+                      cycleKey={billingCycle}
+                      className="text-xs"
+                    />
                     <span className="text-xs text-zinc-400">
                       / month {isYearly ? '(billed $228/yr)' : ''}
                     </span>
@@ -433,9 +463,9 @@ export function PricingModal({ open, onClose, onSelectPlan }: PricingModalProps)
                 onClick={() => {
                   trackEvent('pro_checkout_clicked', {
                     page: '/pricing',
-                    metadata: { source: 'pricing_modal', cycle: 'monthly', plan: 'agency' },
+                    metadata: { source: 'pricing_modal', cycle: billingCycle, plan: 'agency' },
                   });
-                  onSelectPlan('monthly', 'agency');
+                  onSelectPlan(billingCycle, 'agency');
                 }}
                 className="w-full h-10 px-4 rounded-lg bg-[#18181B] border border-zinc-700 hover:border-zinc-500 hover:bg-zinc-800 text-zinc-100 text-xs sm:text-sm font-medium cursor-pointer transition-colors"
               >
