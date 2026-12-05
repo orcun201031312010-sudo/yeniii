@@ -11,6 +11,7 @@ import {
 import { reverseEngineerWinnerWithGemini } from '../gemini';
 import { type AuthedRequest, requireAuth } from '../middleware/auth';
 import { createRateLimiter } from '../middleware/rateLimit';
+import { SsrfValidationError, assertSafeExternalUrl } from '../security/ssrf';
 import { fetchYouTubeClipContext } from '../services/youtubeTimestamps';
 
 export const reverseEngineerRouter = Router();
@@ -77,9 +78,22 @@ reverseEngineerRouter.post(
       campaignRules?: Partial<CampaignRules>;
     };
 
-    const clipUrl = String(body.clipUrl || '').trim();
-    if (!clipUrl) {
+    const rawClipUrl = String(body.clipUrl || '').trim();
+    if (!rawClipUrl) {
       res.status(400).json({ error: 'clipUrl is required.' });
+      return;
+    }
+
+    let clipUrl: string;
+    try {
+      clipUrl = assertSafeExternalUrl(rawClipUrl).toString();
+    } catch (err) {
+      res.status(400).json({
+        error:
+          err instanceof SsrfValidationError
+            ? err.message
+            : 'Enter a valid clip URL from an approved platform.',
+      });
       return;
     }
 

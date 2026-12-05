@@ -1,8 +1,10 @@
 import crypto from 'node:crypto';
 import type {
+  AllowedPlatform,
   BotSessionEntry,
   CampaignRules,
   CookieHealthCheckResult,
+  DiscoveredCatalogCampaign,
   ProvidedMaterial,
   RadarCampaign,
   SystemConfig,
@@ -10,6 +12,7 @@ import type {
 import {
   calculateCampaignOpportunityScore,
   decodeHtmlAndEscapes,
+  extractAllowedPlatforms,
   extractCampaignEconomicsFromHtml,
   extractMaterialsFromHtml,
   inspectCrJwtExpiry,
@@ -870,6 +873,8 @@ interface IsolatedCampaignPayload {
   rulesText?: string;
   hashtags: string[];
   extractedUrls: string[];
+  structuredPlatforms?: unknown[];
+  platformBadgeHints?: string[];
   nextjsPayloadText?: string;
   nextjsEconomics?: NextJsExtractedEconomics;
   nextBuildId?: string;
@@ -1327,6 +1332,35 @@ export function isolateTargetCampaignContent(
     }
   }
 
+  let structuredPlatforms: unknown[] | undefined;
+  if (matchedNode) {
+    const rawPlat =
+      matchedNode.allowedPlatforms ??
+      matchedNode.platforms ??
+      matchedNode.supportedPlatforms ??
+      matchedNode.socialPlatforms ??
+      matchedNode.platform;
+    if (Array.isArray(rawPlat) && rawPlat.length > 0) {
+      structuredPlatforms = rawPlat;
+    } else if (typeof rawPlat === 'string' && rawPlat.trim()) {
+      structuredPlatforms = rawPlat.split(/[,/&]+/).map((s) => s.trim()).filter(Boolean);
+    }
+  }
+
+  const platformBadgeHints: string[] = [];
+  const headerSliceMatch = isolatedHtml.match(/<h1\b[^>]*>[\s\S]{0,1600}/i);
+  const badgeRegion = headerSliceMatch?.[0] || '';
+  if (badgeRegion) {
+    const badgeAttrMatches = badgeRegion.matchAll(
+      /(?:data-platform|aria-label|title)=["']([^"']{2,40})["']/gi
+    );
+    for (const bm of badgeAttrMatches) {
+      if (/(?:tiktok|youtube|shorts|instagram|reels)/i.test(bm[1])) {
+        platformBadgeHints.push(bm[1]);
+      }
+    }
+  }
+
   const parsedDate = parseCampaignStartDate(
     matchedNode ? `${JSON.stringify(matchedNode)}\n${isolatedHtml}` : isolatedHtml
   );
@@ -1337,6 +1371,8 @@ export function isolateTargetCampaignContent(
     rulesText: jsonRulesText,
     hashtags: jsonHashtags,
     extractedUrls,
+    ...(structuredPlatforms ? { structuredPlatforms } : {}),
+    ...(platformBadgeHints.length > 0 ? { platformBadgeHints } : {}),
     nextjsPayloadText,
     nextjsEconomics,
     nextBuildId,
@@ -1728,6 +1764,7 @@ export interface CampaignScrapeResult {
   diagnostics: string[];
   materials: ProvidedMaterial[];
   rules: CampaignRules;
+  allowedPlatforms: AllowedPlatform[];
   subjectEntities: string[];
   searchQueries: string[];
   strictMatchTerms: string[];
@@ -1978,6 +2015,7 @@ export async function testLiveContentRewardsAccess(
         message: `contentrewards.com returned HTTP ${resp.status} — session may be blocked or expired.`,
         checkedAt,
         source,
+        httpStatus: resp.status,
       };
     }
 
@@ -1989,6 +2027,7 @@ export async function testLiveContentRewardsAccess(
           message: 'Redirected to login gate — session cookie has expired.',
           checkedAt,
           source,
+          httpStatus: resp.status,
         };
       }
     }
@@ -2000,6 +2039,7 @@ export async function testLiveContentRewardsAccess(
         message: 'Received login gate HTML — refresh contentrewards.com cookies.',
         checkedAt,
         source,
+        httpStatus: resp.status,
       };
     }
 
@@ -2018,6 +2058,7 @@ export async function testLiveContentRewardsAccess(
       message: `Session healthy via ${activeCandidate.label} (HTTP ${resp.status}).`,
       checkedAt,
       source,
+      httpStatus: resp.status,
     };
   } catch (err) {
     return {
@@ -2854,6 +2895,21 @@ export async function fetchAndParseCampaign(params: {
     materialsLocked = false;
   }
 
+  const allowedPlatforms = extractAllowedPlatforms({
+    structuredPlatforms: isolated.structuredPlatforms,
+    platformBadgeHints: isolated.platformBadgeHints,
+    rulesTexts: [
+      ...rules.contentRules.map((r) => r.text),
+      ...rules.prohibitedContent.map((r) => r.text),
+      isolated.rulesText || '',
+    ],
+    summaryText: validated.finalSummary,
+    docTexts: fetchedDocsForGemini.map((d) => d.text),
+    geminiPlatforms: aiAnalysis.allowedPlatforms,
+  });
+
+  diagnostics.push(`Allowed platforms: ${allowedPlatforms.join(', ')}`);
+
   return {
     normalizedUrl,
     crCampaignId,
@@ -2869,6 +2925,7 @@ export async function fetchAndParseCampaign(params: {
     diagnostics,
     materials,
     rules,
+    allowedPlatforms,
     subjectEntities: aiAnalysis.subjectEntities,
     searchQueries: aiAnalysis.searchQueries,
     strictMatchTerms: aiAnalysis.strictMatchTerms,
@@ -2976,6 +3033,490 @@ export function validateCampaignBriefState(params: {
         .join(' — ');
 
   return { finalSummary };
+}
+
+function inferCategoryTagFromCatalogText(
+  rawCategory: unknown,
+  title: string,
+  summary: string
+): string {
+  if (typeof rawCategory === 'string' && rawCategory.trim()) {
+    const clean = decodeHtmlAndEscapes(rawCategory).replace(/\s+/g, ' ').trim();
+    if (clean.length >= 2 && clean.length <= 40) return clean;
+  }
+  if (Array.isArray(rawCategory) && typeof rawCategory[0] === 'string' && rawCategory[0].trim()) {
+    const clean = decodeHtmlAndEscapes(rawCategory[0]).replace(/\s+/g, ' ').trim();
+    if (clean.length >= 2 && clean.length <= 40) return clean;
+  }
+  const combined = `${title} ${summary}`.toLowerCase();
+  if (/\b(podcast|standup|interview|comedy|roast|netflix|special)\b/.test(combined)) {
+    return 'Podcasts & Comedy';
+  }
+  if (/\b(gta|fortnite|minecraft|roblox|gaming|stream|twitch|esports)\b/.test(combined)) {
+    return 'Gaming';
+  }
+  if (/\b(ugc|app|saas|software|ai\b|tool|mobile|download)\b/.test(combined)) {
+    return 'UGC & Apps';
+  }
+  if (/\b(finance|crypto|trading|business|startup|ecommerce|invest)\b/.test(combined)) {
+    return 'Finance & Business';
+  }
+  if (/\b(nba|nfl|ufc|mma|fitness|gym|sports|athlete)\b/.test(combined)) {
+    return 'Sports & Fitness';
+  }
+  if (/\b(beauty|skincare|fashion|lifestyle|wellness|glow)\b/.test(combined)) {
+    return 'Lifestyle & Beauty';
+  }
+  if (/\b(music|song|album|artist|rapper|concert)\b/.test(combined)) {
+    return 'Music & Entertainment';
+  }
+  return 'Creator Clips';
+}
+
+function collectCatalogCampaignNodes(
+  root: unknown,
+  out: Record<string, unknown>[],
+  depth = 0,
+  seenObjects = new Set<object>()
+): void {
+  if (!root || typeof root !== 'object' || depth > 14 || out.length >= 160) return;
+  if (seenObjects.has(root)) return;
+  seenObjects.add(root);
+
+  if (Array.isArray(root)) {
+    for (const item of root) {
+      collectCatalogCampaignNodes(item, out, depth + 1, seenObjects);
+    }
+    return;
+  }
+
+  const obj = root as Record<string, unknown>;
+  const rawId = obj.slug ?? obj.campaignSlug ?? obj.crCampaignId ?? obj.id ?? obj.campaignId ?? obj.url;
+  const rawTitle = obj.title ?? obj.name ?? obj.campaignTitle;
+
+  const hasValidId =
+    typeof rawId === 'string' &&
+    rawId.trim().length >= 3 &&
+    !/\s/.test(rawId.trim().replace(/^https?:\/\/[^/]+\/c\/campaigns\//i, ''));
+  const hasTitle = typeof rawTitle === 'string' && rawTitle.trim().length >= 3;
+  const hasCampaignMeta =
+    obj.cpm !== undefined ||
+    obj.cpmRate !== undefined ||
+    obj.cpm_rate !== undefined ||
+    obj.cpmCents !== undefined ||
+    obj.ratePer1k !== undefined ||
+    obj.rewardPer1k !== undefined ||
+    obj.budget !== undefined ||
+    obj.totalBudget !== undefined ||
+    obj.budgetRemaining !== undefined ||
+    obj.remainingBudget !== undefined ||
+    obj.remaining_budget !== undefined ||
+    obj.platforms !== undefined ||
+    obj.allowedPlatforms !== undefined ||
+    obj.supportedPlatforms !== undefined ||
+    obj.category !== undefined ||
+    obj.categoryTag !== undefined ||
+    obj.startDate !== undefined ||
+    obj.cutoffDate !== undefined;
+
+  if (hasValidId && hasTitle && hasCampaignMeta) {
+    out.push(obj);
+  }
+
+  for (const val of Object.values(obj)) {
+    if (val && typeof val === 'object') {
+      collectCatalogCampaignNodes(val, out, depth + 1, seenObjects);
+    }
+  }
+}
+
+function normalizeDiscoveredCatalogNode(
+  node: Record<string, unknown>
+): DiscoveredCatalogCampaign | null {
+  const statusStr = String(node.status ?? node.state ?? '').trim().toLowerCase();
+  if (
+    statusStr &&
+    ['ended', 'paused', 'closed', 'completed', 'inactive', 'archived', 'draft', 'rejected'].includes(
+      statusStr
+    )
+  ) {
+    return null;
+  }
+  if (node.isActive === false || node.active === false || node.archived === true) {
+    return null;
+  }
+
+  const rawIdentifier =
+    (typeof node.slug === 'string' && node.slug.trim()) ||
+    (typeof node.campaignSlug === 'string' && node.campaignSlug.trim()) ||
+    (typeof node.crCampaignId === 'string' && node.crCampaignId.trim()) ||
+    (typeof node.url === 'string' &&
+      node.url.match(/\/campaigns\/([a-zA-Z0-9_-]+)/i)?.[1]) ||
+    (typeof node.id === 'string' && node.id.trim()) ||
+    (typeof node.campaignId === 'string' && node.campaignId.trim()) ||
+    '';
+
+  const cleanId = rawIdentifier
+    .replace(/^.*\/campaigns\//i, '')
+    .split(/[?#]/)[0]
+    .replace(/[^a-zA-Z0-9_-]/g, '')
+    .trim();
+
+  if (!cleanId || cleanId.length < 3) return null;
+
+  const rawTitle = String(node.title ?? node.name ?? node.campaignTitle ?? '').trim();
+  const title = decodeHtmlAndEscapes(rawTitle).replace(/\s+/g, ' ').trim();
+  if (!title || isGenericSiteShellCopy(title, cleanId, title)) return null;
+
+  const rawSummary = String(
+    node.summary ?? node.description ?? node.brief ?? node.overview ?? ''
+  )
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const summary =
+    rawSummary && !isGenericSiteShellCopy(rawSummary, cleanId, title)
+      ? decodeHtmlAndEscapes(rawSummary).slice(0, 220)
+      : undefined;
+
+  const econ = extractNodeEconomicsAndDates(node);
+  const cpmRate =
+    typeof econ.economics.cpmRate === 'number' && econ.economics.cpmRate > 0
+      ? Number(econ.economics.cpmRate.toFixed(2))
+      : 0;
+
+  const parsedTotal =
+    parseJsonNumberField(
+      node.totalBudget ?? node.budget ?? node.poolSize ?? node.allocatedBudget
+    ) ?? 0;
+  const remainingBudget =
+    typeof econ.economics.budgetRemaining === 'number'
+      ? Number(Math.max(0, econ.economics.budgetRemaining).toFixed(2))
+      : parsedTotal > 0
+      ? Number(parsedTotal.toFixed(2))
+      : 0;
+  const totalBudget =
+    parsedTotal > 0
+      ? Number(Math.max(parsedTotal, remainingBudget).toFixed(2))
+      : remainingBudget;
+
+  let budgetLeftPct =
+    typeof econ.economics.budgetRemainingPercent === 'number'
+      ? Math.max(0, Math.min(100, Math.round(econ.economics.budgetRemainingPercent)))
+      : totalBudget > 0
+      ? Math.max(0, Math.min(100, Math.round((remainingBudget / totalBudget) * 100)))
+      : 0;
+  if (budgetLeftPct === 0 && remainingBudget > 0 && totalBudget === remainingBudget) {
+    budgetLeftPct = 100;
+  }
+
+  const rawPlatforms =
+    node.allowedPlatforms ??
+    node.platforms ??
+    node.supportedPlatforms ??
+    node.socialPlatforms ??
+    node.platform;
+  const structuredPlatforms = Array.isArray(rawPlatforms)
+    ? rawPlatforms
+    : typeof rawPlatforms === 'string' && rawPlatforms.trim()
+    ? rawPlatforms.split(/[,/&]+/).map((s) => s.trim()).filter(Boolean)
+    : undefined;
+
+  const allowedPlatforms = extractAllowedPlatforms({
+    structuredPlatforms,
+    rulesTexts: [
+      ...flattenRuleValue(node.rules),
+      ...flattenRuleValue(node.requirements),
+    ],
+    summaryText: `${title} ${summary || ''}`,
+  });
+
+  const categoryTag = inferCategoryTagFromCatalogText(
+    node.categoryTag ?? node.category ?? node.niche ?? node.tag ?? node.tags,
+    title,
+    summary || ''
+  );
+
+  const rawTags = [
+    ...(Array.isArray(node.mandatoryHashtags) ? node.mandatoryHashtags : []),
+    ...(Array.isArray(node.hashtags) ? node.hashtags : []),
+    ...(Array.isArray(node.requiredHashtags) ? node.requiredHashtags : []),
+  ].filter((h): h is string => typeof h === 'string');
+  const mandatoryHashtags = sanitizeHashtagList(rawTags).slice(0, 6);
+
+  const combinedCopy = `${title} ${summary || ''} ${flattenRuleValue(node.rules).join(' ')}`;
+  const aiBanned =
+    Boolean(node.aiBanned) ||
+    /\b(?:no\s+(?:generative\s+)?ai|ai\s+banned|original\s+(?:creator\s+)?footage\s+only)\b/i.test(
+      combinedCopy
+    );
+
+  const startDateCutoff =
+    parseIsoDateField(
+      node.startDateCutoff ??
+        node.cutoffDate ??
+        node.startDate ??
+        node.launchedAt ??
+        node.startsAt
+    ) || econ.startDate;
+
+  return {
+    id: cleanId,
+    title,
+    url: `https://contentrewards.com/c/campaigns/${cleanId}`,
+    cpmRate,
+    remainingBudget,
+    totalBudget,
+    budgetLeftPct,
+    allowedPlatforms,
+    categoryTag,
+    ...(startDateCutoff ? { startDateCutoff } : {}),
+    ...(summary ? { summary } : {}),
+    ...(aiBanned ? { aiBanned } : {}),
+    ...(mandatoryHashtags.length > 0 ? { mandatoryHashtags } : {}),
+    source: 'live',
+  };
+}
+
+export function extractDiscoveredCatalogFromHtml(
+  html: string,
+  extraJsonPayloads: unknown[] = []
+): DiscoveredCatalogCampaign[] {
+  const byId = new Map<string, DiscoveredCatalogCampaign>();
+  const addItem = (item: DiscoveredCatalogCampaign | null) => {
+    if (!item) return;
+    const key = normalizeCampaignSlug(item.id);
+    if (!key) return;
+    const existing = byId.get(key);
+    if (!existing) {
+      byId.set(key, item);
+      return;
+    }
+    byId.set(key, {
+      ...existing,
+      ...item,
+      cpmRate: item.cpmRate > 0 ? item.cpmRate : existing.cpmRate,
+      remainingBudget:
+        item.remainingBudget > 0 ? item.remainingBudget : existing.remainingBudget,
+      totalBudget: item.totalBudget > 0 ? item.totalBudget : existing.totalBudget,
+      budgetLeftPct:
+        item.budgetLeftPct > 0 ? item.budgetLeftPct : existing.budgetLeftPct,
+      startDateCutoff: item.startDateCutoff || existing.startDateCutoff,
+      summary: item.summary || existing.summary,
+    });
+  };
+
+  // 1. Parse structured payloads from __NEXT_DATA__, application/json, and RSC self.__next_f.push chunks
+  const candidateNodes: Record<string, unknown>[] = [];
+  for (const payload of extraJsonPayloads) {
+    collectCatalogCampaignNodes(payload, candidateNodes);
+  }
+
+  const trimmedHtml = (html || '').trim();
+  if (trimmedHtml.startsWith('{') || trimmedHtml.startsWith('[')) {
+    try {
+      const directJson = JSON.parse(trimmedHtml) as unknown;
+      collectCatalogCampaignNodes(directJson, candidateNodes);
+    } catch {
+      // Ignore invalid raw JSON
+    }
+  }
+
+  const chunks = extractRscFlightChunks(html || '');
+  for (const chunk of chunks) {
+    for (const obj of extractBalancedJsonSnippets(chunk)) {
+      collectCatalogCampaignNodes(obj, candidateNodes);
+    }
+    // Also inspect top-level JSON arrays inside RSC flight strings (e.g. [{"id":...}])
+    const arrMatch = chunk.match(/\[\s*\{[\s\S]{10,200000}\}\s*\]/);
+    if (arrMatch?.[0]) {
+      try {
+        const parsedArr = JSON.parse(arrMatch[0]) as unknown;
+        collectCatalogCampaignNodes(parsedArr, candidateNodes);
+      } catch {
+        // Ignore partial arrays
+      }
+    }
+  }
+
+  for (const node of candidateNodes) {
+    addItem(normalizeDiscoveredCatalogNode(node));
+  }
+
+  // 2. Fallback HTML card parsing around /c/campaigns/<id> anchors if JSON yielded nothing
+  if (byId.size === 0 && html) {
+    const ids = Array.from(
+      new Set(
+        Array.from(html.matchAll(/\/c\/campaigns\/([a-zA-Z0-9_-]{4,64})/g)).map(
+          (m) => m[1]
+        )
+      )
+    ).slice(0, 30);
+
+    for (const id of ids) {
+      const idx = html.indexOf(id);
+      const windowHtml =
+        idx >= 0
+          ? html.slice(Math.max(0, idx - 650), Math.min(html.length, idx + 1400))
+          : '';
+      const snippetText = stripHtmlToText(windowHtml).replace(/\s+/g, ' ').trim();
+      const economics = extractCampaignEconomicsFromHtml(windowHtml);
+      const headingMatch = windowHtml.match(
+        /<(?:h2|h3|h4|span|p)[^>]*class="[^"]*(?:font-semibold|font-bold|title)[^"]*"[^>]*>([^<]{4,90})</i
+      );
+      const rawTitle = headingMatch?.[1]
+        ? decodeHtmlAndEscapes(headingMatch[1]).replace(/\s+/g, ' ').trim()
+        : '';
+      const title =
+        rawTitle && !isGenericSiteShellCopy(rawTitle, id, rawTitle)
+          ? rawTitle
+          : `Content Rewards Campaign (${id.slice(0, 8)})`;
+      const allowedPlatforms = extractAllowedPlatforms({
+        rulesTexts: [snippetText],
+        summaryText: `${title} ${snippetText}`,
+      });
+      const parsedDate = parseCampaignStartDate(windowHtml);
+      const totalMatch = snippetText.match(/(?:total|pool|of)\s*\$([\d,]+(?:\.\d{1,2})?)/i);
+      const parsedTotal = totalMatch?.[1]
+        ? Number(totalMatch[1].replace(/,/g, ''))
+        : 0;
+      const remainingBudget = economics.budgetRemaining || 0;
+      const totalBudget =
+        Number.isFinite(parsedTotal) && parsedTotal > 0
+          ? Math.max(parsedTotal, remainingBudget)
+          : remainingBudget;
+      const budgetLeftPct =
+        economics.budgetRemainingPercent > 0
+          ? economics.budgetRemainingPercent
+          : totalBudget > 0
+          ? Math.round((remainingBudget / totalBudget) * 100)
+          : 0;
+
+      addItem({
+        id,
+        title,
+        url: `https://contentrewards.com/c/campaigns/${id}`,
+        cpmRate: economics.cpmRate || 0,
+        remainingBudget,
+        totalBudget,
+        budgetLeftPct,
+        allowedPlatforms,
+        categoryTag: inferCategoryTagFromCatalogText(undefined, title, snippetText),
+        ...(parsedDate.startDate ? { startDateCutoff: parsedDate.startDate } : {}),
+        ...(snippetText ? { summary: snippetText.slice(0, 200) } : {}),
+        aiBanned: /no\s+(?:generative\s+)?ai|original\s+(?:creator\s+)?footage/i.test(
+          snippetText
+        ),
+        mandatoryHashtags: sanitizeHashtagList(
+          snippetText.match(/(?:^|[\s(])(#[A-Za-z][A-Za-z0-9_]{1,32})\b/g) || []
+        ).slice(0, 5),
+        source: 'live',
+      });
+    }
+  }
+
+  return Array.from(byId.values()).slice(0, 48);
+}
+
+export interface LiveCatalogDiscoveryResult {
+  campaigns: DiscoveredCatalogCampaign[];
+  cookieNeedsRefresh: boolean;
+  httpStatus?: number;
+  error?: string;
+}
+
+export async function discoverLiveContentRewardsCatalog(
+  systemConfig: SystemConfig,
+  options: {
+    fetchImpl?: typeof fetch;
+  } = {}
+): Promise<LiveCatalogDiscoveryResult> {
+  const fetchFn = options.fetchImpl ?? fetch;
+  const { bots } = collectBotCandidates(systemConfig);
+  const candidateBot =
+    bots.find((b) => b.id === 'env_contentrewards_cookie' && b.status === 'active') ||
+    bots.find((b) => b.status === 'active') ||
+    bots[0];
+
+  if (!candidateBot?.cookieHeader) {
+    return {
+      campaigns: [],
+      cookieNeedsRefresh: true,
+      error: 'No active CONTENTREWARDS_COOKIE configured.',
+    };
+  }
+
+  try {
+    const resp = await fetchFn('https://contentrewards.com/c/campaigns', {
+      method: 'GET',
+      headers: buildDesktopHeaders(candidateBot.cookieHeader),
+      redirect: 'follow',
+      signal: AbortSignal.timeout(12000),
+    });
+
+    if (resp.status === 401 || resp.status === 403) {
+      return {
+        campaigns: [],
+        cookieNeedsRefresh: true,
+        httpStatus: resp.status,
+        error: `contentrewards.com returned HTTP ${resp.status}.`,
+      };
+    }
+
+    const html = await resp.text();
+    const isAuthRedirect = isLoginOrAuthUrl(resp.url);
+    const isDomGate = isLoginGateHtml(html);
+
+    if (isAuthRedirect || isDomGate) {
+      return {
+        campaigns: [],
+        cookieNeedsRefresh: true,
+        httpStatus: resp.status,
+        error: 'Session redirected to login gate on contentrewards.com.',
+      };
+    }
+
+    if (!resp.ok) {
+      return {
+        campaigns: [],
+        cookieNeedsRefresh: false,
+        httpStatus: resp.status,
+        error: `contentrewards.com returned HTTP ${resp.status}.`,
+      };
+    }
+
+    await applyResponseCookieRotation({
+      botId: candidateBot.id,
+      currentCookieHeader: candidateBot.cookieHeader,
+      sourceFingerprints: candidateBot.sourceFingerprint
+        ? [candidateBot.sourceFingerprint]
+        : [],
+      headers: resp.headers,
+      isAuthFailureOrRedirect: false,
+    });
+
+    const campaigns = extractDiscoveredCatalogFromHtml(html);
+    if (campaigns.length === 0) {
+      return {
+        campaigns: [],
+        cookieNeedsRefresh: candidateBot.status !== 'active',
+        httpStatus: resp.status,
+        error: 'No active campaigns extracted from contentrewards.com catalog.',
+      };
+    }
+
+    return {
+      campaigns,
+      cookieNeedsRefresh: false,
+      httpStatus: resp.status,
+    };
+  } catch (err) {
+    return {
+      campaigns: [],
+      cookieNeedsRefresh: candidateBot.status !== 'active',
+      error: err instanceof Error ? err.message : 'Unable to reach contentrewards.com.',
+    };
+  }
 }
 
 export async function discoverPublicContentRewardsCampaigns(

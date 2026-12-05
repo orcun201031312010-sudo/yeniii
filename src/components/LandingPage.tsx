@@ -21,9 +21,7 @@ import {
   RotateCcw,
   Scissors,
   Search,
-  Send,
   ShieldCheck,
-  Sparkles,
   Star,
   UserCheck,
   Users,
@@ -31,7 +29,8 @@ import {
 } from 'lucide-react';
 import type { PublicAuditFeedItem, PublicUser, PublicVerifiedReview } from '../../shared/types';
 import { api } from '../lib/api';
-import { playCopyTick, playScanComplete } from '../utils/studioSound';
+import { playCopyTick } from '../utils/studioSound';
+import { trackEvent } from '../utils/telemetry';
 import { ClipfyLogo, SliceMascot3D, type SliceMascotMood } from './BrandMark';
 import { PricingModal } from './PricingModal';
 import { CheckoutModal } from './CheckoutModal';
@@ -475,14 +474,32 @@ function maskPreviewHandle(raw?: string | null): string {
   return `${first}****`;
 }
 
-function stripLandingEmojis(text: string): string {
-  return text
-    .replace(
-      /([\u2700-\u27BF]|[\uE000-\uF8FF]|\uD83C[\uDC00-\uDFFF]|\uD83D[\uDC00-\uDFFF]|[\u2011-\u26FF]|\uD83E[\uDD10-\uDDFF])/g,
-      ''
-    )
-    .replace(/\s{2,}/g, ' ')
-    .trim();
+const COMPANION_PREVIEW_INSIGHTS = [
+  {
+    label: 'Brief Intelligence',
+    text: 'Paste any Content Rewards link — SLICE extracts hidden Google Doc bio rules in 3 seconds.',
+  },
+  {
+    label: 'Rejection Shield',
+    text: 'Rejection Shield verifies mandatory @mentions and #hashtags before you submit.',
+  },
+  {
+    label: 'Winner X-Ray',
+    text: 'Top 5 Winner X-Ray reverse-engineers the exact hook structure of #1 viral clips.',
+  },
+  {
+    label: 'Sprint Calibration',
+    text: 'Set your monthly payout target in 45 seconds — SLICE calibrates your daily view velocity.',
+  },
+] as const;
+
+interface QuickTryCompanionPreview {
+  slug: string;
+  title: string;
+  cpmRate: number;
+  budgetRemaining: string;
+  budgetPercent: number;
+  rulesCount: number;
 }
 
 export function LandingPage({
@@ -495,102 +512,22 @@ export function LandingPage({
   onUserProUpgraded,
 }: LandingPageProps) {
   const [heroUrl, setHeroUrl] = useState(initialHeroUrl);
-  const [heroSliceMood, setHeroSliceMood] = useState<SliceMascotMood>('idle');
-  const [heroSliceSpeech, setHeroSliceSpeech] = useState(
-    'Ready to audit Content Rewards rules, CPM rates, and Top 5 matching clips...'
-  );
   const [heroError, setHeroError] = useState<string | null>(null);
+  const [companionInsightIdx, setCompanionInsightIdx] = useState<number>(0);
+  const [quickTryCompanionPreview, setQuickTryCompanionPreview] =
+    useState<QuickTryCompanionPreview | null>(null);
 
-  // Interactive "Ask SLICE Live" Co-Pilot state
-  const [sliceHeroMood, setSliceHeroMood] = useState<SliceMascotMood>('idle');
-  const [sliceHeroSpeech, setSliceHeroSpeech] = useState<string>(
-    'Ask me any question about Content Rewards rules, viral hooks, or calculating your target CPM earnings.'
-  );
-  const [sliceHeroInput, setSliceHeroInput] = useState<string>('');
-  const [sliceHeroLoading, setSliceHeroLoading] = useState<boolean>(false);
-  const [sliceHeroCount, setSliceHeroCount] = useState<number>(() => {
-    if (typeof window === 'undefined') return 0;
-    try {
-      const stored = window.sessionStorage.getItem('clipfy_landing_slice_demo_count');
-      return stored ? Math.min(2, Math.max(0, parseInt(stored, 10) || 0)) : 0;
-    } catch {
-      return 0;
-    }
-  });
-  const [sliceHeroQuotaReached, setSliceHeroQuotaReached] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    try {
-      const stored = window.sessionStorage.getItem('clipfy_landing_slice_demo_count');
-      return (stored ? parseInt(stored, 10) || 0 : 0) >= 2;
-    } catch {
-      return false;
-    }
-  });
-  const [sliceHeroSuggestedAction, setSliceHeroSuggestedAction] = useState<{
-    label: string;
-    targetTab: string;
-  } | null>(null);
+  useEffect(() => {
+    trackEvent('landing_view', { page: '/' });
+  }, []);
 
-  const handleAskSliceHero = async (question: string) => {
-    const text = question.trim();
-    if (!text || sliceHeroLoading || sliceHeroQuotaReached) return;
-
-    playCopyTick();
-    setSliceHeroLoading(true);
-    setSliceHeroMood('thinking');
-    setSliceHeroSpeech('Processing studio intelligence...');
-
-    try {
-      const res = await api.sliceChat({
-        message: text,
-      });
-
-      if (res.ok) {
-        const cleanReply = stripLandingEmojis(res.reply);
-        setSliceHeroSpeech(cleanReply);
-        setSliceHeroMood(res.mood || 'verified');
-        setSliceHeroSuggestedAction(res.suggestedAction || null);
-        playScanComplete();
-
-        const newCount = sliceHeroCount + 1;
-        setSliceHeroCount(newCount);
-        try {
-          window.sessionStorage.setItem('clipfy_landing_slice_demo_count', String(newCount));
-        } catch {
-          // ignore session errors
-        }
-        if (newCount >= 2 || res.remainingDailyMessages === 0) {
-          setSliceHeroQuotaReached(true);
-        }
-      } else {
-        setSliceHeroSpeech(stripLandingEmojis(res.reply || res.error || 'Failed to query SLICE.'));
-        setSliceHeroMood(res.mood || 'alert');
-        if (res.quotaExceeded) {
-          setSliceHeroQuotaReached(true);
-        }
-        if (res.suggestedAction) {
-          setSliceHeroSuggestedAction(res.suggestedAction);
-        }
-      }
-    } catch (err) {
-      setSliceHeroSpeech(
-        err instanceof Error
-          ? stripLandingEmojis(err.message)
-          : 'Unable to connect to SLICE studio intelligence.'
-      );
-      setSliceHeroMood('alert');
-    } finally {
-      setSliceHeroLoading(false);
-    }
-  };
-
-  const handleCustomHeroSliceSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!sliceHeroInput.trim()) return;
-    const q = sliceHeroInput.trim();
-    setSliceHeroInput('');
-    void handleAskSliceHero(q);
-  };
+  useEffect(() => {
+    if (user?.id || quickTryCompanionPreview) return;
+    const interval = window.setInterval(() => {
+      setCompanionInsightIdx((prev) => (prev + 1) % COMPANION_PREVIEW_INSIGHTS.length);
+    }, 4500);
+    return () => window.clearInterval(interval);
+  }, [user?.id, quickTryCompanionPreview]);
   const [pricingOpen, setPricingOpen] = useState(false);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [checkoutCycle, setCheckoutCycle] = useState<'monthly' | 'yearly'>('monthly');
@@ -902,17 +839,43 @@ export function LandingPage({
   }
 
   function handleQuickTryChip(item: PublicAuditFeedItem) {
+    playCopyTick();
+    trackEvent('quick_try_clicked', {
+      page: '/',
+      metadata: {
+        slug: item.campaignSlug,
+        title: item.campaignTitle,
+      },
+    });
     const targetUrl = item.campaignUrl;
+    const detail = getShowcaseDetailForItem(item);
     setHeroUrl(targetUrl);
     setHeroError(null);
+    setQuickTryCompanionPreview({
+      slug: item.campaignSlug,
+      title: item.campaignTitle,
+      cpmRate: item.cpmRate,
+      budgetRemaining: detail.budgetRemaining,
+      budgetPercent: detail.budgetPercent,
+      rulesCount: item.rulesCount,
+    });
+    setHighlightAnalyze(true);
+    if (highlightTimerRef.current) {
+      window.clearTimeout(highlightTimerRef.current);
+    }
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightAnalyze(false);
+    }, 2000);
     if (user?.id) {
       onAnalyzeFromHero(targetUrl);
-    } else {
-      onOpenAuth('register', targetUrl);
     }
   }
 
   function openCheckout(cycle: 'monthly' | 'yearly', plan: 'pro' | 'agency') {
+    trackEvent('pro_checkout_clicked', {
+      page: '/',
+      metadata: { source: 'landing', cycle, plan },
+    });
     if (!user?.id) {
       onOpenAuth('register');
       return;
@@ -924,6 +887,38 @@ export function LandingPage({
 
   const isAgencyOwner = user?.ownPlanTier === 'agency' || user?.planTier === 'agency';
   const isPro = user?.planTier === 'pro' || isAgencyOwner;
+
+  const loggedInDisplayName =
+    user?.name?.trim() ||
+    user?.handle?.trim() ||
+    user?.email?.split('@')[0]?.trim() ||
+    'Creator';
+
+  const loggedInPlanLabel = isAgencyOwner ? 'Agency' : isPro ? 'Pro' : 'Starter';
+
+  const loggedInGoalLabel = useMemo(() => {
+    const profileGoal = user?.onboardingProfile?.monthlyGoal?.trim();
+    if (profileGoal) return profileGoal;
+    if (typeof user?.monthlyGoalUsd === 'number' && user.monthlyGoalUsd > 0) {
+      return `$${user.monthlyGoalUsd.toLocaleString('en-US')}/mo`;
+    }
+    if (typeof window !== 'undefined' && user?.id) {
+      try {
+        const raw = window.localStorage.getItem('clipfy_onboarding_profile');
+        if (raw) {
+          const parsed = JSON.parse(raw) as { monthlyGoal?: string };
+          if (parsed?.monthlyGoal?.trim()) return parsed.monthlyGoal.trim();
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    }
+    return '';
+  }, [user]);
+
+  const loggedInCompanionLine = loggedInGoalLabel
+    ? `Your ${loggedInPlanLabel} studio and ${loggedInGoalLabel} pipeline are active — jump back into your workspace.`
+    : `Your ${loggedInPlanLabel} studio pipeline is active — jump back into your workspace.`;
 
   const publicPreviewName =
     (user?.handle || '').trim() ||
@@ -1267,20 +1262,133 @@ export function LandingPage({
             {quickTryChips.length > 0 && (
               <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
                 <span className="text-xs text-zinc-500">Try a live brief:</span>
-                {quickTryChips.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => handleQuickTryChip(item)}
-                    className="bg-[#111113] border border-zinc-800 hover:border-zinc-600 rounded-full px-3 py-1.5 text-xs text-zinc-300 hover:text-zinc-100 inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    <span className="max-w-[175px] truncate">{item.campaignTitle}</span>
-                    <span className="font-mono-num font-medium text-emerald-400">
-                      ${item.cpmRate.toFixed(2)} CPM
+                {quickTryChips.map((item) => {
+                  const isPreviewSelected =
+                    quickTryCompanionPreview?.slug === item.campaignSlug;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => handleQuickTryChip(item)}
+                      className={`bg-[#111113] border rounded-full px-3 py-1.5 text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                        isPreviewSelected
+                          ? 'border-emerald-500/60 text-zinc-100'
+                          : 'border-zinc-800 hover:border-zinc-600 text-zinc-300 hover:text-zinc-100'
+                      }`}
+                    >
+                      <span className="max-w-[175px] truncate">{item.campaignTitle}</span>
+                      <span className="font-mono-num font-medium text-emerald-400">
+                        ${item.cpmRate.toFixed(2)} CPM
+                      </span>
+                      <ArrowUpRight className="w-3 h-3 text-zinc-400 shrink-0" strokeWidth={1.75} />
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Compact Single-Row SLICE Studio Companion Bar */}
+          <div
+            aria-label="SLICE Studio Companion"
+            className="max-w-2xl mx-auto mt-5 bg-[#111113]/90 border border-zinc-800 rounded-2xl px-4 py-3 flex items-center justify-between gap-4 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)] text-left"
+          >
+            <div className="shrink-0">
+              <SliceMascot3D
+                size="sm"
+                mood={
+                  user?.id
+                    ? 'verified'
+                    : quickTryCompanionPreview
+                    ? 'scanning'
+                    : 'idle'
+                }
+                hideSpeechBubble={true}
+                interactive={true}
+              />
+            </div>
+
+            {user?.id ? (
+              <div className="flex-1 min-w-0 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 text-[11px] font-mono uppercase tracking-wider text-emerald-400 font-semibold">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+                    <span className="truncate">Welcome back, {loggedInDisplayName}</span>
+                  </div>
+                  <p className="text-xs text-zinc-300 truncate mt-0.5">
+                    {loggedInCompanionLine}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    playCopyTick();
+                    onEnterWorkspace();
+                  }}
+                  className="h-8 px-3 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-xs font-medium text-emerald-300 hover:text-emerald-200 inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <span>Open Studio</span>
+                  <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.75} />
+                </button>
+              </div>
+            ) : (
+              <div className="flex-1 min-w-0 flex items-center justify-between gap-3">
+                <div
+                  key={
+                    quickTryCompanionPreview
+                      ? `brief-${quickTryCompanionPreview.slug}`
+                      : `insight-${companionInsightIdx}`
+                  }
+                  className="min-w-0 flex-1 animate-studio-enter"
+                >
+                  <div className="flex items-center gap-2 text-[11px] font-mono uppercase tracking-wider text-emerald-400 font-semibold">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+                    <span className="truncate">
+                      {quickTryCompanionPreview
+                        ? `SLICE Brief Preview · ${quickTryCompanionPreview.title}`
+                        : `SLICE · ${COMPANION_PREVIEW_INSIGHTS[companionInsightIdx].label}`}
                     </span>
-                    <ArrowUpRight className="w-3 h-3 text-zinc-400 shrink-0" strokeWidth={1.75} />
-                  </button>
-                ))}
+                  </div>
+                  <p className="text-xs text-zinc-300 leading-snug mt-0.5 line-clamp-2 sm:line-clamp-1">
+                    {quickTryCompanionPreview
+                      ? `$${quickTryCompanionPreview.cpmRate.toLocaleString('en-US', {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
+                        })} CPM · ${quickTryCompanionPreview.budgetRemaining} (${quickTryCompanionPreview.budgetPercent}%) budget remaining · ${quickTryCompanionPreview.rulesCount} brief rules ready to audit.`
+                      : COMPANION_PREVIEW_INSIGHTS[companionInsightIdx].text}
+                  </p>
+                </div>
+
+                <div
+                  className="flex items-center gap-1.5 shrink-0"
+                  role="tablist"
+                  aria-label="SLICE preview insights"
+                >
+                  {COMPANION_PREVIEW_INSIGHTS.map((insight, idx) => {
+                    const isActive =
+                      !quickTryCompanionPreview && companionInsightIdx === idx;
+                    return (
+                      <button
+                        key={insight.label}
+                        type="button"
+                        role="tab"
+                        aria-selected={isActive}
+                        aria-label={`Show insight ${idx + 1}: ${insight.label}`}
+                        onClick={() => {
+                          playCopyTick();
+                          setQuickTryCompanionPreview(null);
+                          setCompanionInsightIdx(idx);
+                        }}
+                        className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                          isActive
+                            ? 'w-4 bg-emerald-400'
+                            : 'w-1.5 bg-zinc-700 hover:bg-zinc-500'
+                        }`}
+                      />
+                    );
+                  })}
+                </div>
               </div>
             )}
           </div>
@@ -1288,146 +1396,6 @@ export function LandingPage({
 
         {/* 2. Endless Live Audit Stream Showcase Window */}
         <section id="preview" aria-label="Interactive Workspace Preview" className="mt-10 max-w-5xl mx-auto">
-          {/* Ask SLICE Live Interactive Card */}
-          <div className="mb-6 rounded-xl bg-[#111113] border border-zinc-800 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06),0_24px_60px_rgba(0,0,0,0.5)] p-4 sm:p-5 transition-all">
-            {/* Header: 3D Mascot + Eyebrow + Live Indicator */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3.5 border-b border-zinc-800/80">
-              <div className="flex items-center gap-3">
-                <SliceMascot3D
-                  size="sm"
-                  mood={sliceHeroLoading ? 'thinking' : sliceHeroMood}
-                  speechText={sliceHeroSpeech}
-                />
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-[11px] font-mono uppercase tracking-wider text-emerald-400 font-semibold">
-                      Ask SLICE Live
-                    </span>
-                    <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-emerald-500/10 text-emerald-300 border border-emerald-500/20">
-                      Co-Pilot v1.0
-                    </span>
-                  </div>
-                  <p className="text-xs text-zinc-400 mt-0.5">
-                    Live studio intelligence for Content Rewards rules, CPM payouts, and hook blueprints
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2 self-start sm:self-center">
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#09090B] border border-zinc-800 text-[11px] font-mono text-zinc-400">
-                  <span
-                    className={`w-1.5 h-1.5 rounded-full ${
-                      sliceHeroQuotaReached ? 'bg-amber-400' : 'bg-emerald-400 animate-pulse'
-                    }`}
-                  />
-                  <span>
-                    {sliceHeroQuotaReached
-                      ? 'Demo Limit (2/2 Used)'
-                      : `${2 - sliceHeroCount}/2 Demo Questions Left`}
-                  </span>
-                </span>
-              </div>
-            </div>
-
-            {/* SLICE Speech / Reply Display */}
-            <div className="my-3.5 p-3 rounded-lg bg-[#09090B]/90 border border-zinc-800/80 text-xs sm:text-sm">
-              <div className="flex items-start gap-2.5">
-                <div className="w-5 h-5 rounded-md bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center shrink-0 mt-0.5">
-                  <Sparkles className="w-3 h-3 text-emerald-400" />
-                </div>
-                <div className="flex-1 space-y-1.5 min-w-0">
-                  <div className="text-[11px] font-mono text-zinc-400 uppercase tracking-wider">
-                    {sliceHeroLoading ? 'Analyzing campaign intelligence...' : 'SLICE Co-Pilot Reply'}
-                  </div>
-                  <p className="leading-relaxed text-zinc-200 whitespace-pre-line text-xs sm:text-sm">
-                    {sliceHeroSpeech}
-                  </p>
-                  {sliceHeroSuggestedAction && (
-                    <div className="pt-1.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          playCopyTick();
-                          onOpenAuth('register');
-                        }}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-xs font-medium text-emerald-300 transition-colors cursor-pointer"
-                      >
-                        <span>{sliceHeroSuggestedAction.label}</span>
-                        <ArrowRight className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* Quick Demo Question Chips & Interactive Input Form */}
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[11px] font-mono text-zinc-500">Try a demo question:</span>
-                <button
-                  type="button"
-                  disabled={sliceHeroLoading || sliceHeroQuotaReached}
-                  onClick={() => handleAskSliceHero('How much can I make at $2.50 CPM?')}
-                  className="px-2.5 py-1 rounded-md bg-[#09090B] hover:bg-zinc-800 border border-zinc-800 hover:border-zinc-700 text-xs text-zinc-300 hover:text-zinc-100 transition-colors disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <span>"How much can I make at $2.50 CPM?"</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={sliceHeroLoading || sliceHeroQuotaReached}
-                  onClick={() => handleAskSliceHero('How does Rejection Shield stop denials?')}
-                  className="px-2.5 py-1 rounded-md bg-[#09090B] hover:bg-zinc-800 border border-zinc-800 hover:border-zinc-700 text-xs text-zinc-300 hover:text-zinc-100 transition-colors disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <span>"How does Rejection Shield stop denials?"</span>
-                </button>
-              </div>
-
-              {/* Input Form or Quota Banner */}
-              {sliceHeroQuotaReached ? (
-                <div className="p-3 rounded-lg bg-emerald-950/20 border border-emerald-500/30 flex flex-col sm:flex-row items-center justify-between gap-3">
-                  <div className="text-xs text-zinc-300">
-                    <span className="font-semibold text-emerald-400">Demo preview complete.</span> Unlock unlimited personalized SLICE co-pilot coaching with your custom monthly earnings goal.
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playCopyTick();
-                      onOpenAuth('register');
-                    }}
-                    className="h-8 px-4 rounded-md bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-medium text-xs inline-flex items-center gap-1.5 transition-colors shrink-0 shadow-sm cursor-pointer"
-                  >
-                    <span>Start Free Calibration</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              ) : (
-                <form onSubmit={handleCustomHeroSliceSubmit} className="flex gap-2">
-                  <input
-                    type="text"
-                    value={sliceHeroInput}
-                    onChange={(e) => setSliceHeroInput(e.target.value)}
-                    placeholder="Ask SLICE anything about CPM rates, rules, or clipping strategies..."
-                    disabled={sliceHeroLoading}
-                    className="flex-1 h-9 px-3 rounded-md bg-[#09090B] border border-zinc-800 focus:border-emerald-500/50 text-xs text-zinc-200 placeholder:text-zinc-500 focus:outline-none transition-colors"
-                  />
-                  <button
-                    type="submit"
-                    disabled={sliceHeroLoading || !sliceHeroInput.trim()}
-                    className="h-9 px-3.5 rounded-md bg-zinc-100 hover:bg-white text-zinc-950 font-medium text-xs inline-flex items-center gap-1.5 transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer shrink-0"
-                  >
-                    {sliceHeroLoading ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Send className="w-3.5 h-3.5" />
-                    )}
-                    <span className="hidden sm:inline">Ask</span>
-                  </button>
-                </form>
-              )}
-            </div>
-          </div>
-
           <div className="relative rounded-xl bg-[#111113] border border-zinc-800/90 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06),0_32px_90px_rgba(0,0,0,0.65)] overflow-hidden">
             {/* Synchronized 5.5s Progress Bar */}
             <div className="absolute top-0 inset-x-0 h-0.5 bg-zinc-800 z-20 overflow-hidden">

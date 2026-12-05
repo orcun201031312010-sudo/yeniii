@@ -1,5 +1,6 @@
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import type {
+  AllowedPlatform,
   BioUrlEntry,
   Campaign,
   CampaignRules,
@@ -27,6 +28,7 @@ import {
   getRejectionShieldPlatformSpec,
   isSourceFootageAssetUrl,
   isStandaloneSourceLabelNoise,
+  normalizeAllowedPlatforms,
   sanitizeHashtagList,
   selectApplicablePhrases,
   selectPrimaryRequiredBioUrl,
@@ -99,6 +101,7 @@ export interface RawGeminiCampaignSchemaOutput {
   campaignTitle: string;
   startDate: string;
   cpmRate: string;
+  allowedPlatforms?: string[];
   subjectEntities: string[];
   searchQueries: string[];
   strictMatchTerms: string[];
@@ -115,6 +118,7 @@ export interface NormalizedGeminiCampaignAnalysis {
   startDate?: string;
   cpmRateText: string;
   cpmRateNumber?: number;
+  allowedPlatforms: AllowedPlatform[];
   subjectEntities: string[];
   searchQueries: string[];
   strictMatchTerms: string[];
@@ -359,12 +363,15 @@ export function normalizeGeminiCampaignAnalysis(
     sourceAssetMaterials.push(classified);
   }
 
+  const allowedPlatforms = normalizeAllowedPlatforms(raw.allowedPlatforms);
+
   return {
     campaignTitle,
     startDate,
     cpmRateText:
       cpmRateText || (cpmRateNumber ? `$${cpmRateNumber.toFixed(2)} / 1K views` : ''),
     cpmRateNumber,
+    allowedPlatforms,
     subjectEntities,
     searchQueries,
     strictMatchTerms,
@@ -445,7 +452,8 @@ CRITICAL RULES:
 9. accountMentionsAndLinks: All required @handles and required bio URLs (https://...).
 10. cleanRules: Deduplicated, human-readable rule bullets with UI/navigation noise like "Google Doc", "Notion", "Campaign page", and "See video" stripped.
 11. prohibited: Clear restriction and ban bullets (AI video bans, re-upload bans, restricted topics, etc.).
-12. sourceAssets: Extracted Google Drive (drive.google.com), Dropbox (dropbox.com), MEGA (mega.nz), and raw YouTube footage URLs (youtube.com/watch or youtu.be) from the page, linked docs, and EXTRACTED_HYPERLINKS_FROM_PAGE_AND_DOCS.`;
+12. sourceAssets: Extracted Google Drive (drive.google.com), Dropbox (dropbox.com), MEGA (mega.nz), and raw YouTube footage URLs (youtube.com/watch or youtu.be) from the page, linked docs, and EXTRACTED_HYPERLINKS_FROM_PAGE_AND_DOCS.
+13. allowedPlatforms: Return an array containing ONLY values from ["tiktok", "youtube", "instagram"]. If the campaign or linked Google Doc explicitly restricts accepted platforms (e.g., "YouTube Shorts & Instagram Reels only", "TikTok only", "No TikTok"), return only the permitted platforms. If no platform restriction is stated, return all three: ["tiktok", "youtube", "instagram"].`;
 
   try {
     const response = await callWithRetry(() =>
@@ -461,6 +469,10 @@ CRITICAL RULES:
               campaignTitle: { type: Type.STRING },
               startDate: { type: Type.STRING },
               cpmRate: { type: Type.STRING },
+              allowedPlatforms: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
               subjectEntities: {
                 type: Type.ARRAY,
                 items: { type: Type.STRING },
@@ -502,6 +514,7 @@ CRITICAL RULES:
               'campaignTitle',
               'startDate',
               'cpmRate',
+              'allowedPlatforms',
               'subjectEntities',
               'searchQueries',
               'strictMatchTerms',
@@ -526,6 +539,225 @@ CRITICAL RULES:
       fallbackStartDate: params.fallbackStartDate,
       rawUrlsInPageAndDocs: allUrls,
     });
+  } catch (err) {
+    throw new Error(formatGeminiError(err));
+  }
+}
+
+export interface NormalizedRawBriefAnalysis extends NormalizedGeminiCampaignAnalysis {
+  summary: string;
+  budgetRemaining?: number;
+  budgetRemainingPercent?: number;
+  maxPayoutPerClip?: number;
+  modelUsed: string;
+}
+
+interface RawGeminiExtendedSchemaOutput extends RawGeminiCampaignSchemaOutput {
+  summary?: string;
+  budgetRemaining?: number;
+  budgetRemainingPercent?: number;
+  maxPayoutPerClip?: number;
+}
+
+export async function analyzeRawBriefWithGemini(params: {
+  rawText?: string;
+  imageBase64?: string;
+  imageMimeType?: string;
+  sourceUrl?: string;
+  currentDateIso?: string;
+  geminiClientOverride?: GoogleGenAI;
+}): Promise<NormalizedRawBriefAnalysis> {
+  const ai = params.geminiClientOverride || getGeminiClient();
+  const todayIso = params.currentDateIso || new Date().toISOString().slice(0, 10);
+  const cleanedRawText = decodeHtmlAndEscapes(params.rawText || '').trim().slice(0, 24000);
+  const extractedUrls = Array.from(
+    new Set(
+      (cleanedRawText.match(/https?:\/\/[^\s<>"')]+/gi) || []).map((u) =>
+        u.replace(/[.,;!?]+$/, '')
+      )
+    )
+  ).slice(0, 40);
+
+  if (params.sourceUrl?.trim()) {
+    extractedUrls.unshift(params.sourceUrl.trim());
+  }
+
+  const textPrompt = `CURRENT_DATE_UTC: ${todayIso}
+OPTIONAL_CAMPAIGN_URL: ${params.sourceUrl?.trim() || 'None'}
+EXTRACTED_HYPERLINKS_FROM_TEXT:
+${extractedUrls.join('\n') || 'None'}
+
+RAW_COPIED_BRIEF_TEXT:
+${cleanedRawText || 'None provided — inspect the attached campaign brief screenshot carefully.'}`;
+
+  const systemInstruction = `You are the Clipfy Multimodal Campaign Brief Extractor. Parse either copied Content Rewards campaign rules text, an uploaded screenshot of a campaign brief, or both into structured JSON.
+
+CRITICAL RULES:
+1. campaignTitle: Clean, concise campaign name without agency boilerplate or emoji. If the title is visible in the screenshot or text, extract it accurately; otherwise infer a clear short name from the brand/product/creator.
+2. summary: Concise 1-2 sentence plain-English summary of what clippers need to clip, with ZERO emojis.
+3. startDate: Campaign launch or clip cutoff date in ISO format YYYY-MM-DD relative to CURRENT_DATE_UTC (${todayIso}), or "" if unstated.
+4. cpmRate: Clean formatted string such as "$1.50 / 1K views" or "" if unstated.
+5. budgetRemaining: Remaining dollar budget as a non-negative number (0 or omit if not visible).
+6. budgetRemainingPercent: Remaining budget percentage 0-100 if visible.
+7. maxPayoutPerClip: Max dollar payout per clip if visible (0 if uncapped/unstated).
+8. allowedPlatforms: Array containing ONLY values from ["tiktok", "youtube", "instagram"]. If explicitly restricted (e.g. "TikTok only", "YouTube Shorts & Instagram Reels only", "No TikTok"), include ONLY allowed platforms. Otherwise return ["tiktok", "youtube", "instagram"].
+9. subjectEntities: True creator(s), brand(s), product(s), podcast(s), or game(s) being clipped. Never generic words like "Clips", "Viral", "Showcase", "Shorts", "Reels".
+10. searchQueries: 3 to 5 specific search queries using subjectEntities/hashtags to find matching competitor clips.
+11. strictMatchTerms: Case-insensitive substrings, @handles, and campaign hashtags required for competitor verification.
+12. mandatoryHashtags: Mandatory hashtags (cleaned of #tiktok/#shorts/#reels/#fyp/#viral unless explicitly mandated as campaign tags).
+13. requiredCaptionPhrases: Exact required caption/title phrases without wrapping quotes.
+14. accountMentionsAndLinks: All required @handles and required bio URLs (https://...).
+15. cleanRules: Deduplicated, clear requirement bullets (duration, resolution, format, watermark/disclosure rules). Zero emojis.
+16. prohibited: Clear ban bullets (AI video bans, re-upload bans, restricted topics, watermarks). Zero emojis.
+17. sourceAssets: Extracted Google Drive, Dropbox, MEGA, or raw YouTube footage URLs if present in the text/screenshot.`;
+
+  const hasImage = Boolean(params.imageBase64 && params.imageMimeType);
+  const contents = hasImage
+    ? {
+        parts: [
+          {
+            inlineData: {
+              mimeType: params.imageMimeType!,
+              data: params.imageBase64!,
+            },
+          },
+          { text: textPrompt },
+        ],
+      }
+    : textPrompt;
+
+  const modelUsed = 'gemini-3.5-flash-lite';
+
+  try {
+    const response = await callWithRetry(() =>
+      ai.models.generateContent({
+        model: modelUsed,
+        contents,
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              campaignTitle: { type: Type.STRING },
+              summary: { type: Type.STRING },
+              startDate: { type: Type.STRING },
+              cpmRate: { type: Type.STRING },
+              budgetRemaining: { type: Type.NUMBER },
+              budgetRemainingPercent: { type: Type.NUMBER },
+              maxPayoutPerClip: { type: Type.NUMBER },
+              allowedPlatforms: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+              subjectEntities: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+              searchQueries: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+              strictMatchTerms: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+              mandatoryHashtags: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+              requiredCaptionPhrases: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+              accountMentionsAndLinks: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+              cleanRules: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+              prohibited: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+              sourceAssets: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+            },
+            required: [
+              'campaignTitle',
+              'summary',
+              'startDate',
+              'cpmRate',
+              'allowedPlatforms',
+              'subjectEntities',
+              'searchQueries',
+              'strictMatchTerms',
+              'mandatoryHashtags',
+              'requiredCaptionPhrases',
+              'accountMentionsAndLinks',
+              'cleanRules',
+              'prohibited',
+              'sourceAssets',
+            ],
+          },
+        },
+      })
+    );
+
+    const parsed = JSON.parse(
+      (response.text ?? '{}').trim()
+    ) as Partial<RawGeminiExtendedSchemaOutput>;
+
+    const fallbackTitle =
+      cleanedRawText
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .find((line) => line.length >= 3 && !/^https?:\/\//i.test(line))
+        ?.slice(0, 72) || 'Pasted Campaign Brief';
+
+    const normalized = normalizeGeminiCampaignAnalysis(parsed, {
+      fallbackTitle,
+      rawUrlsInPageAndDocs: extractedUrls,
+    });
+
+    const cleanSummary = decodeHtmlAndEscapes(parsed.summary || '')
+      .replace(/\p{Extended_Pictographic}|\uFE0F|\u200D/gu, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    const budgetRemaining =
+      typeof parsed.budgetRemaining === 'number' &&
+      Number.isFinite(parsed.budgetRemaining) &&
+      parsed.budgetRemaining > 0
+        ? Math.round(parsed.budgetRemaining)
+        : undefined;
+    const budgetRemainingPercent =
+      typeof parsed.budgetRemainingPercent === 'number' &&
+      Number.isFinite(parsed.budgetRemainingPercent) &&
+      parsed.budgetRemainingPercent > 0
+        ? Math.max(0, Math.min(100, Math.round(parsed.budgetRemainingPercent)))
+        : undefined;
+    const maxPayoutPerClip =
+      typeof parsed.maxPayoutPerClip === 'number' &&
+      Number.isFinite(parsed.maxPayoutPerClip) &&
+      parsed.maxPayoutPerClip > 0
+        ? Math.round(parsed.maxPayoutPerClip)
+        : undefined;
+
+    return {
+      ...normalized,
+      summary:
+        cleanSummary ||
+        `Structured rules extracted from ${hasImage ? 'brief screenshot' : 'pasted brief text'} for ${normalized.campaignTitle}.`,
+      budgetRemaining,
+      budgetRemainingPercent,
+      maxPayoutPerClip,
+      modelUsed,
+    };
   } catch (err) {
     throw new Error(formatGeminiError(err));
   }

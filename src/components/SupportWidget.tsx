@@ -225,7 +225,7 @@ export function SupportWidget({ user, isOpen: externalIsOpen, onOpenChange }: Su
             handleSetOpen(true);
             setHasUnread(false);
           }}
-          className="fixed bottom-4 right-4 z-[9999] bg-[#111113] border border-zinc-700 hover:border-zinc-500 text-zinc-100 rounded-lg px-3.5 py-2 shadow-2xl inline-flex items-center gap-2 text-xs font-medium cursor-pointer transition-colors"
+          className="fixed bottom-3 right-3 sm:bottom-4 sm:right-4 z-[9999] bg-[#111113] border border-zinc-700 hover:border-zinc-500 text-zinc-100 rounded-lg px-3.5 py-2 shadow-2xl inline-flex items-center gap-2 text-xs font-medium cursor-pointer transition-colors"
           title="Open Clipfy Support & Live Chat"
         >
           <LifeBuoy className="w-4 h-4 text-indigo-400" strokeWidth={1.75} />
@@ -238,7 +238,7 @@ export function SupportWidget({ user, isOpen: externalIsOpen, onOpenChange }: Su
 
       {/* Popover Live Support Window */}
       {isOpen && (
-        <div className="fixed bottom-4 right-4 z-[9999] w-80 sm:w-96 rounded-xl bg-[#111113] border border-zinc-800 shadow-2xl overflow-hidden animate-studio-enter flex flex-col h-[520px] max-h-[85vh]">
+        <div className="fixed inset-x-3 bottom-3 sm:inset-auto sm:bottom-4 sm:right-4 z-[10001] w-auto sm:w-96 rounded-xl bg-[#111113] border border-zinc-800 shadow-2xl overflow-hidden animate-studio-enter flex flex-col h-[78vh] max-h-[80vh] sm:h-[520px] sm:max-h-[85vh]">
           {/* Popover Header */}
           <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-800 bg-[#09090B]/90 shrink-0">
             <div className="flex items-center gap-2 min-w-0">

@@ -10,6 +10,7 @@ import {
   fetchYouTubeChannelAndShorts,
   resolveYouTubeApiKey,
 } from '../services/youtubeChannels';
+import { assertSafeExternalUrl } from '../security/ssrf';
 
 export const channelsRouter = Router();
 channelsRouter.use(requireAuth);
@@ -46,6 +47,17 @@ channelsRouter.post('/connect-youtube', async (req: AuthedRequest, res) => {
   if (!rawInput) {
     res.status(400).json({ error: 'Enter a YouTube @handle or channel URL.' });
     return;
+  }
+
+  if (/^[a-z][a-z0-9+.-]*:/i.test(rawInput) || rawInput.includes('://')) {
+    try {
+      assertSafeExternalUrl(rawInput);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Enter a valid YouTube channel URL.',
+      });
+      return;
+    }
   }
 
   try {

@@ -17,6 +17,7 @@ import {
 import type { Campaign, CandidateVideo } from '../../shared/types';
 import {
   computeVideoViewsPerDay,
+  getAllowedUiPlatforms,
   resolveVideoThumbnailUrl,
   stripAgencyNoiseFromTitle,
 } from '../../shared/engine';
@@ -31,12 +32,12 @@ interface Top5VideosPanelProps {
 type PlatformFilter = 'All' | 'TikTok' | 'YouTube Shorts' | 'Instagram Reels';
 type SortMode = 'highest_views' | 'velocity' | 'newest';
 
-const PLATFORM_FILTERS: PlatformFilter[] = [
-  'All',
-  'TikTok',
-  'YouTube Shorts',
-  'Instagram Reels',
-];
+function formatAllowedPlatformList(platforms: string[]): string {
+  if (platforms.length === 0) return 'TikTok, YouTube Shorts, and Instagram Reels';
+  if (platforms.length === 1) return platforms[0];
+  if (platforms.length === 2) return `${platforms[0]} and ${platforms[1]}`;
+  return `${platforms.slice(0, -1).join(', ')}, and ${platforms[platforms.length - 1]}`;
+}
 
 const SORT_OPTIONS: {
   id: SortMode;
@@ -112,10 +113,29 @@ export function Top5VideosPanel({
   const [copiedVideoId, setCopiedVideoId] = useState<string | null>(null);
   const [burstVideoId, setBurstVideoId] = useState<string | null>(null);
 
+  const allowedUiPlatforms = useMemo(
+    () => getAllowedUiPlatforms(campaign.allowedPlatforms),
+    [campaign.allowedPlatforms]
+  );
+
+  const availablePlatformFilters = useMemo<PlatformFilter[]>(
+    () => ['All', ...allowedUiPlatforms],
+    [allowedUiPlatforms]
+  );
+
   useEffect(() => {
     setSelectedPlatform('All');
     setSortMode('highest_views');
   }, [campaign.id]);
+
+  useEffect(() => {
+    if (
+      selectedPlatform !== 'All' &&
+      !allowedUiPlatforms.includes(selectedPlatform)
+    ) {
+      setSelectedPlatform('All');
+    }
+  }, [selectedPlatform, allowedUiPlatforms]);
 
   const sourceList =
     Array.isArray(campaign.topVideos) && campaign.topVideos.length > 0
@@ -123,8 +143,13 @@ export function Top5VideosPanel({
       : campaign.videos || [];
 
   const eligibleVideos = useMemo(
-    () => sourceList.filter((v) => v.verificationTier !== 'rejected'),
-    [sourceList]
+    () =>
+      sourceList.filter(
+        (v) =>
+          v.verificationTier !== 'rejected' &&
+          allowedUiPlatforms.includes(v.platform)
+      ),
+    [sourceList, allowedUiPlatforms]
   );
 
   const platformCounts: Record<PlatformFilter, number> = {
@@ -169,6 +194,7 @@ export function Top5VideosPanel({
     (s) =>
       s.errorMessage &&
       s.status !== 'done' &&
+      s.status !== 'skipped' &&
       !s.quotaLimited &&
       s.discoverySource !== 'web_fallback' &&
       !RAW_BILLING_ERROR_RE.test(s.errorMessage)
@@ -204,7 +230,7 @@ export function Top5VideosPanel({
             </h2>
           </div>
           <p className="text-xs text-zinc-400">
-            Highest-viewed TikTok, YouTube Shorts, and Instagram Reels clips matching campaign rules
+            Highest-viewed {formatAllowedPlatformList(allowedUiPlatforms)} clips matching campaign rules
             {campaign.startDate
               ? ` and posted on or after ${campaign.startDate}`
               : ''}
@@ -220,7 +246,7 @@ export function Top5VideosPanel({
           aria-label="Filter top videos by platform"
           className="inline-flex flex-wrap items-center gap-1 p-1 rounded-lg bg-[#09090B] border border-zinc-800/80 self-start"
         >
-          {PLATFORM_FILTERS.map((platform) => {
+          {availablePlatformFilters.map((platform) => {
             const isActive = selectedPlatform === platform;
             const count = platformCounts[platform];
             return (

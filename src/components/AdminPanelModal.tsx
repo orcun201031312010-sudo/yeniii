@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   Ban,
+  BarChart3,
   Bot,
   Check,
   CheckCircle2,
@@ -13,6 +15,7 @@ import {
   Crown,
   Database,
   Download,
+  ExternalLink,
   Eye,
   EyeOff,
   Flame,
@@ -33,11 +36,14 @@ import {
   RotateCcw,
   Search,
   Send,
+  Server,
   Shield,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Tag,
   Trash2,
+  TrendingUp,
   User,
   Users,
   X,
@@ -46,6 +52,8 @@ import {
 import type {
   AdminAuditFeedItem,
   AdminOverview,
+  AdminSystemHealthResponse,
+  AdminTelemetrySummary,
   CookieHealthCheckResult,
   FeaturedCampaignItem,
   PlanTier,
@@ -53,12 +61,14 @@ import type {
   PublicUser,
   RadarCampaign,
   SupportThread,
+  TelemetryEventName,
 } from '../../shared/types';
 import { api } from '../lib/api';
 import { useToast } from './ui/ToastStack';
 
 type AdminTab =
   | 'overview'
+  | 'analytics'
   | 'users'
   | 'bots'
   | 'integrations'
@@ -225,6 +235,17 @@ export function AdminPanelModal({
 
   const liveSupportChatEndRef = useRef<HTMLDivElement>(null);
 
+  // Consent-gated User Analytics state
+  const [telemetrySummary, setTelemetrySummary] = useState<AdminTelemetrySummary | null>(null);
+  const [telemetryLoading, setTelemetryLoading] = useState(false);
+  const [telemetryError, setTelemetryError] = useState<string | null>(null);
+  const [telemetryEventFilter, setTelemetryEventFilter] = useState<'all' | TelemetryEventName>('all');
+
+  // Live System Health state
+  const [systemHealth, setSystemHealth] = useState<AdminSystemHealthResponse | null>(null);
+  const [healthLoading, setHealthLoading] = useState(false);
+  const [healthError, setHealthError] = useState<string | null>(null);
+
   const isFullAdmin = Boolean(currentUser.is_admin);
 
   const fetchSupportThreads = useCallback(async () => {
@@ -237,6 +258,22 @@ export function AdminPanelModal({
       // background polling
     }
   }, []);
+
+  const loadSystemHealth = useCallback(async () => {
+    if (!isFullAdmin) return;
+    setHealthLoading(true);
+    setHealthError(null);
+    try {
+      const data = await api.adminGetHealth();
+      setSystemHealth(data);
+    } catch (err) {
+      setHealthError(
+        err instanceof Error ? err.message : 'Unable to check system health.'
+      );
+    } finally {
+      setHealthLoading(false);
+    }
+  }, [isFullAdmin]);
 
   const loadOverview = useCallback(async () => {
     setLoading(true);
@@ -259,6 +296,32 @@ export function AdminPanelModal({
       setLoading(false);
     }
   }, []);
+
+  const loadTelemetry = useCallback(async () => {
+    setTelemetryLoading(true);
+    setTelemetryError(null);
+    try {
+      const data = await api.adminGetTelemetry();
+      setTelemetrySummary(data);
+    } catch (err) {
+      setTelemetryError(
+        err instanceof Error ? err.message : 'Failed to load user analytics.'
+      );
+    } finally {
+      setTelemetryLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!open || activeTab !== 'analytics') return;
+    void loadTelemetry();
+  }, [open, activeTab, loadTelemetry]);
+
+  const filteredTelemetryEvents = useMemo(() => {
+    const events = telemetrySummary?.recentEvents || [];
+    if (telemetryEventFilter === 'all') return events.slice(0, 30);
+    return events.filter((ev) => ev.eventName === telemetryEventFilter).slice(0, 30);
+  }, [telemetrySummary, telemetryEventFilter]);
 
   useEffect(() => {
     if (!open) return;
@@ -384,8 +447,9 @@ export function AdminPanelModal({
   useEffect(() => {
     if (open) {
       loadOverview();
+      void loadSystemHealth();
     }
-  }, [open, loadOverview]);
+  }, [open, loadOverview, loadSystemHealth]);
 
   useEffect(() => {
     if (!open) return;
@@ -1210,6 +1274,7 @@ export function AdminPanelModal({
 
   const navItems: { id: AdminTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+    { id: 'analytics', label: 'User Analytics', icon: BarChart3 },
     { id: 'users', label: 'Users & Credits', icon: Users },
     { id: 'bots', label: 'Bot Pool & Cookies', icon: Bot },
     { id: 'integrations', label: 'API Keys & Cache', icon: KeyRound },
@@ -1264,12 +1329,16 @@ export function AdminPanelModal({
             </button>
             <button
               type="button"
-              onClick={loadOverview}
-              disabled={loading}
+              onClick={() => {
+                void loadOverview();
+                void loadSystemHealth();
+                if (activeTab === 'analytics') void loadTelemetry();
+              }}
+              disabled={loading || telemetryLoading || healthLoading}
               className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-zinc-200 disabled:opacity-40 cursor-pointer transition-colors"
             >
               <RefreshCw
-                className={`w-3.5 h-3.5 text-emerald-400 ${loading ? 'animate-spin' : ''}`}
+                className={`w-3.5 h-3.5 text-emerald-400 ${loading || telemetryLoading || healthLoading ? 'animate-spin' : ''}`}
                 strokeWidth={1.75}
               />
               <span className="hidden sm:inline">Refresh</span>
@@ -1322,6 +1391,96 @@ export function AdminPanelModal({
 
           {/* Main Tab Content */}
           <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5">
+            {isFullAdmin && (
+              <section
+                aria-label="Live System Health Check"
+                className="rounded-xl bg-[#111113] border border-zinc-800 p-3.5 sm:p-4 space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Server className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
+                    <span className="text-xs font-semibold text-zinc-100 tracking-tight">
+                      System Health
+                    </span>
+                    {systemHealth && (
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-medium border ${
+                          systemHealth.allConnected
+                            ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-400'
+                            : 'bg-amber-500/10 border-amber-500/25 text-amber-300'
+                        }`}
+                      >
+                        {systemHealth.allConnected ? 'All Systems Connected' : 'Action Needed'}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 text-[11px] text-zinc-500">
+                    {systemHealth && (
+                      <span className="font-mono-num">
+                        {formatNumber(systemHealth.cacheHitsSaved)} cache hits saved
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void loadSystemHealth()}
+                      disabled={healthLoading}
+                      className="h-7 px-2.5 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] font-medium text-zinc-200 inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    >
+                      <RefreshCw
+                        className={`w-3 h-3 text-emerald-400 ${healthLoading ? 'animate-spin' : ''}`}
+                        strokeWidth={1.75}
+                      />
+                      <span>Re-check</span>
+                    </button>
+                  </div>
+                </div>
+
+                {healthError ? (
+                  <div className="text-xs text-rose-400">{healthError}</div>
+                ) : !systemHealth && healthLoading ? (
+                  <div className="flex items-center gap-2 text-xs text-zinc-400 py-1">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-400" strokeWidth={1.75} />
+                    <span>Verifying Supabase, Gemini, YouTube, Apify, and Whop endpoints...</span>
+                  </div>
+                ) : systemHealth ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+                    {systemHealth.checks.map((item) => {
+                      const isOk = item.status === 'connected';
+                      return (
+                        <div
+                          key={item.id}
+                          className="rounded-lg bg-[#09090B] border border-zinc-800/90 px-3 py-2.5 space-y-1 min-w-0"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-medium text-zinc-200 truncate">
+                              {item.label}
+                            </span>
+                            <span
+                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 border ${
+                                isOk
+                                  ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-400'
+                                  : 'bg-amber-500/10 border-amber-500/25 text-amber-300'
+                              }`}
+                            >
+                              {isOk ? (
+                                <CheckCircle2 className="w-2.5 h-2.5" strokeWidth={2} />
+                              ) : (
+                                <AlertTriangle className="w-2.5 h-2.5" strokeWidth={2} />
+                              )}
+                              <span>{isOk ? 'Connected' : 'Missing'}</span>
+                            </span>
+                          </div>
+                          <div className="text-[10px] text-zinc-500 truncate" title={item.detail}>
+                            {item.detail}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : null}
+              </section>
+            )}
+
             {error && (
               <div
                 role="alert"
@@ -3870,6 +4029,340 @@ export function AdminPanelModal({
                         )}
                       </div>
                     </div>
+                  </div>
+                )}
+
+                {/* USER ANALYTICS TAB (CONSENT-GATED TELEMETRY) */}
+                {activeTab === 'analytics' && (
+                  <div className="space-y-5 animate-studio-enter">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="space-y-0.5">
+                        <h3 className="text-sm font-semibold text-zinc-100 flex items-center gap-2">
+                          <BarChart3 className="w-4 h-4 text-emerald-400" strokeWidth={1.75} />
+                          <span>Consent-Gated User Analytics</span>
+                        </h3>
+                        <p className="text-xs text-zinc-400">
+                          Tracks funnel conversion, feature usage, and top audited URLs strictly for visitors who selected Accept All in Cookie Preferences.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void loadTelemetry()}
+                        disabled={telemetryLoading}
+                        className="h-8 px-3 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 self-start sm:self-auto shrink-0 transition-colors"
+                      >
+                        <RefreshCw
+                          className={`w-3.5 h-3.5 text-emerald-400 ${telemetryLoading ? 'animate-spin' : ''}`}
+                          strokeWidth={1.75}
+                        />
+                        <span>Refresh Analytics</span>
+                      </button>
+                    </div>
+
+                    {telemetryError && (
+                      <div
+                        role="alert"
+                        className="p-3.5 rounded-lg bg-rose-500/10 border border-rose-500/20 text-xs text-rose-400"
+                      >
+                        {telemetryError}
+                      </div>
+                    )}
+
+                    {telemetryLoading && !telemetrySummary ? (
+                      <div className="py-16 flex items-center justify-center gap-2 text-xs text-zinc-400">
+                        <Loader2 className="w-4 h-4 animate-spin text-emerald-400" strokeWidth={1.75} />
+                        <span>Loading funnel analytics...</span>
+                      </div>
+                    ) : telemetrySummary ? (
+                      <>
+                        {/* 4 KPI Cards */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                          <div className="p-4 rounded-xl studio-card space-y-1.5">
+                            <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-500 flex items-center gap-1.5">
+                              <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} />
+                              <span>Consent Acceptance</span>
+                            </div>
+                            <div className="text-2xl font-semibold tracking-tight font-mono-num text-emerald-400">
+                              {telemetrySummary.consentStats.acceptanceRatePercent.toLocaleString('en-US')}%
+                            </div>
+                            <div className="text-xs text-zinc-500 font-mono-num">
+                              {formatNumber(telemetrySummary.consentStats.acceptedAll)} accept all &middot;{' '}
+                              {formatNumber(telemetrySummary.consentStats.essentialOnly)} essential
+                            </div>
+                          </div>
+
+                          <div className="p-4 rounded-xl studio-card space-y-1.5">
+                            <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-500 flex items-center gap-1.5">
+                              <CheckCircle2 className="w-3.5 h-3.5 text-indigo-400" strokeWidth={1.75} />
+                              <span>Onboarding Completions</span>
+                            </div>
+                            <div className="text-2xl font-semibold tracking-tight font-mono-num text-zinc-100">
+                              {formatNumber(telemetrySummary.kpis.onboardingCompletions)}
+                            </div>
+                            <div className="text-xs text-zinc-500 font-mono-num">
+                              {formatNumber(telemetrySummary.kpis.uniqueSessions)} consented sessions
+                            </div>
+                          </div>
+
+                          <div className="p-4 rounded-xl studio-card space-y-1.5">
+                            <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-500 flex items-center gap-1.5">
+                              <TrendingUp className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} />
+                              <span>Campaigns Audited</span>
+                            </div>
+                            <div className="text-2xl font-semibold tracking-tight font-mono-num text-zinc-100">
+                              {formatNumber(telemetrySummary.kpis.campaignsAudited)}
+                            </div>
+                            <div className="text-xs text-zinc-500 font-mono-num">
+                              {formatNumber(telemetrySummary.kpis.totalEvents)} tracked events
+                            </div>
+                          </div>
+
+                          <div className="p-4 rounded-xl studio-card space-y-1.5">
+                            <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-500 flex items-center gap-1.5">
+                              <CreditCard className="w-3.5 h-3.5 text-amber-400" strokeWidth={1.75} />
+                              <span>Pro Checkout Clicks</span>
+                            </div>
+                            <div className="text-2xl font-semibold tracking-tight font-mono-num text-zinc-100">
+                              {formatNumber(telemetrySummary.kpis.proCheckoutClicks)}
+                            </div>
+                            <div className="text-xs text-zinc-500 font-mono-num">
+                              Pro &amp; Agency upgrade intent
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Funnel Bars + Top Features & Top URLs */}
+                        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+                          <div className="lg:col-span-7 p-4 sm:p-5 rounded-xl studio-card space-y-4">
+                            <div className="flex items-center justify-between gap-2 border-b border-zinc-800/80 pb-3">
+                              <div>
+                                <h4 className="text-xs font-semibold text-zinc-100">
+                                  9-Step Creator Funnel Conversion
+                                </h4>
+                                <p className="text-[11px] text-zinc-500">
+                                  Share of consented sessions reaching each milestone relative to landing views.
+                                </p>
+                              </div>
+                              <span className="text-[11px] font-mono-num text-zinc-500">
+                                {formatNumber(telemetrySummary.kpis.uniqueSessions)} sessions
+                              </span>
+                            </div>
+
+                            <div className="space-y-2.5">
+                              {telemetrySummary.funnel.map((step, idx) => (
+                                <div key={step.eventName} className="space-y-1">
+                                  <div className="flex items-center justify-between gap-2 text-xs">
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      <span className="font-mono-num text-[11px] text-zinc-500 w-5 shrink-0">
+                                        {idx + 1}.
+                                      </span>
+                                      <span className="font-medium text-zinc-200 truncate">
+                                        {step.label}
+                                      </span>
+                                    </div>
+                                    <div className="flex items-center gap-3 shrink-0 font-mono-num text-[11px]">
+                                      <span className="text-zinc-400">
+                                        {formatNumber(step.count)} events
+                                      </span>
+                                      <span className="text-zinc-500">
+                                        ({formatNumber(step.uniqueSessions)} sess)
+                                      </span>
+                                      <span className="text-emerald-400 font-semibold w-10 text-right">
+                                        {step.conversionFromTopPercent}%
+                                      </span>
+                                    </div>
+                                  </div>
+                                  <div className="h-1.5 w-full rounded-full bg-zinc-900 overflow-hidden">
+                                    <div
+                                      style={{
+                                        width: `${
+                                          step.count > 0
+                                            ? Math.max(4, Math.min(100, step.conversionFromTopPercent))
+                                            : 0
+                                        }%`,
+                                      }}
+                                      className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-emerald-400 transition-all duration-300"
+                                    />
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div className="lg:col-span-5 space-y-4">
+                            {/* Top Used Features */}
+                            <div className="p-4 sm:p-5 rounded-xl studio-card space-y-3">
+                              <h4 className="text-xs font-semibold text-zinc-100 border-b border-zinc-800/80 pb-2.5">
+                                Top Used Features
+                              </h4>
+                              {telemetrySummary.topFeatures.length === 0 ? (
+                                <p className="text-xs text-zinc-500 py-2">
+                                  No feature events recorded yet.
+                                </p>
+                              ) : (
+                                <div className="space-y-2.5">
+                                  {(() => {
+                                    const maxFeatureCount = Math.max(
+                                      1,
+                                      ...telemetrySummary.topFeatures.map((f) => f.count)
+                                    );
+                                    return telemetrySummary.topFeatures.map((item) => {
+                                      const pct = Math.round((item.count / maxFeatureCount) * 100);
+                                      return (
+                                        <div key={item.eventName} className="space-y-1">
+                                          <div className="flex items-center justify-between gap-2 text-xs">
+                                            <span className="text-zinc-200 font-medium truncate">
+                                              {item.feature}
+                                            </span>
+                                            <span className="font-mono-num text-[11px] text-zinc-300 shrink-0">
+                                              {formatNumber(item.count)}
+                                            </span>
+                                          </div>
+                                          <div className="h-1.5 rounded-full bg-zinc-900 overflow-hidden">
+                                            <div
+                                              style={{
+                                                width: `${item.count > 0 ? Math.max(6, pct) : 0}%`,
+                                              }}
+                                              className="h-full rounded-full bg-indigo-400"
+                                            />
+                                          </div>
+                                        </div>
+                                      );
+                                    });
+                                  })()}
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Most Analyzed Campaign URLs */}
+                            <div className="p-4 sm:p-5 rounded-xl studio-card space-y-3">
+                              <h4 className="text-xs font-semibold text-zinc-100 border-b border-zinc-800/80 pb-2.5">
+                                Most Analyzed Campaign URLs
+                              </h4>
+                              {telemetrySummary.topCampaignUrls.length === 0 ? (
+                                <p className="text-xs text-zinc-500 py-2">
+                                  No consented campaign_analyzed events recorded yet.
+                                </p>
+                              ) : (
+                                <div className="divide-y divide-zinc-800/70">
+                                  {telemetrySummary.topCampaignUrls.map((row) => (
+                                    <div
+                                      key={row.url}
+                                      className="py-2 first:pt-0 last:pb-0 flex items-center justify-between gap-3 text-xs"
+                                    >
+                                      <div className="min-w-0 space-y-0.5">
+                                        <div className="font-medium text-zinc-200 truncate">
+                                          {row.title || row.url}
+                                        </div>
+                                        <a
+                                          href={row.url}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="text-[11px] font-code text-zinc-500 hover:text-zinc-300 inline-flex items-center gap-1 max-w-full truncate"
+                                        >
+                                          <span className="truncate">{row.url}</span>
+                                          <ExternalLink className="w-2.5 h-2.5 shrink-0" strokeWidth={1.75} />
+                                        </a>
+                                      </div>
+                                      <div className="text-right shrink-0">
+                                        <div className="px-2 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/20 font-mono-num text-[11px] font-semibold text-emerald-400">
+                                          {formatNumber(row.count)}x
+                                        </div>
+                                        <div className="text-[10px] font-mono-num text-zinc-500 mt-0.5">
+                                          {formatRelativeTime(row.lastAnalyzedAt)}
+                                        </div>
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Filterable Live 30-Event User Stream */}
+                        <div className="rounded-xl studio-card overflow-hidden">
+                          <div className="p-4 border-b border-zinc-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <div>
+                              <h4 className="text-xs font-semibold text-zinc-100">
+                                Live User Stream (Latest 30 Events)
+                              </h4>
+                              <p className="text-[11px] text-zinc-500">
+                                Filter consented session telemetry by funnel milestone.
+                              </p>
+                            </div>
+                            <select
+                              aria-label="Filter live telemetry events"
+                              value={telemetryEventFilter}
+                              onChange={(e) =>
+                                setTelemetryEventFilter(
+                                  e.target.value as 'all' | TelemetryEventName
+                                )
+                              }
+                              className="h-8 px-2.5 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs text-zinc-200"
+                            >
+                              <option value="all">All Event Types</option>
+                              <option value="landing_view">landing_view</option>
+                              <option value="quick_try_clicked">quick_try_clicked</option>
+                              <option value="onboarding_step_viewed">onboarding_step_viewed</option>
+                              <option value="onboarding_completed">onboarding_completed</option>
+                              <option value="campaign_analyzed">campaign_analyzed</option>
+                              <option value="hook_studio_generated">hook_studio_generated</option>
+                              <option value="rejection_shield_run">rejection_shield_run</option>
+                              <option value="slice_chat_sent">slice_chat_sent</option>
+                              <option value="pro_checkout_clicked">pro_checkout_clicked</option>
+                            </select>
+                          </div>
+
+                          {filteredTelemetryEvents.length === 0 ? (
+                            <div className="p-8 text-center text-xs text-zinc-500">
+                              No consented telemetry events match this filter yet.
+                            </div>
+                          ) : (
+                            <div className="divide-y divide-zinc-800/70">
+                              {filteredTelemetryEvents.map((ev) => {
+                                const metaEntries = ev.metadata
+                                  ? Object.entries(ev.metadata).slice(0, 4)
+                                  : [];
+                                return (
+                                  <div
+                                    key={ev.id}
+                                    className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs hover:bg-zinc-900/40 transition-colors"
+                                  >
+                                    <div className="space-y-1 min-w-0">
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        <span className="px-2 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/20 font-code text-[11px] font-medium text-emerald-300">
+                                          {ev.eventName}
+                                        </span>
+                                        <span className="font-code text-[11px] text-zinc-400">
+                                          {ev.page}
+                                        </span>
+                                        <span className="text-[11px] text-zinc-500">
+                                          {ev.userEmail || `Session ${ev.sessionId.slice(0, 8)}`}
+                                        </span>
+                                      </div>
+                                      {metaEntries.length > 0 && (
+                                        <div className="flex flex-wrap items-center gap-2 text-[11px] font-code text-zinc-500">
+                                          {metaEntries.map(([k, v]) => (
+                                            <span key={k} className="truncate max-w-[240px]">
+                                              {k}={String(v)}
+                                            </span>
+                                          ))}
+                                        </div>
+                                      )}
+                                    </div>
+                                    <div className="text-right shrink-0 font-mono-num text-[11px] text-zinc-500">
+                                      <div>{formatDateTime(ev.timestamp)}</div>
+                                      <div>{formatRelativeTime(ev.timestamp)}</div>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      </>
+                    ) : null}
                   </div>
                 )}
 

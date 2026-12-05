@@ -89,6 +89,56 @@ export interface CreditLedgerEntry {
   createdAt: string;
 }
 
+export interface CreditWalletLedgerEntry {
+  id: string;
+  delta: number;
+  reason: string;
+  timestamp: string;
+  campaignId?: string;
+}
+
+export interface CreditWallet {
+  balance: number;
+  monthlyAllocation: number;
+  lastDailyClaimAt?: string;
+  ledger: CreditWalletLedgerEntry[];
+}
+
+export interface CreditActionScheduleItem {
+  action: string;
+  cost: number;
+  label: string;
+}
+
+export interface UserCreditsResponse {
+  ok: boolean;
+  credits: CreditWallet;
+  costs: CreditActionScheduleItem[];
+  teamPoolOwnerEmail?: string | null;
+  canClaimDaily: boolean;
+  nextDailyClaimAt: string | null;
+}
+
+export interface AdminAuditLogEntry {
+  id: string;
+  actorEmail: string;
+  action:
+    | 'plan_override'
+    | 'credit_adjustment'
+    | 'cookie_update'
+    | 'user_manage'
+    | 'role_change';
+  targetEmail?: string;
+  detail: string;
+  createdAt: string;
+}
+
+export interface CookieAuthAlert {
+  statusCode: number;
+  message: string;
+  detectedAt: string;
+}
+
 export type PublishedClipStatus =
   | 'Pending Review'
   | 'Approved'
@@ -131,6 +181,8 @@ export interface GlobalAnnouncement {
   updatedBy?: string;
 }
 
+export type AllowedPlatform = 'tiktok' | 'youtube' | 'instagram';
+
 export interface RadarCampaign {
   id: string;
   crCampaignId: string;
@@ -145,6 +197,7 @@ export interface RadarCampaign {
   viewsToBeatTop5: number;
   aiBanned: boolean;
   mandatoryHashtags: string[];
+  allowedPlatforms?: AllowedPlatform[];
   adminPinnedNote?: string;
   adminOverrideHashtags?: string[];
   adminBudgetStatus?: string;
@@ -182,6 +235,7 @@ export interface User {
   suspended?: boolean;
   campaignsAnalyzedCount?: number;
   credits: number;
+  creditWallet?: CreditWallet;
   totalSpentCredits?: number;
   personalCrCookiesEncrypted?: string;
   personalCrCookieSummary?: string;
@@ -199,6 +253,7 @@ export interface User {
   referredCount?: number;
   referredUsers?: { email: string; createdAt: string; planTier?: string }[];
   showOnLeaderboard?: boolean;
+  leaderboardPrivacy?: 'public' | 'masked';
   receipts?: BillingReceipt[];
   proTrialExpiresAt?: string;
   xrayUsageDate?: string;
@@ -253,6 +308,7 @@ export type PublicUser = Omit<
   agencyOwnerEmail?: string;
   remixedCount?: number;
   savedClipsCount?: number;
+  creditWallet?: CreditWallet;
 };
 
 export interface SystemTelemetry {
@@ -296,6 +352,7 @@ export interface SystemConfig {
   telemetry?: SystemTelemetry;
   featuredCampaigns?: FeaturedCampaignItem[];
   announcement?: GlobalAnnouncement | null;
+  cookieAuthAlert?: CookieAuthAlert | null;
 }
 
 export interface ProvidedMaterial {
@@ -404,6 +461,7 @@ export interface Campaign {
   docAuthBlocked?: boolean;
   diagnostics: string[];
   rules: CampaignRules;
+  allowedPlatforms?: AllowedPlatform[];
   materials: ProvidedMaterial[];
   platformStats: PlatformStats[];
   videos: CandidateVideo[];
@@ -471,6 +529,7 @@ export interface SharedCampaignSnapshot {
   cpmRate: number;
   rulesCount: number;
   rules: CampaignRules;
+  allowedPlatforms?: AllowedPlatform[];
   topVideos: CandidateVideo[];
   budgetRemaining?: number;
   budgetRemainingPercent?: number;
@@ -497,6 +556,7 @@ export interface BatchScanResponse {
   items: BatchScanItem[];
   totalProcessed: number;
   errors?: Array<{ url: string; error: string }>;
+  user?: PublicUser;
 }
 
 export interface ClipStallDiagnosisResult {
@@ -607,6 +667,7 @@ export interface CookieHealthCheckResult {
   message: string;
   checkedAt: string;
   source: 'admin_override' | 'env' | 'bot_pool' | 'none';
+  httpStatus?: number;
 }
 
 export interface WorkspaceMetaPayload {
@@ -829,6 +890,9 @@ export interface AdminOverview {
     uptimeSeconds?: number;
     topVideoCacheBuckets?: number;
     trackedClipsSummary?: AdminTrackedClipSummary;
+    hasSavedBotCookie?: boolean;
+    cookieMaskPlaceholder?: string;
+    cookieAuthAlert?: CookieAuthAlert | null;
   };
   botPool: PublicBotSessionEntry[];
   cachedCampaigns: RadarCampaign[];
@@ -839,6 +903,7 @@ export interface AdminOverview {
   totalRemixJobs: number;
   activities?: AdminActivityItem[];
   creditLedger?: AdminLedgerItem[];
+  adminAuditLogs?: AdminAuditLogEntry[];
   publishedClips?: PublishedClip[];
 }
 
@@ -969,9 +1034,133 @@ export interface SliceChatResponse {
   remainingDailyMessages?: number | null;
   dailyLimit?: number | null;
   quotaExceeded?: boolean;
+  creditsCharged?: number;
+  user?: PublicUser;
   error?: string;
   modelUsed?: string;
 }
 
+export interface CachedCampaignEntry {
+  campaignSlug: string;
+  crCampaignId: string;
+  url: string;
+  title: string;
+  summary: string;
+  allowedPlatforms: AllowedPlatform[];
+  campaign: Campaign;
+  cachedAt: string;
+}
 
+export type TelemetryEventName =
+  | 'landing_view'
+  | 'quick_try_clicked'
+  | 'onboarding_step_viewed'
+  | 'onboarding_completed'
+  | 'campaign_analyzed'
+  | 'hook_studio_generated'
+  | 'rejection_shield_run'
+  | 'slice_chat_sent'
+  | 'pro_checkout_clicked';
+
+export interface TelemetryEvent {
+  id: string;
+  eventName: TelemetryEventName;
+  page: string;
+  sessionId: string;
+  userId?: string;
+  userEmail?: string;
+  metadata?: Record<string, string | number | boolean>;
+  timestamp: string;
+}
+
+export interface TelemetryFunnelStep {
+  eventName: TelemetryEventName;
+  label: string;
+  count: number;
+  uniqueSessions: number;
+  conversionFromTopPercent: number;
+}
+
+export interface AdminTelemetrySummary {
+  consentStats: {
+    acceptedAll: number;
+    essentialOnly: number;
+    totalDecisions: number;
+    acceptanceRatePercent: number;
+  };
+  kpis: {
+    totalEvents: number;
+    uniqueSessions: number;
+    onboardingCompletions: number;
+    campaignsAudited: number;
+    proCheckoutClicks: number;
+  };
+  funnel: TelemetryFunnelStep[];
+  topFeatures: Array<{
+    feature: string;
+    eventName: TelemetryEventName;
+    count: number;
+  }>;
+  topCampaignUrls: Array<{
+    url: string;
+    title?: string;
+    count: number;
+    lastAnalyzedAt: string;
+  }>;
+  recentEvents: TelemetryEvent[];
+}
+
+export type AdminHealthCheckStatus = 'connected' | 'missing';
+
+export interface AdminHealthSubsystemCheck {
+  id: 'supabase' | 'gemini' | 'youtube' | 'apify' | 'whop';
+  label: string;
+  status: AdminHealthCheckStatus;
+  detail: string;
+}
+
+export interface AdminSystemHealthResponse {
+  ok: boolean;
+  allConnected: boolean;
+  checkedAt: string;
+  storageMode: 'supabase' | 'local_json';
+  cacheHitsSaved: number;
+  activeCachedCampaigns: number;
+  checks: AdminHealthSubsystemCheck[];
+}
+
+export interface DiscoveredCatalogCampaign {
+  id: string;
+  title: string;
+  url: string;
+  cpmRate: number;
+  remainingBudget: number;
+  totalBudget: number;
+  budgetLeftPct: number;
+  allowedPlatforms: AllowedPlatform[];
+  categoryTag: string;
+  startDateCutoff?: string;
+  summary?: string;
+  aiBanned?: boolean;
+  mandatoryHashtags?: string[];
+  source?: 'live' | 'cache' | 'featured';
+}
+
+export interface DiscoveredCatalogCacheState {
+  campaigns: DiscoveredCatalogCampaign[];
+  cachedAt: string;
+  lastManualRefreshAt?: string;
+  cookieNeedsRefresh?: boolean;
+  source?: 'live' | 'cached_fallback' | 'featured_fallback';
+}
+
+export interface DiscoverCampaignsResponse {
+  ok: boolean;
+  campaigns: DiscoveredCatalogCampaign[];
+  cached: boolean;
+  cookieNeedsRefresh: boolean;
+  lastSyncedAt: string | null;
+  nextRefreshAvailableAt?: string | null;
+  source?: 'live' | 'cached_fallback' | 'featured_fallback';
+}
 

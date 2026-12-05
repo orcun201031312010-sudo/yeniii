@@ -1,9 +1,12 @@
+import type { RequestHandler } from 'express';
 import { Router } from 'express';
 import multer from 'multer';
 import type {
   BatchScanItem,
   BatchScanResponse,
   Campaign,
+  DiscoverCampaignsResponse,
+  DiscoveredCatalogCampaign,
   PreflightCheckInput,
   RadarCampaign,
 } from '../../shared/types';
@@ -18,6 +21,7 @@ import {
   isGenericBroadHashtag,
   isOfficialBrandCreatorHandle,
   mergeRules,
+  normalizeAllowedPlatforms,
   normalizeCampaignSlug,
   normalizeContentRewardsUrl,
   runPreflightCheck,
@@ -25,7 +29,9 @@ import {
 } from '../../shared/engine';
 import {
   appendActivity,
+  CREDIT_ACTION_COSTS,
   type ClipfyDatabase,
+  chargeCreditsAtomic,
   getCampaignBudgetMetrics,
   getDbSnapshot,
   incrementCacheHitSaved,
@@ -33,6 +39,7 @@ import {
   notifyWatchersOfLowBudget,
   recordBudgetSnapshot,
   recordUserClipperStreak,
+  refundCreditsAtomic,
   resolveCampaignSnapshotKey,
   resolveEffectivePlanTier,
   sortPublicAuditFeed,
@@ -48,8 +55,10 @@ import {
   generateHookAndCapCutStudio,
 } from '../gemini';
 import { type AuthedRequest, requireAuth } from '../middleware/auth';
-import { createRateLimiter } from '../middleware/rateLimit';
+import { analyzeRateLimiter, createRateLimiter } from '../middleware/rateLimit';
+import { assertSafeExternalUrl, SsrfValidationError } from '../security/ssrf';
 import {
+  discoverLiveContentRewardsCatalog,
   discoverPublicContentRewardsCampaigns,
   fetchAndParseCampaign,
   isGenericSiteShellCopy,
@@ -89,13 +98,35 @@ publicRouter.get('/reviews', (_req, res) => {
 publicRouter.get('/snapshots/:token', getPublicSnapshotHandler);
 
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+export const REFRESH_COOLDOWN_MS = 30 * 60 * 1000; // 30 minutes
 const lastResearchAtByUser = new Map<string, number>();
 
-const analyzeRateLimiter = createRateLimiter({
-  windowMs: 60 * 1000,
-  maxRequests: 20,
-  message: 'Campaign analysis rate limit reached. Please wait a moment before analyzing more campaigns.',
-});
+export function checkCampaignRefreshCooldown(
+  db: ClipfyDatabase,
+  campaignSlug: string,
+  isAdmin: boolean,
+  nowMs = Date.now()
+): { blocked: boolean; retryAfterSeconds: number } {
+  if (isAdmin) {
+    return { blocked: false, retryAfterSeconds: 0 };
+  }
+  const lastIso = db.campaignRefreshCooldowns?.[campaignSlug];
+  if (!lastIso) {
+    return { blocked: false, retryAfterSeconds: 0 };
+  }
+  const lastMs = Date.parse(lastIso);
+  if (!Number.isFinite(lastMs)) {
+    return { blocked: false, retryAfterSeconds: 0 };
+  }
+  const elapsedMs = nowMs - lastMs;
+  if (elapsedMs < REFRESH_COOLDOWN_MS) {
+    return {
+      blocked: true,
+      retryAfterSeconds: Math.max(1, Math.ceil((REFRESH_COOLDOWN_MS - elapsedMs) / 1000)),
+    };
+  }
+  return { blocked: false, retryAfterSeconds: 0 };
+}
 
 const hookStudioRateLimiter = createRateLimiter({
   windowMs: 60 * 1000,
@@ -202,7 +233,7 @@ function resolveStrictMatchTerms(campaign: Partial<Campaign>): string[] {
   return Array.from(new Set(fallback));
 }
 
-function sanitizeCampaignForDisplay(
+export function sanitizeCampaignForDisplay(
   campaign: Campaign,
   db?: ClipfyDatabase
 ): Campaign {
@@ -335,6 +366,297 @@ campaignsRouter.get('/radar', (_req: AuthedRequest, res) => {
   res.json({ radarCampaigns: buildDeduplicatedRadarList(db) });
 });
 
+export const DISCOVER_CATALOG_CACHE_TTL_MS = 45 * 60 * 1000; // 45 minutes
+export const DISCOVER_CATALOG_REFRESH_COOLDOWN_MS = 15 * 60 * 1000; // 15 minutes
+
+function buildFallbackCatalogFromDb(db: ClipfyDatabase): {
+  campaigns: DiscoveredCatalogCampaign[];
+  source: 'cached_fallback' | 'featured_fallback';
+} {
+  const prevCached = db.discoveredCatalogCache?.campaigns;
+  if (Array.isArray(prevCached) && prevCached.length > 0) {
+    return {
+      campaigns: prevCached.map((item) => ({
+        ...item,
+        source: 'cache' as const,
+      })),
+      source: 'cached_fallback',
+    };
+  }
+
+  const bySlug = new Map<string, DiscoveredCatalogCampaign>();
+  const radar = buildDeduplicatedRadarList(db);
+  for (const r of radar) {
+    const slug = normalizeCampaignSlug(r.crCampaignId || r.url || r.id);
+    if (!slug || bySlug.has(slug)) continue;
+    const estTotal =
+      typeof r.budgetRemainingPercent === 'number' &&
+      r.budgetRemainingPercent > 0 &&
+      r.budgetRemaining > 0
+        ? Math.round((r.budgetRemaining / r.budgetRemainingPercent) * 100)
+        : r.budgetRemaining;
+    bySlug.set(slug, {
+      id: r.crCampaignId || slug,
+      title: r.title,
+      url: r.url,
+      cpmRate: r.cpmRate,
+      remainingBudget: r.budgetRemaining,
+      totalBudget: Math.max(estTotal, r.budgetRemaining),
+      budgetLeftPct:
+        typeof r.budgetRemainingPercent === 'number'
+          ? Math.max(0, Math.min(100, Math.round(r.budgetRemainingPercent)))
+          : r.budgetRemaining > 0
+          ? 100
+          : 0,
+      allowedPlatforms: normalizeAllowedPlatforms(r.allowedPlatforms),
+      categoryTag: 'Creator Clips',
+      summary: r.summary,
+      aiBanned: r.aiBanned,
+      mandatoryHashtags: r.mandatoryHashtags,
+      source: 'cache',
+    });
+  }
+
+  for (const feat of db.systemConfig.featuredCampaigns || []) {
+    const m = (feat.url || '').match(/\/campaigns\/([a-zA-Z0-9_-]+)/i);
+    const id = m?.[1] || normalizeCampaignSlug(feat.id || feat.title);
+    const slug = normalizeCampaignSlug(id);
+    if (!slug || bySlug.has(slug)) continue;
+    const cpmMatch = (feat.cpmBadge || '').match(/(\d+(?:\.\d+)?)/);
+    const cpmRate = cpmMatch?.[1] ? Number(cpmMatch[1]) : 1.5;
+    bySlug.set(slug, {
+      id,
+      title: feat.title,
+      url: feat.url,
+      cpmRate: Number.isFinite(cpmRate) ? cpmRate : 1.5,
+      remainingBudget: 0,
+      totalBudget: 0,
+      budgetLeftPct: 0,
+      allowedPlatforms: ['tiktok', 'youtube', 'instagram'],
+      categoryTag: feat.tag || 'Featured',
+      source: 'featured',
+    });
+  }
+
+  return {
+    campaigns: Array.from(bySlug.values()),
+    source: 'featured_fallback',
+  };
+}
+
+export function createDiscoverCatalogHandler(
+  discoverFn: typeof discoverLiveContentRewardsCatalog = discoverLiveContentRewardsCatalog
+): RequestHandler {
+  return async (req: AuthedRequest, res) => {
+    try {
+      const db = getDbSnapshot();
+      const nowMs = Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+      const isAdmin = Boolean(req.user?.is_admin);
+      const refreshRequested =
+        req.query.refresh === 'true' || req.query.refresh === '1';
+
+      const cacheEntry = db.discoveredCatalogCache;
+      const lastRefreshAnchor =
+        cacheEntry?.lastManualRefreshAt || cacheEntry?.cachedAt;
+      const lastRefreshMs = lastRefreshAnchor ? Date.parse(lastRefreshAnchor) : NaN;
+      const nextRefreshMs = Number.isFinite(lastRefreshMs)
+        ? lastRefreshMs + DISCOVER_CATALOG_REFRESH_COOLDOWN_MS
+        : nowMs;
+      const nextRefreshAvailableAt =
+        nextRefreshMs > nowMs ? new Date(nextRefreshMs).toISOString() : null;
+
+      // 15-minute cooldown on manual ?refresh=true requests (bypassed for admins)
+      if (refreshRequested && !isAdmin && Number.isFinite(lastRefreshMs)) {
+        const elapsed = nowMs - lastRefreshMs;
+        if (elapsed < DISCOVER_CATALOG_REFRESH_COOLDOWN_MS) {
+          const retryAfterSeconds = Math.max(
+            1,
+            Math.ceil((DISCOVER_CATALOG_REFRESH_COOLDOWN_MS - elapsed) / 1000)
+          );
+          const minsLeft = Math.ceil(retryAfterSeconds / 60);
+          res.status(429).json({
+            ok: false,
+            error: `Live feed refresh cooldown active. Try again in ${minsLeft} min (${retryAfterSeconds}s).`,
+            retryAfterSeconds,
+            lastSyncedAt: cacheEntry?.cachedAt || null,
+            nextRefreshAvailableAt: new Date(nextRefreshMs).toISOString(),
+          });
+          return;
+        }
+      }
+
+      // 45-minute global Supabase/memory cache hit when not manually refreshing
+      if (
+        !refreshRequested &&
+        cacheEntry &&
+        Array.isArray(cacheEntry.campaigns) &&
+        cacheEntry.campaigns.length > 0 &&
+        Number.isFinite(Date.parse(cacheEntry.cachedAt)) &&
+        nowMs - Date.parse(cacheEntry.cachedAt) < DISCOVER_CATALOG_CACHE_TTL_MS
+      ) {
+        const payload: DiscoverCampaignsResponse = {
+          ok: true,
+          campaigns: cacheEntry.campaigns,
+          cached: true,
+          cookieNeedsRefresh: Boolean(cacheEntry.cookieNeedsRefresh),
+          lastSyncedAt: cacheEntry.cachedAt,
+          nextRefreshAvailableAt,
+          source: cacheEntry.source || 'live',
+        };
+        res.json(payload);
+        return;
+      }
+
+      // Live fetch ONLY from contentrewards.com (zero Apify spend)
+      const liveResult = await discoverFn(db.systemConfig);
+      if (liveResult.campaigns.length > 0) {
+        await mutateDb((mDb) => {
+          mDb.discoveredCatalogCache = {
+            campaigns: liveResult.campaigns,
+            cachedAt: nowIso,
+            lastManualRefreshAt: refreshRequested
+              ? nowIso
+              : mDb.discoveredCatalogCache?.lastManualRefreshAt || nowIso,
+            cookieNeedsRefresh: false,
+            source: 'live',
+          };
+          mDb.systemConfig.cookieAuthAlert = null;
+        });
+
+        const payload: DiscoverCampaignsResponse = {
+          ok: true,
+          campaigns: liveResult.campaigns,
+          cached: false,
+          cookieNeedsRefresh: false,
+          lastSyncedAt: nowIso,
+          nextRefreshAvailableAt: new Date(
+            nowMs + DISCOVER_CATALOG_REFRESH_COOLDOWN_MS
+          ).toISOString(),
+          source: 'live',
+        };
+        res.json(payload);
+        return;
+      }
+
+      // Graceful fallback when 401/403 or zero items returned
+      const fallback = buildFallbackCatalogFromDb(db);
+      const fallbackSyncedAt = cacheEntry?.cachedAt || nowIso;
+
+      await mutateDb((mDb) => {
+        if (liveResult.httpStatus === 401 || liveResult.httpStatus === 403) {
+          mDb.systemConfig.botStatus = 'rejected';
+          mDb.systemConfig.cookieAuthAlert = {
+            statusCode: liveResult.httpStatus,
+            message:
+              liveResult.error ||
+              `contentrewards.com returned HTTP ${liveResult.httpStatus}. Update CONTENTREWARDS_COOKIE in Admin Console.`,
+            detectedAt: nowIso,
+          };
+        }
+        if (mDb.discoveredCatalogCache?.campaigns?.length) {
+          mDb.discoveredCatalogCache.cookieNeedsRefresh = liveResult.cookieNeedsRefresh;
+          if (refreshRequested) {
+            mDb.discoveredCatalogCache.lastManualRefreshAt = nowIso;
+          }
+        } else {
+          mDb.discoveredCatalogCache = {
+            campaigns: fallback.campaigns,
+            cachedAt: fallbackSyncedAt,
+            lastManualRefreshAt: nowIso,
+            cookieNeedsRefresh: liveResult.cookieNeedsRefresh,
+            source: fallback.source,
+          };
+        }
+      });
+
+      const payload: DiscoverCampaignsResponse = {
+        ok: true,
+        campaigns: fallback.campaigns,
+        cached: true,
+        cookieNeedsRefresh: liveResult.cookieNeedsRefresh,
+        lastSyncedAt: fallbackSyncedAt,
+        nextRefreshAvailableAt: refreshRequested
+          ? new Date(nowMs + DISCOVER_CATALOG_REFRESH_COOLDOWN_MS).toISOString()
+          : nextRefreshAvailableAt,
+        source: fallback.source,
+      };
+      res.json(payload);
+    } catch (err) {
+      const db = getDbSnapshot();
+      const fallback = buildFallbackCatalogFromDb(db);
+      res.json({
+        ok: true,
+        campaigns: fallback.campaigns,
+        cached: true,
+        cookieNeedsRefresh: true,
+        lastSyncedAt: db.discoveredCatalogCache?.cachedAt || null,
+        nextRefreshAvailableAt: null,
+        source: fallback.source,
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Unable to sync live campaigns.',
+      });
+    }
+  };
+}
+
+campaignsRouter.get('/discover', createDiscoverCatalogHandler());
+
+campaignsRouter.post('/watch-slug', async (req: AuthedRequest, res) => {
+  const { slug, url } = (req.body || {}) as { slug?: string; url?: string };
+  const rawSlug =
+    (typeof slug === 'string' && slug.trim()) ||
+    (typeof url === 'string' && url.match(/\/campaigns\/([a-zA-Z0-9_-]+)/i)?.[1]) ||
+    '';
+  const normalizedSlug = normalizeCampaignSlug(rawSlug);
+  if (!normalizedSlug) {
+    res.status(400).json({ ok: false, error: 'A valid campaign slug is required.' });
+    return;
+  }
+
+  try {
+    const result = await mutateDb((db) => {
+      const user = db.users.find((u) => u.id === req.user!.id);
+      if (!user) throw new Error('User not found.');
+
+      const current = Array.isArray(user.watchedCampaignSlugs)
+        ? user.watchedCampaignSlugs
+        : [];
+      const alreadyWatched = current.includes(normalizedSlug);
+
+      user.watchedCampaignSlugs = alreadyWatched
+        ? current.filter((s) => s !== normalizedSlug)
+        : [...current, normalizedSlug];
+
+      if (!alreadyWatched) {
+        const matched = db.campaigns.find(
+          (c) =>
+            normalizeCampaignSlug(c.campaignSlug || c.crCampaignId || c.id) ===
+            normalizedSlug
+        );
+        if (matched) {
+          notifyWatchersOfLowBudget(db, matched);
+        }
+      }
+
+      return {
+        watched: !alreadyWatched,
+        watchedCampaignSlugs: user.watchedCampaignSlugs,
+        user: toPublicUser(user, db),
+      };
+    });
+
+    res.json(result);
+  } catch (err) {
+    res.status(404).json({
+      ok: false,
+      error: err instanceof Error ? err.message : 'Unable to update watchlist.',
+    });
+  }
+});
+
 campaignsRouter.post('/radar/discover', async (_req: AuthedRequest, res) => {
   const db = getDbSnapshot();
   const cached = buildDeduplicatedRadarList(db);
@@ -400,6 +722,7 @@ function applyBotUpdatesAndOverrides(params: {
       db.systemConfig.botCookiesEncrypted = firstActive.cookiesEncrypted;
       db.systemConfig.botCookieSummary = firstActive.cookieSummary;
       db.systemConfig.botStatus = 'active';
+      db.systemConfig.cookieAuthAlert = null;
     } else if (db.systemConfig.botPool.length > 0) {
       db.systemConfig.botStatus = 'expired';
     }
@@ -450,13 +773,31 @@ export async function executeCampaignPipeline(params: {
   const user = snapshot.users.find((u) => u.id === params.userId);
   if (!user) throw new Error('User not found.');
 
-  const scraped = await fetchAndParseCampaign({
-    rawUrl: params.rawUrl,
-    userId: user.id,
-    personalCookiesEncrypted: user.personalCrCookiesEncrypted,
-    personalCrStatus: user.personalCrStatus,
-    systemConfig: snapshot.systemConfig,
-  });
+  let scraped: Awaited<ReturnType<typeof fetchAndParseCampaign>>;
+  try {
+    scraped = await fetchAndParseCampaign({
+      rawUrl: params.rawUrl,
+      userId: user.id,
+      personalCookiesEncrypted: user.personalCrCookiesEncrypted,
+      personalCrStatus: user.personalCrStatus,
+      systemConfig: snapshot.systemConfig,
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    const match = msg.match(/HTTP\s*(401|403)\b/i);
+    if (match) {
+      const code = Number(match[1]) as 401 | 403;
+      await mutateDb((mDb) => {
+        mDb.systemConfig.botStatus = 'rejected';
+        mDb.systemConfig.cookieAuthAlert = {
+          statusCode: code,
+          message: `Content Rewards returned HTTP ${code}. Update CONTENTREWARDS_COOKIE in Admin Console.`,
+          detectedAt: new Date().toISOString(),
+        };
+      });
+    }
+    throw err;
+  }
 
   const campaignSlug = normalizeCampaignSlug(scraped.crCampaignId);
   const existingForSameSlug =
@@ -469,12 +810,15 @@ export async function executeCampaignPipeline(params: {
 
   let finalRules = mergeRules(scraped.rules, {});
 
+  const allowedPlatforms = normalizeAllowedPlatforms(scraped.allowedPlatforms);
+
   const discovery = await runCompetitorDiscovery({
     campaignId: params.campaignId,
     campaignSlug,
     searchQueries: scraped.searchQueries,
     strictMatchTerms: scraped.strictMatchTerms,
     rules: finalRules,
+    allowedPlatforms,
     startDate: scraped.startDate,
     systemConfig: snapshot.systemConfig,
     existingVideos: params.bypassCache
@@ -544,6 +888,7 @@ export async function executeCampaignPipeline(params: {
       `Strict match terms: ${scraped.strictMatchTerms.join(', ') || 'None'}`,
     ],
     rules: finalRules,
+    allowedPlatforms,
     subjectEntities: scraped.subjectEntities,
     searchQueries: scraped.searchQueries,
     strictMatchTerms: scraped.strictMatchTerms,
@@ -571,6 +916,21 @@ export async function executeCampaignPipeline(params: {
 
     if (!db.topVideosBySlug) db.topVideosBySlug = {};
     db.topVideosBySlug[campaignSlug] = isolatedVideos.map((v) => ({ ...v }));
+
+    if (!db.campaignCache) db.campaignCache = {};
+    db.campaignCache[campaignSlug] = {
+      campaignSlug,
+      crCampaignId: scraped.crCampaignId,
+      url: scraped.normalizedUrl,
+      title: scraped.title,
+      summary: scraped.summary,
+      allowedPlatforms,
+      campaign: { ...campaignRecord },
+      cachedAt: nowIso,
+    };
+
+    if (!db.campaignRefreshCooldowns) db.campaignRefreshCooldowns = {};
+    db.campaignRefreshCooldowns[campaignSlug] = nowIso;
 
     const idx = db.campaigns.findIndex((c) => c.id === campaignRecord.id);
     if (idx >= 0) {
@@ -632,45 +992,62 @@ export async function executeCampaignPipeline(params: {
   return campaignRecord;
 }
 
+function isCacheCandidateValid(c: Campaign, nowMs: number): boolean {
+  if (c.status === 'error') return false;
+  if (!c.strictMatchTerms?.length && !c.searchQueries?.length) {
+    return false;
+  }
+  if ((c.rules?.mandatoryHashtags || []).some((t) => isBlacklistedHashtag(t))) {
+    return false;
+  }
+  if (isGenericSiteShellCopy(c.summary, c.crCampaignId, c.title)) {
+    return false;
+  }
+  if (
+    (c.platformStats || []).some(
+      (s) =>
+        s.status !== 'skipped' &&
+        (s.status === 'blocked' ||
+          (s.errorMessage && isApifyQuotaOrBillingError(s.errorMessage)))
+    )
+  ) {
+    return false;
+  }
+  const ts = Date.parse(c.cachedAt || '');
+  return Number.isFinite(ts) && nowMs - ts < CACHE_TTL_MS;
+}
+
 export function findFreshCachedCampaignForSlug(
   db: ClipfyDatabase,
   campaignSlug: string,
   nowMs = Date.now()
 ): Campaign | undefined {
+  const canonicalEntry = db.campaignCache?.[campaignSlug];
+  if (canonicalEntry?.campaign) {
+    const candidate: Campaign = {
+      ...canonicalEntry.campaign,
+      allowedPlatforms: normalizeAllowedPlatforms(
+        canonicalEntry.allowedPlatforms || canonicalEntry.campaign.allowedPlatforms
+      ),
+      cachedAt: canonicalEntry.cachedAt || canonicalEntry.campaign.cachedAt,
+    };
+    if (isCacheCandidateValid(candidate, nowMs)) {
+      return candidate;
+    }
+  }
+
   return [...db.campaigns]
     .filter((c) => {
       const cSlug = c.campaignSlug || normalizeCampaignSlug(c.crCampaignId);
       if (cSlug !== campaignSlug) return false;
-      if (c.status === 'error') return false;
-      if (!c.strictMatchTerms?.length && !c.searchQueries?.length) {
-        return false;
-      }
-      if ((c.rules?.mandatoryHashtags || []).some((t) => isBlacklistedHashtag(t))) {
-        return false;
-      }
-      if (isGenericSiteShellCopy(c.summary, c.crCampaignId, c.title)) {
-        return false;
-      }
-      if (
-        (c.platformStats || []).some(
-          (s) =>
-            s.status === 'blocked' ||
-            (s.errorMessage && isApifyQuotaOrBillingError(s.errorMessage))
-        )
-      ) {
-        return false;
-      }
-      return true;
+      const withUpdatedAt = { ...c, cachedAt: c.cachedAt || c.updatedAt };
+      return isCacheCandidateValid(withUpdatedAt, nowMs);
     })
     .sort(
       (a, b) =>
         Date.parse(b.cachedAt || b.updatedAt) -
         Date.parse(a.cachedAt || a.updatedAt)
-    )
-    .find((c) => {
-      const ts = Date.parse(c.cachedAt || c.updatedAt);
-      return Number.isFinite(ts) && nowMs - ts < CACHE_TTL_MS;
-    });
+    )[0];
 }
 
 export async function serveCachedCampaignToUser(params: {
@@ -701,6 +1078,7 @@ export async function serveCachedCampaignToUser(params: {
       freshCached.videos;
 
     const cleanRules = mergeRules(freshCached.rules, {});
+    const allowedPlatforms = normalizeAllowedPlatforms(freshCached.allowedPlatforms);
     const isolatedRaw = slugBucket.map(
       ({
         engagementRate: _e,
@@ -720,13 +1098,37 @@ export async function serveCachedCampaignToUser(params: {
       },
     });
     const isolatedVideos = top5Result.videos;
+    const syncedPlatformStats = (freshCached.platformStats && freshCached.platformStats.length > 0
+      ? freshCached.platformStats
+      : top5Result.platformStats
+    ).map((s) => {
+      const pKey =
+        s.platform === 'TikTok'
+          ? 'tiktok'
+          : s.platform === 'YouTube Shorts'
+          ? 'youtube'
+          : 'instagram';
+      if (!allowedPlatforms.includes(pKey)) {
+        return {
+          ...s,
+          status: 'skipped' as const,
+          foundCount: 0,
+          matchedTagsDateCount: 0,
+          passedFullBriefCount: 0,
+          fallbackReason: 'Excluded by campaign brief',
+        };
+      }
+      return s;
+    });
 
     const cloned: Campaign = sanitizeCampaignForDisplay({
       ...freshCached,
       id: targetId,
       userId,
       campaignSlug,
+      allowedPlatforms,
       rules: cleanRules,
+      platformStats: syncedPlatformStats,
       videos: isolatedVideos,
       topVideos: isolatedVideos,
       kpis: top5Result.kpis,
@@ -794,6 +1196,7 @@ campaignsRouter.post('/analyze', analyzeRateLimiter, async (req: AuthedRequest, 
 
   let crCampaignId: string;
   try {
+    assertSafeExternalUrl(url.trim(), { extraAllowedHosts: ['contentrewards.com'] });
     crCampaignId = normalizeContentRewardsUrl(url).crCampaignId;
   } catch (err) {
     res.status(400).json({
@@ -803,12 +1206,15 @@ campaignsRouter.post('/analyze', analyzeRateLimiter, async (req: AuthedRequest, 
     return;
   }
 
+  let chargedCampaignId: string | undefined;
+  let chargedAmount = 0;
+
   try {
     const snap = getDbSnapshot();
     const nowMs = Date.now();
     const campaignSlug = normalizeCampaignSlug(crCampaignId);
 
-    // Global < 6h Cache check unless forceRefresh is requested
+    // Global < 6h Cache check unless forceRefresh is requested (0 Credits)
     if (!forceRefresh) {
       const freshCached = findFreshCachedCampaignForSlug(snap, campaignSlug, nowMs);
 
@@ -825,7 +1231,26 @@ campaignsRouter.post('/analyze', analyzeRateLimiter, async (req: AuthedRequest, 
         res.status(201).json({
           campaign: servedCampaign,
           cached: true,
+          creditsCharged: 0,
           ...(latestOwner ? { user: toPublicUser(latestOwner, latestSnap) } : {}),
+        });
+        return;
+      }
+    }
+
+    // 30-minute per-campaign cooldown on manual Refresh clicks (admins can bypass)
+    if (forceRefresh) {
+      const refreshGate = checkCampaignRefreshCooldown(
+        snap,
+        campaignSlug,
+        Boolean(req.user?.is_admin),
+        nowMs
+      );
+      if (refreshGate.blocked) {
+        const minsLeft = Math.ceil(refreshGate.retryAfterSeconds / 60);
+        res.status(429).json({
+          error: `Refresh cooldown active for this campaign. Try again in ${minsLeft} min (${refreshGate.retryAfterSeconds}s).`,
+          retryAfterSeconds: refreshGate.retryAfterSeconds,
         });
         return;
       }
@@ -849,14 +1274,35 @@ campaignsRouter.post('/analyze', analyzeRateLimiter, async (req: AuthedRequest, 
       }
     }
 
-    lastResearchAtByUser.set(req.user!.id, nowMs);
-
     const existingForUser = snap.campaigns.find(
       (c) => c.userId === req.user!.id && c.crCampaignId === crCampaignId
     );
     const campaignId =
       existingForUser?.id ||
       `camp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+    const chargeResult = await mutateDb((mDb) =>
+      chargeCreditsAtomic(mDb, {
+        actorUserId: req.user!.id,
+        amount: CREDIT_ACTION_COSTS.live_analyze,
+        reason: `Live campaign scrape & Top 5 audit (${campaignSlug})`,
+        campaignId,
+      })
+    );
+    if (!chargeResult.ok) {
+      res.status(402).json({
+        ok: false,
+        code: 'INSUFFICIENT_CREDITS',
+        error: `Insufficient credits. Required ${CREDIT_ACTION_COSTS.live_analyze}, you have ${chargeResult.balance}.`,
+        required: CREDIT_ACTION_COSTS.live_analyze,
+        balance: chargeResult.balance,
+      });
+      return;
+    }
+
+    chargedCampaignId = campaignId;
+    chargedAmount = CREDIT_ACTION_COSTS.live_analyze;
+    lastResearchAtByUser.set(req.user!.id, nowMs);
 
     const campaign = await executeCampaignPipeline({
       userId: req.user!.id,
@@ -870,9 +1316,18 @@ campaignsRouter.post('/analyze', analyzeRateLimiter, async (req: AuthedRequest, 
     res.status(201).json({
       campaign,
       cached: false,
+      creditsCharged: chargedAmount,
       ...(latestOwner ? { user: toPublicUser(latestOwner, latestSnap) } : {}),
     });
   } catch (err) {
+    if (chargedAmount > 0) {
+      await refundCreditsAtomic({
+        actorUserId: req.user!.id,
+        amount: chargedAmount,
+        reason: `Automatic credit refund: live campaign scrape failed`,
+        campaignId: chargedCampaignId,
+      }).catch(() => {});
+    }
     res.status(400).json({
       error:
         err instanceof Error ? err.message : 'Failed to analyze campaign URL.',
@@ -890,6 +1345,42 @@ campaignsRouter.post('/:id/rerun', analyzeRateLimiter, async (req: AuthedRequest
     return;
   }
 
+  const campaignSlug =
+    existing.campaignSlug || normalizeCampaignSlug(existing.crCampaignId || existing.id);
+  const refreshGate = checkCampaignRefreshCooldown(
+    db,
+    campaignSlug,
+    Boolean(req.user?.is_admin),
+    Date.now()
+  );
+  if (refreshGate.blocked) {
+    const minsLeft = Math.ceil(refreshGate.retryAfterSeconds / 60);
+    res.status(429).json({
+      error: `Refresh cooldown active for this campaign. Try again in ${minsLeft} min (${refreshGate.retryAfterSeconds}s).`,
+      retryAfterSeconds: refreshGate.retryAfterSeconds,
+    });
+    return;
+  }
+
+  const chargeResult = await mutateDb((mDb) =>
+    chargeCreditsAtomic(mDb, {
+      actorUserId: req.user!.id,
+      amount: CREDIT_ACTION_COSTS.live_analyze,
+      reason: `Live campaign refresh & Top 5 audit (${existing.title})`,
+      campaignId: existing.id,
+    })
+  );
+  if (!chargeResult.ok) {
+    res.status(402).json({
+      ok: false,
+      code: 'INSUFFICIENT_CREDITS',
+      error: `Insufficient credits. Required ${CREDIT_ACTION_COSTS.live_analyze}, you have ${chargeResult.balance}.`,
+      required: CREDIT_ACTION_COSTS.live_analyze,
+      balance: chargeResult.balance,
+    });
+    return;
+  }
+
   try {
     const campaign = await executeCampaignPipeline({
       userId: existing.userId,
@@ -898,8 +1389,21 @@ campaignsRouter.post('/:id/rerun', analyzeRateLimiter, async (req: AuthedRequest
       existingCampaign: existing,
       bypassCache: true,
     });
-    res.json({ campaign });
+    const latestSnap = getDbSnapshot();
+    const latestOwner = latestSnap.users.find((u) => u.id === req.user!.id);
+    res.json({
+      campaign,
+      cached: false,
+      creditsCharged: CREDIT_ACTION_COSTS.live_analyze,
+      ...(latestOwner ? { user: toPublicUser(latestOwner, latestSnap) } : {}),
+    });
   } catch (err) {
+    await refundCreditsAtomic({
+      actorUserId: req.user!.id,
+      amount: CREDIT_ACTION_COSTS.live_analyze,
+      reason: `Automatic credit refund: campaign re-run failed (${existing.title})`,
+      campaignId: existing.id,
+    }).catch(() => {});
     res.status(400).json({
       error:
         err instanceof Error ? err.message : 'Failed to re-run campaign audit.',
@@ -1008,14 +1512,13 @@ campaignsRouter.post('/:id/add-video', async (req: AuthedRequest, res) => {
 
   let parsedUrl: URL;
   try {
-    parsedUrl = new URL(videoUrl.trim());
-    if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
-      throw new Error('Invalid protocol');
-    }
-  } catch {
+    parsedUrl = assertSafeExternalUrl(videoUrl.trim());
+  } catch (err) {
     res.status(400).json({
       error:
-        'Enter a valid http/https TikTok, YouTube Shorts, or Instagram Reel URL.',
+        err instanceof SsrfValidationError
+          ? err.message
+          : 'Enter a valid http/https TikTok, YouTube Shorts, or Instagram Reel URL.',
     });
     return;
   }
@@ -1166,10 +1669,30 @@ campaignsRouter.post(
           cachedAt: cachedEntry.cachedAt,
         },
         cached: true,
+        creditsCharged: 0,
         tailoredToDna: Boolean(clipperDna),
       });
       return;
     }
+  }
+
+  const hookCharge = await mutateDb((mDb) =>
+    chargeCreditsAtomic(mDb, {
+      actorUserId: req.user!.id,
+      amount: CREDIT_ACTION_COSTS.hook_studio,
+      reason: `AI Hook Studio & SRT generation (${campaign.title})`,
+      campaignId: campaign.id,
+    })
+  );
+  if (!hookCharge.ok) {
+    res.status(402).json({
+      ok: false,
+      code: 'INSUFFICIENT_CREDITS',
+      error: `Insufficient credits. Required ${CREDIT_ACTION_COSTS.hook_studio}, you have ${hookCharge.balance}.`,
+      required: CREDIT_ACTION_COSTS.hook_studio,
+      balance: hookCharge.balance,
+    });
+    return;
   }
 
   try {
@@ -1182,7 +1705,7 @@ campaignsRouter.post(
     const nowIso = new Date().toISOString();
     const storedStudio = { ...studio, cached: false, cachedAt: nowIso };
 
-    await mutateDb((mDb) => {
+    const updatedOwner = await mutateDb((mDb) => {
       if (!mDb.hookStudioCache) mDb.hookStudioCache = {};
       mDb.hookStudioCache[cacheKey] = {
         key: cacheKey,
@@ -1202,16 +1725,26 @@ campaignsRouter.post(
         type: 'gemini_analysis',
         title: `AI Hook & CapCut Studio (${campaign.title})`,
         detail: `Generated ${studio.hooks.length} hooks and ${studio.blueprints.length} CapCut blueprints via ${studio.modelUsed}.`,
-        creditsDelta: 0,
+        creditsDelta: -CREDIT_ACTION_COSTS.hook_studio,
       });
+      const owner = mDb.users.find((u) => u.id === req.user!.id);
+      return owner ? toPublicUser(owner, mDb) : undefined;
     });
 
     res.json({
       studio: storedStudio,
       cached: false,
+      creditsCharged: CREDIT_ACTION_COSTS.hook_studio,
+      ...(updatedOwner ? { user: updatedOwner } : {}),
       tailoredToDna: Boolean(clipperDna),
     });
   } catch (err) {
+    await refundCreditsAtomic({
+      actorUserId: req.user!.id,
+      amount: CREDIT_ACTION_COSTS.hook_studio,
+      reason: `Automatic credit refund: AI Hook Studio generation failed (${campaign.title})`,
+      campaignId: campaign.id,
+    }).catch(() => {});
     res.status(502).json({
       error:
         err instanceof Error
@@ -1273,10 +1806,30 @@ hooksRouter.post('/', hookStudioRateLimiter, async (req: AuthedRequest, res) => 
           cachedAt: cachedEntry.cachedAt,
         },
         cached: true,
+        creditsCharged: 0,
         tailoredToDna: Boolean(clipperDna),
       });
       return;
     }
+  }
+
+  const hookCharge = await mutateDb((mDb) =>
+    chargeCreditsAtomic(mDb, {
+      actorUserId: req.user!.id,
+      amount: CREDIT_ACTION_COSTS.hook_studio,
+      reason: `AI Hook Studio generation (${campaign.title})`,
+      campaignId: campaign.id,
+    })
+  );
+  if (!hookCharge.ok) {
+    res.status(402).json({
+      ok: false,
+      code: 'INSUFFICIENT_CREDITS',
+      error: `Insufficient credits. Required ${CREDIT_ACTION_COSTS.hook_studio}, you have ${hookCharge.balance}.`,
+      required: CREDIT_ACTION_COSTS.hook_studio,
+      balance: hookCharge.balance,
+    });
+    return;
   }
 
   try {
@@ -1289,7 +1842,7 @@ hooksRouter.post('/', hookStudioRateLimiter, async (req: AuthedRequest, res) => 
     const nowIso = new Date().toISOString();
     const storedStudio = { ...studio, cached: false, cachedAt: nowIso };
 
-    await mutateDb((mDb) => {
+    const updatedOwner = await mutateDb((mDb) => {
       if (!mDb.hookStudioCache) mDb.hookStudioCache = {};
       mDb.hookStudioCache[cacheKey] = {
         key: cacheKey,
@@ -1304,14 +1857,24 @@ hooksRouter.post('/', hookStudioRateLimiter, async (req: AuthedRequest, res) => 
       }
       mDb.systemConfig.telemetry.geminiCalls += 1;
       touchUserActivity(mDb, req.user!.id);
+      const owner = mDb.users.find((u) => u.id === req.user!.id);
+      return owner ? toPublicUser(owner, mDb) : undefined;
     });
 
     res.json({
       studio: storedStudio,
       cached: false,
+      creditsCharged: CREDIT_ACTION_COSTS.hook_studio,
+      ...(updatedOwner ? { user: updatedOwner } : {}),
       tailoredToDna: Boolean(clipperDna),
     });
   } catch (err) {
+    await refundCreditsAtomic({
+      actorUserId: req.user!.id,
+      amount: CREDIT_ACTION_COSTS.hook_studio,
+      reason: `Automatic credit refund: AI Hook Studio failed (${campaign.title})`,
+      campaignId: campaign.id,
+    }).catch(() => {});
     res.status(502).json({
       error:
         err instanceof Error
@@ -1393,6 +1956,25 @@ campaignsRouter.post(
     return;
   }
 
+  const shieldCharge = await mutateDb((mDb) =>
+    chargeCreditsAtomic(mDb, {
+      actorUserId: req.user!.id,
+      amount: CREDIT_ACTION_COSTS.rejection_shield,
+      reason: `Rejection Shield pre-submit audit (${campaign.title})`,
+      campaignId: campaign.id,
+    })
+  );
+  if (!shieldCharge.ok) {
+    res.status(402).json({
+      ok: false,
+      code: 'INSUFFICIENT_CREDITS',
+      error: `Insufficient credits. Required ${CREDIT_ACTION_COSTS.rejection_shield}, you have ${shieldCharge.balance}.`,
+      required: CREDIT_ACTION_COSTS.rejection_shield,
+      balance: shieldCharge.balance,
+    });
+    return;
+  }
+
   try {
     const audit = await auditSubmissionRejectionShield({
       campaign,
@@ -1402,7 +1984,7 @@ campaignsRouter.post(
       platform,
     });
 
-    await mutateDb((mDb) => {
+    const updatedOwner = await mutateDb((mDb) => {
       if (!mDb.systemConfig.telemetry) {
         mDb.systemConfig.telemetry = { geminiCalls: 0, crayoJobs: 0, cacheHits: 0 };
       }
@@ -1413,12 +1995,24 @@ campaignsRouter.post(
         type: 'gemini_analysis',
         title: `Rejection Shield Audit (${platform || 'Short-Form'}): ${audit.verdictLabel}`,
         detail: `${campaign.title} audited via ${audit.modelUsed}.`,
-        creditsDelta: 0,
+        creditsDelta: -CREDIT_ACTION_COSTS.rejection_shield,
       });
+      const owner = mDb.users.find((u) => u.id === req.user!.id);
+      return owner ? toPublicUser(owner, mDb) : undefined;
     });
 
-    res.json({ audit });
+    res.json({
+      audit,
+      creditsCharged: CREDIT_ACTION_COSTS.rejection_shield,
+      ...(updatedOwner ? { user: updatedOwner } : {}),
+    });
   } catch (err) {
+    await refundCreditsAtomic({
+      actorUserId: req.user!.id,
+      amount: CREDIT_ACTION_COSTS.rejection_shield,
+      reason: `Automatic credit refund: Rejection Shield audit failed (${campaign.title})`,
+      campaignId: campaign.id,
+    }).catch(() => {});
     res.status(502).json({
       error:
         err instanceof Error
@@ -1625,9 +2219,13 @@ analyzeBatchRouter.post('/', analyzeRateLimiter, async (req: AuthedRequest, res)
 
   const items: BatchScanItem[] = [];
   const errors: Array<{ url: string; error: string }> = [];
+  let insufficientErr: { required: number; balance: number; error: string } | null = null;
 
   for (const targetUrl of uniqueUrls) {
+    let chargedCampaignId: string | undefined;
+    let chargedLive = false;
     try {
+      assertSafeExternalUrl(targetUrl, { extraAllowedHosts: ['contentrewards.com'] });
       const { crCampaignId } = normalizeContentRewardsUrl(targetUrl);
       const campaignSlug = normalizeCampaignSlug(crCampaignId);
       const currentSnap = getDbSnapshot();
@@ -1644,12 +2242,47 @@ analyzeBatchRouter.post('/', analyzeRateLimiter, async (req: AuthedRequest, res)
           auditFeedOptions: { source: 'user_audit' },
         });
       } else {
+        if (body.forceRefresh) {
+          const refreshGate = checkCampaignRefreshCooldown(
+            currentSnap,
+            campaignSlug,
+            Boolean(req.user?.is_admin),
+            Date.now()
+          );
+          if (refreshGate.blocked) {
+            const minsLeft = Math.ceil(refreshGate.retryAfterSeconds / 60);
+            throw new Error(
+              `Refresh cooldown active for ${campaignSlug}. Try again in ${minsLeft} min.`
+            );
+          }
+        }
         const existingForUser = currentSnap.campaigns.find(
           (c) => c.userId === req.user!.id && c.crCampaignId === crCampaignId
         );
         const campaignId =
           existingForUser?.id ||
           `camp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+        const chargeResult = await mutateDb((mDb) =>
+          chargeCreditsAtomic(mDb, {
+            actorUserId: req.user!.id,
+            amount: CREDIT_ACTION_COSTS.live_analyze,
+            reason: `Batch live campaign scrape (${campaignSlug})`,
+            campaignId,
+          })
+        );
+        if (!chargeResult.ok) {
+          const errMsg = `Insufficient credits. Required ${CREDIT_ACTION_COSTS.live_analyze}, you have ${chargeResult.balance}.`;
+          insufficientErr = {
+            required: CREDIT_ACTION_COSTS.live_analyze,
+            balance: chargeResult.balance,
+            error: errMsg,
+          };
+          throw new Error(errMsg);
+        }
+        chargedCampaignId = campaignId;
+        chargedLive = true;
+
         analyzedCampaign = await executeCampaignPipeline({
           userId: req.user!.id,
           campaignId,
@@ -1691,6 +2324,14 @@ analyzeBatchRouter.post('/', analyzeRateLimiter, async (req: AuthedRequest, res)
         estimatedHoursToEmpty: burnVelocity.estimatedHoursLeft ?? null,
       });
     } catch (err) {
+      if (chargedLive) {
+        await refundCreditsAtomic({
+          actorUserId: req.user!.id,
+          amount: CREDIT_ACTION_COSTS.live_analyze,
+          reason: `Automatic credit refund: batch scrape failed (${targetUrl})`,
+          campaignId: chargedCampaignId,
+        }).catch(() => {});
+      }
       errors.push({
         url: targetUrl,
         error:
@@ -1700,6 +2341,19 @@ analyzeBatchRouter.post('/', analyzeRateLimiter, async (req: AuthedRequest, res)
   }
 
   if (items.length === 0 && errors.length > 0) {
+    if (insufficientErr) {
+      res.status(402).json({
+        ok: false,
+        code: 'INSUFFICIENT_CREDITS',
+        error: insufficientErr.error,
+        required: insufficientErr.required,
+        balance: insufficientErr.balance,
+        items: [],
+        totalProcessed: 0,
+        errors,
+      });
+      return;
+    }
     res.status(400).json({
       error: errors[0].error || 'Failed to analyze the pasted campaign URLs.',
       items: [],
@@ -1722,10 +2376,13 @@ analyzeBatchRouter.post('/', analyzeRateLimiter, async (req: AuthedRequest, res)
     items[0].isTopRoiPick = true;
   }
 
+  const finalSnap = getDbSnapshot();
+  const finalActor = finalSnap.users.find((u) => u.id === req.user!.id);
   const responsePayload: BatchScanResponse = {
     items,
     totalProcessed: uniqueUrls.length,
     ...(errors.length > 0 ? { errors } : {}),
+    ...(finalActor ? { user: toPublicUser(finalActor, finalSnap) } : {}),
   };
 
   res.json(responsePayload);

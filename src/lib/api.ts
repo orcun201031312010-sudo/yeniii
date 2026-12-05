@@ -2,6 +2,8 @@ import type {
   ActivityItem,
   AdminAuditFeedItem,
   AdminOverview,
+  AdminSystemHealthResponse,
+  AdminTelemetrySummary,
   BatchScanResponse,
   Campaign,
   CampaignRules,
@@ -11,6 +13,8 @@ import type {
   ConnectedYouTubeChannel,
   CookieHealthCheckResult,
   CreditLedgerEntry,
+  CreditWallet,
+  DiscoverCampaignsResponse,
   FeaturedCampaignItem,
   FolderInspectResult,
   GlobalAnnouncement,
@@ -41,6 +45,7 @@ import type {
   SocialThemePage,
   SupportChatMessage,
   SupportThread,
+  UserCreditsResponse,
   UserNotification,
   WinnerXRayResult,
   WorkspaceMetaPayload,
@@ -112,11 +117,15 @@ async function apiRequest<T>(
     const diagnostic = rawText.trim() ? rawText.trim().slice(0, 140) : `HTTP ${resp.status} (Empty)`;
     const err = new Error(
       data?.error || `HTTP ${resp.status}: ${diagnostic}`
-    ) as Error & { status?: number; code?: string };
+    ) as Error & { status?: number; code?: string; retryAfterSeconds?: number };
     err.status = resp.status;
     const maybeCode = (data as { code?: unknown } | null)?.code;
     if (typeof maybeCode === 'string') {
       err.code = maybeCode;
+    }
+    const maybeRetry = (data as { retryAfterSeconds?: unknown } | null)?.retryAfterSeconds;
+    if (typeof maybeRetry === 'number' && Number.isFinite(maybeRetry)) {
+      err.retryAfterSeconds = maybeRetry;
     }
     throw err;
   }
@@ -257,6 +266,18 @@ export const api = {
     apiRequest<WorkspaceMetaPayload>('/api/campaigns/workspace-meta'),
   getCampaignRadar: () =>
     apiRequest<{ radarCampaigns: RadarCampaign[] }>('/api/campaigns/radar'),
+  discoverCampaigns: (refresh = false) =>
+    apiRequest<DiscoverCampaignsResponse>(
+      refresh ? '/api/campaigns/discover?refresh=true' : '/api/campaigns/discover'
+    ),
+  toggleWatchSlug: (slug: string) =>
+    apiRequest<{ watched: boolean; watchedCampaignSlugs: string[]; user: PublicUser }>(
+      '/api/campaigns/watch-slug',
+      {
+        method: 'POST',
+        body: JSON.stringify({ slug }),
+      }
+    ),
   discoverPublicRadar: () =>
     apiRequest<{ radarCampaigns: RadarCampaign[]; discoveredNewCount: number }>(
       '/api/campaigns/radar/discover',
@@ -286,6 +307,22 @@ export const api = {
     apiRequest<BatchScanResponse>('/api/analyze-batch', {
       method: 'POST',
       body: JSON.stringify({ urls, forceRefresh }),
+    }),
+  analyzeRawBrief: (payload: {
+    rawText?: string;
+    imageBase64?: string;
+    imageMimeType?: string;
+    sourceUrl?: string;
+    runDiscovery?: boolean;
+  }) =>
+    apiRequest<{
+      ok: boolean;
+      sourceMode?: string;
+      campaign: Campaign;
+      user?: PublicUser;
+    }>('/api/analyze-raw', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     }),
   rerunCampaign: (id: string) =>
     apiRequest<{ campaign: Campaign }>(`/api/campaigns/${id}/rerun`, {
@@ -1074,7 +1111,12 @@ export const api = {
         method: 'DELETE',
       }
     ),
-  updateProfile: (payload: { name?: string; handle?: string; showOnLeaderboard?: boolean }) =>
+  updateProfile: (payload: {
+    name?: string;
+    handle?: string;
+    showOnLeaderboard?: boolean;
+    leaderboardPrivacy?: 'public' | 'masked';
+  }) =>
     apiRequest<{ success: boolean; user: PublicUser }>('/api/user/profile', {
       method: 'PUT',
       body: JSON.stringify(payload),
@@ -1089,6 +1131,20 @@ export const api = {
     ),
   getBillingHistory: () =>
     apiRequest<{ receipts: any[] }>('/api/user/billing-history'),
+  exportWorkspaceJson: () =>
+    apiRequest<any>('/api/user/export'),
+  getCredits: () =>
+    apiRequest<UserCreditsResponse>('/api/credits'),
+  claimDailyCredits: () =>
+    apiRequest<{
+      ok: boolean;
+      credits: CreditWallet;
+      user: PublicUser;
+      teamPoolOwnerEmail?: string;
+      nextDailyClaimAt: string;
+    }>('/api/credits/daily-claim', {
+      method: 'POST',
+    }),
   getLeaderboard: (params?: { league?: LeaderboardLeague; platform?: string }) => {
     const qs = new URLSearchParams();
     if (params?.league) qs.set('league', params.league);
@@ -1124,6 +1180,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  adminGetTelemetry: () =>
+    apiRequest<AdminTelemetrySummary>('/api/admin/telemetry'),
+  adminGetHealth: () =>
+    apiRequest<AdminSystemHealthResponse>('/api/admin/health'),
   adminGetSupportThreads: () =>
     apiRequest<{ threads: SupportThread[] }>('/api/admin/support-threads'),
   adminReplySupportThread: (id: string, text: string) =>

@@ -48,8 +48,10 @@ import {
   computeVideoViewsPerDay,
   dedupeNormalizedHandles,
   findSourceFootageAssets,
+  getAllowedUiPlatforms,
   inferRecurringHashtagsFromClips,
   isStandaloneSourceLabelNoise,
+  normalizeAllowedPlatforms,
   stripTrailingSourceLabel,
 } from '../../shared/engine';
 import { api } from '../lib/api';
@@ -128,10 +130,28 @@ export function CampaignRulesPanel({
   const [burstId, setBurstId] = useState<string | null>(null);
   const [shareUrl, setShareUrl] = useState<string | null>(null);
   const [sharingBrief, setSharingBrief] = useState(false);
-  const [kitPlatform, setKitPlatform] = useState<KitPlatform>('TikTok');
+
+  const allowedPlatforms = useMemo(
+    () => normalizeAllowedPlatforms(campaign.allowedPlatforms),
+    [campaign.allowedPlatforms]
+  );
+  const allowedUiPlatforms = useMemo<KitPlatform[]>(
+    () => getAllowedUiPlatforms(allowedPlatforms),
+    [allowedPlatforms]
+  );
+
+  const [kitPlatform, setKitPlatform] = useState<KitPlatform>(
+    () => allowedUiPlatforms[0] || 'TikTok'
+  );
   const [checklistState, setChecklistState] = useState<Record<string, boolean>>({});
   const [checklistCompleteBurst, setChecklistCompleteBurst] = useState(false);
   const prevAllCheckedRef = useRef(false);
+
+  useEffect(() => {
+    if (!allowedUiPlatforms.includes(kitPlatform)) {
+      setKitPlatform(allowedUiPlatforms[0] || 'TikTok');
+    }
+  }, [campaign.id, allowedUiPlatforms, kitPlatform]);
 
   // Raw Folder Inspector state
   const [folderUrlInput, setFolderUrlInput] = useState('');
@@ -601,6 +621,28 @@ export function CampaignRulesPanel({
               {campaign.adminBudgetStatus && (
                 <span className="px-2 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/20 text-[11px] font-medium text-amber-400">
                   {campaign.adminBudgetStatus}
+                </span>
+              )}
+            </div>
+
+            <div
+              aria-label="Allowed Platforms"
+              className="flex flex-wrap items-center gap-1.5 pt-0.5"
+            >
+              <span className="text-[11px] font-medium text-zinc-400 mr-0.5">
+                Allowed Platforms:
+              </span>
+              {allowedUiPlatforms.map((plat) => (
+                <span
+                  key={plat}
+                  className="px-2 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/20 text-[11px] font-medium text-emerald-300"
+                >
+                  {plat}
+                </span>
+              ))}
+              {allowedUiPlatforms.length < KIT_PLATFORMS.length && (
+                <span className="text-[11px] text-zinc-500 ml-1">
+                  Platform-scoped scraping active
                 </span>
               )}
             </div>
@@ -1350,7 +1392,7 @@ export function CampaignRulesPanel({
             aria-label="Select platform for Ready-to-Post Kit"
             className="inline-flex rounded-lg bg-[#111113] border border-zinc-800 p-1 gap-1 self-start sm:self-auto"
           >
-            {KIT_PLATFORMS.map((plat) => {
+            {allowedUiPlatforms.map((plat) => {
               const active = kitPlatform === plat;
               return (
                 <button

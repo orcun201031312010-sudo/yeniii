@@ -1,33 +1,42 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
-  Bot,
+  CalendarCheck,
   Crown,
-  Maximize2,
+  Loader2,
   Minimize2,
   RotateCcw,
   Send,
-  Sparkles,
-  Zap,
-  Loader2,
+  ShieldCheck,
+  Wand2,
 } from 'lucide-react';
-import type { Campaign, PublicUser, SliceChatMessage, SliceMascotMood } from '../../shared/types';
+import type {
+  Campaign,
+  PublicUser,
+  SliceChatMessage,
+  SliceMascotMood,
+  SliceOnboardingProfile,
+  SliceSuggestedAction,
+} from '../../shared/types';
 import { SliceMascot3D } from './BrandMark';
 import { api, type TrackerPayload } from '../lib/api';
 import { playCopyTick, playScanComplete } from '../utils/studioSound';
+import { trackEvent } from '../utils/telemetry';
 
 export interface SliceCopilotDockProps {
   user: PublicUser | null;
   activeTab: 'brief' | 'studio' | 'shield' | 'radar' | 'channels' | 'my_clips';
   activeCampaign: Campaign | null;
   trackerPayload?: TrackerPayload | null;
-  onNavigateTab: (tabId: 'brief' | 'studio' | 'shield' | 'radar' | 'channels' | 'my_clips') => void;
+  onNavigateTab: (
+    tabId: 'brief' | 'studio' | 'shield' | 'radar' | 'channels' | 'my_clips'
+  ) => void;
   onRunAuditQuick?: () => void;
   onGenerateHooksQuick?: () => void;
   onOpenPricing?: () => void;
 }
 
-const CHAT_STORAGE_KEY = 'clipfy_slice_chat_history_v1';
+const CHAT_STORAGE_KEY_PREFIX = 'clipfy_slice_chat_history_v2';
 
 const QUICK_PROMPTS = [
   'Plan my daily sprint for my monthly goal',
@@ -35,6 +44,77 @@ const QUICK_PROMPTS = [
   'Write a 3-second hook for my niche',
   'Audit my caption for hidden dealbreakers',
 ];
+
+function stripSliceEmojis(text: string): string {
+  return text
+    .replace(
+      /([\u2700-\u27BF]|[\uE000-\uF8FF]|\uD83C[\uDC00-\uDFFF]|\uD83D[\uDC00-\uDFFF]|[\u2011-\u26FF]|\uD83E[\uDD10-\uDDFF])/g,
+      ''
+    )
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+function readLocalOnboardingProfile(): SliceOnboardingProfile | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem('clipfy_onboarding_profile');
+    if (raw) {
+      return JSON.parse(raw) as SliceOnboardingProfile;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return null;
+}
+
+function formatStudioTimestamp(): string {
+  return new Date().toLocaleTimeString('en-US', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function buildPersonalizedGreeting(params: {
+  displayName: string;
+  monthlyGoal: string;
+  streakDays: number;
+  niche: string;
+  activeCampaign: Campaign | null;
+}): string {
+  const { displayName, monthlyGoal, streakDays, niche, activeCampaign } = params;
+  const calibrationSignals: string[] = [];
+
+  if (monthlyGoal) {
+    calibrationSignals.push(`${monthlyGoal} target`);
+  }
+  if (streakDays > 0) {
+    calibrationSignals.push(`${streakDays.toLocaleString('en-US')}-day streak`);
+  }
+  if (niche) {
+    calibrationSignals.push(`${niche} DNA`);
+  }
+
+  const profileSentence =
+    calibrationSignals.length > 0
+      ? `Your ${calibrationSignals.join(' · ')} ${
+          calibrationSignals.length > 1 ? 'are' : 'is'
+        } active.`
+      : 'Your Content Rewards studio profile is calibrated.';
+
+  const campaignSentence = activeCampaign
+    ? ` Active brief: ${activeCampaign.title}${
+        typeof activeCampaign.cpmRate === 'number' && activeCampaign.cpmRate > 0
+          ? ` ($${activeCampaign.cpmRate.toLocaleString('en-US', {
+              minimumFractionDigits: 2,
+              maximumFractionDigits: 2,
+            })} CPM)`
+          : ''
+      }.`
+    : ' Select or paste a campaign brief to calibrate hooks and compliance rules.';
+
+  return `Welcome back, ${displayName}. ${profileSentence}${campaignSentence}`;
+}
 
 export function SliceCopilotDock({
   user,
@@ -47,13 +127,68 @@ export function SliceCopilotDock({
   onOpenPricing,
 }: SliceCopilotDockProps) {
   const [minimized, setMinimized] = useState(false);
+
+  const displayName = useMemo(() => {
+    return (
+      user?.name?.trim() ||
+      user?.handle?.trim() ||
+      user?.email?.split('@')[0]?.trim() ||
+      'Creator'
+    );
+  }, [user?.name, user?.handle, user?.email]);
+
+  const localProfile = useMemo(() => {
+    return user?.onboardingProfile || readLocalOnboardingProfile();
+  }, [user?.onboardingProfile]);
+
+  const monthlyGoalLabel = useMemo(() => {
+    const fromProfile = localProfile?.monthlyGoal?.trim();
+    if (fromProfile) return fromProfile;
+    if (typeof user?.monthlyGoalUsd === 'number' && user.monthlyGoalUsd > 0) {
+      return `$${user.monthlyGoalUsd.toLocaleString('en-US')}/mo`;
+    }
+    return '';
+  }, [localProfile?.monthlyGoal, user?.monthlyGoalUsd]);
+
+  const streakDays = useMemo(() => {
+    return typeof user?.streakDays === 'number' && user.streakDays > 0
+      ? Math.round(user.streakDays)
+      : 0;
+  }, [user?.streakDays]);
+
+  const primaryNiche = useMemo(() => {
+    return (
+      user?.clipperDna?.primaryPillars?.[0]?.trim() ||
+      localProfile?.niches?.[0]?.trim() ||
+      ''
+    );
+  }, [user?.clipperDna?.primaryPillars, localProfile?.niches]);
+
+  const greetingContent = useMemo(
+    () =>
+      buildPersonalizedGreeting({
+        displayName,
+        monthlyGoal: monthlyGoalLabel,
+        streakDays,
+        niche: primaryNiche,
+        activeCampaign,
+      }),
+    [displayName, monthlyGoalLabel, streakDays, primaryNiche, activeCampaign]
+  );
+
+  const storageKey = user?.id
+    ? `${CHAT_STORAGE_KEY_PREFIX}_${user.id}`
+    : CHAT_STORAGE_KEY_PREFIX;
+
   const [messages, setMessages] = useState<SliceChatMessage[]>(() => {
     try {
       if (typeof window !== 'undefined') {
-        const saved = sessionStorage.getItem(CHAT_STORAGE_KEY);
+        const saved = window.sessionStorage.getItem(storageKey);
         if (saved) {
           const parsed = JSON.parse(saved);
-          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            return parsed;
+          }
         }
       }
     } catch {
@@ -61,39 +196,65 @@ export function SliceCopilotDock({
     }
     return [
       {
-        id: 'init_1',
+        id: 'init_welcome',
         role: 'assistant',
-        content: 'SLICE Studio Co-Pilot online. Calibrated for Content Rewards payouts, high-retention hooks, and algorithmic compliance. Ask me anything or select a sprint prompt below.',
+        content: greetingContent,
         mood: 'verified',
-        timestamp: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
+        timestamp: formatStudioTimestamp(),
       },
     ];
   });
 
+  // Keep the initial greeting fresh with live workspace context before user starts chatting
+  useEffect(() => {
+    setMessages((prev) => {
+      if (prev.length === 1 && prev[0].id.startsWith('init_')) {
+        if (prev[0].content === greetingContent) return prev;
+        return [
+          {
+            ...prev[0],
+            content: greetingContent,
+          },
+        ];
+      }
+      return prev;
+    });
+  }, [greetingContent]);
+
   const [input, setInput] = useState('');
   const [isThinking, setIsThinking] = useState(false);
-  const [activeMood, setActiveMood] = useState<SliceMascotMood>('idle');
-  const [remainingDaily, setRemainingDaily] = useState<number | null>(null);
+  const [activeMood, setActiveMood] = useState<SliceMascotMood>('verified');
+  const [remainingDaily, setRemainingDaily] = useState<number | null>(() => {
+    if (!user) return null;
+    const today = new Date().toISOString().slice(0, 10);
+    const used =
+      user.sliceChatUsageDate === today
+        ? Math.max(0, Math.round(Number(user.sliceChatUsageCount ?? 0) || 0))
+        : 0;
+    return Math.max(0, 8 - used);
+  });
   const [quotaExceeded, setQuotaExceeded] = useState(false);
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
-  const isPro = user?.planTier === 'pro' || user?.planTier === 'agency' || Boolean(user?.is_admin);
+  const isPro =
+    user?.planTier === 'pro' ||
+    user?.planTier === 'agency' ||
+    Boolean(user?.is_admin);
 
-  // Sync message history to sessionStorage
   useEffect(() => {
     try {
       if (typeof window !== 'undefined') {
-        sessionStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(messages));
+        window.sessionStorage.setItem(storageKey, JSON.stringify(messages));
       }
     } catch {
-      // Ignore
+      // Ignore storage errors
     }
-  }, [messages]);
+  }, [messages, storageKey]);
 
-  // Auto-scroll to bottom of chat
   useEffect(() => {
     if (!minimized && scrollContainerRef.current) {
-      scrollContainerRef.current.scrollTop = scrollContainerRef.current.scrollHeight;
+      scrollContainerRef.current.scrollTop =
+        scrollContainerRef.current.scrollHeight;
     }
   }, [messages, isThinking, minimized]);
 
@@ -103,18 +264,18 @@ export function SliceCopilotDock({
       {
         id: `init_${Date.now()}`,
         role: 'assistant',
-        content: 'Studio conversation cleared. Ready for your next sprint analysis or hook breakdown.',
-        mood: 'idle',
-        timestamp: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
+        content: greetingContent,
+        mood: 'verified',
+        timestamp: formatStudioTimestamp(),
       },
     ];
     setMessages(resetList);
-    setActiveMood('idle');
+    setActiveMood('verified');
     setQuotaExceeded(false);
   };
 
   const handleSendMessage = async (textToSend: string) => {
-    const text = textToSend.trim();
+    const text = stripSliceEmojis(textToSend);
     if (!text || isThinking) return;
 
     playCopyTick();
@@ -126,21 +287,20 @@ export function SliceCopilotDock({
       id: `user_${Date.now()}`,
       role: 'user',
       content: text,
-      timestamp: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
+      timestamp: formatStudioTimestamp(),
     };
 
     setMessages((prev) => [...prev, userMessage]);
+    trackEvent('slice_chat_sent', {
+      page: `/workspace/${activeTab}`,
+      metadata: {
+        tab: activeTab,
+        hasCampaign: Boolean(activeCampaign),
+      },
+    });
 
-    // Build rich studio context
-    let localProfile = user?.onboardingProfile || null;
-    if (!localProfile && typeof window !== 'undefined') {
-      try {
-        const raw = localStorage.getItem('clipfy_onboarding_profile');
-        if (raw) localProfile = JSON.parse(raw);
-      } catch {
-        // Ignore
-      }
-    }
+    const resolvedProfile =
+      user?.onboardingProfile || readLocalOnboardingProfile();
 
     const campaignSummary = activeCampaign
       ? {
@@ -152,7 +312,8 @@ export function SliceCopilotDock({
           rules: activeCampaign.rules
             ? [
                 ...(activeCampaign.rules.contentRules?.map((r) => r.text) || []),
-                ...(activeCampaign.rules.prohibitedContent?.map((r) => r.text) || []),
+                ...(activeCampaign.rules.prohibitedContent?.map((r) => r.text) ||
+                  []),
                 ...(activeCampaign.rules.aiBanReasons || []),
               ].filter(Boolean)
             : [],
@@ -179,7 +340,7 @@ export function SliceCopilotDock({
         message: text,
         history: historyPayload,
         studioContext: {
-          onboardingProfile: localProfile,
+          onboardingProfile: resolvedProfile,
           clipperDna: user?.clipperDna || null,
           activeCampaign: campaignSummary,
           myClipsSummary: clipsSummary,
@@ -201,10 +362,15 @@ export function SliceCopilotDock({
       const assistantMessage: SliceChatMessage = {
         id: `asst_${Date.now()}`,
         role: 'assistant',
-        content: res.reply,
+        content: stripSliceEmojis(res.reply),
         mood: res.mood,
-        suggestedAction: res.suggestedAction,
-        timestamp: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
+        suggestedAction: res.suggestedAction
+          ? {
+              ...res.suggestedAction,
+              label: stripSliceEmojis(res.suggestedAction.label),
+            }
+          : undefined,
+        timestamp: formatStudioTimestamp(),
       };
 
       setMessages((prev) => [...prev, assistantMessage]);
@@ -216,10 +382,10 @@ export function SliceCopilotDock({
         role: 'assistant',
         content:
           err instanceof Error
-            ? err.message
+            ? stripSliceEmojis(err.message)
             : 'Unable to communicate with SLICE co-pilot. Check network connection.',
         mood: 'alert',
-        timestamp: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
+        timestamp: formatStudioTimestamp(),
       };
       setMessages((prev) => [...prev, errMessage]);
     } finally {
@@ -227,7 +393,7 @@ export function SliceCopilotDock({
     }
   };
 
-  const handleExecuteAction = (action?: { label: string; targetTab: any; payload?: string }) => {
+  const handleExecuteAction = (action?: SliceSuggestedAction) => {
     if (!action) return;
     playCopyTick();
     onNavigateTab(action.targetTab);
@@ -238,10 +404,39 @@ export function SliceCopilotDock({
     }
   };
 
+  const handleQuickAuditDraft = () => {
+    playCopyTick();
+    onNavigateTab('shield');
+    onRunAuditQuick?.();
+  };
+
+  const handleQuickGenerateHooks = () => {
+    playCopyTick();
+    onNavigateTab('studio');
+    onGenerateHooksQuick?.();
+  };
+
+  const handleQuickPlanDailySprint = () => {
+    const goalPart = monthlyGoalLabel
+      ? `for my ${monthlyGoalLabel} target`
+      : 'for my monthly payout goal';
+    const campaignPart = activeCampaign
+      ? ` on ${activeCampaign.title} ($${(activeCampaign.cpmRate || 0).toLocaleString(
+          'en-US',
+          { minimumFractionDigits: 2, maximumFractionDigits: 2 }
+        )} CPM)`
+      : '';
+    void handleSendMessage(`Plan my daily sprint ${goalPart}${campaignPart}.`);
+  };
+
   return (
     <aside
       aria-label="SLICE Studio Co-Pilot"
-      className="fixed bottom-4 right-4 z-40 flex flex-col items-end gap-2 pointer-events-auto select-none"
+      className={
+        minimized
+          ? 'fixed bottom-16 right-3 sm:bottom-4 sm:right-[126px] z-40 flex flex-col items-end gap-2 pointer-events-auto select-none'
+          : 'fixed inset-x-3 bottom-3 z-[10000] sm:inset-auto sm:bottom-4 sm:right-[126px] sm:z-40 flex flex-col items-stretch sm:items-end gap-2 pointer-events-auto select-none'
+      }
     >
       {minimized ? (
         <button
@@ -250,39 +445,57 @@ export function SliceCopilotDock({
             playCopyTick();
             setMinimized(false);
           }}
-          className="group flex items-center gap-2.5 px-3.5 py-2.5 rounded-2xl bg-[#111113]/95 border border-zinc-800 hover:border-emerald-500/40 shadow-2xl backdrop-blur-md transition-all cursor-pointer"
+          className="group flex items-center gap-2.5 px-3 py-2 sm:px-3.5 sm:py-2.5 rounded-2xl bg-[#111113]/95 border border-zinc-800 hover:border-emerald-500/40 shadow-2xl backdrop-blur-md transition-all cursor-pointer"
         >
-          <SliceMascot3D mood={activeMood} size="sm" interactive={false} />
+          <SliceMascot3D
+            mood={activeMood}
+            size="sm"
+            interactive={false}
+            hideSpeechBubble={true}
+          />
           <div className="flex flex-col items-start leading-none pr-1">
             <span className="text-xs font-semibold text-zinc-100 group-hover:text-emerald-400 transition-colors flex items-center gap-1.5">
               <span>SLICE Co-Pilot</span>
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
             </span>
-            <span className="text-[10px] text-zinc-400 mt-1">
-              {isThinking ? 'Thinking...' : 'Click to expand studio chat'}
+            <span className="text-[10px] text-zinc-400 mt-1 max-w-[160px] sm:max-w-[180px] truncate">
+              {isThinking
+                ? 'Thinking...'
+                : `Welcome back, ${displayName}`}
             </span>
           </div>
         </button>
       ) : (
-        <div className="w-[360px] sm:w-[400px] h-[540px] rounded-2xl bg-[#111113]/95 border border-zinc-800 shadow-2xl backdrop-blur-xl flex flex-col overflow-hidden animate-studio-enter">
+        <div className="w-full max-h-[75vh] h-[75vh] sm:w-[400px] sm:h-[540px] sm:max-h-[540px] rounded-2xl bg-[#111113]/95 border border-zinc-800 shadow-2xl backdrop-blur-xl flex flex-col overflow-hidden animate-studio-enter">
           {/* Header */}
           <div className="px-4 py-3 border-b border-zinc-800/80 bg-[#09090B]/80 flex items-center justify-between gap-2 shrink-0">
-            <div className="flex items-center gap-2.5">
-              <SliceMascot3D mood={activeMood} size="sm" interactive={false} />
-              <div>
+            <div className="flex items-center gap-2.5 min-w-0">
+              <SliceMascot3D
+                mood={activeMood}
+                size="sm"
+                interactive={false}
+                hideSpeechBubble={true}
+              />
+              <div className="min-w-0">
                 <h4 className="text-xs font-semibold text-zinc-100 flex items-center gap-1.5">
                   <span>SLICE Co-Pilot</span>
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
                 </h4>
-                <div className="flex items-center gap-2 text-[10px] text-zinc-400 font-mono-num mt-0.5">
-                  <span className="capitalize">{activeTab.replace('_', ' ')} context</span>
+                <div className="flex items-center gap-2 text-[10px] text-zinc-400 font-mono-num mt-0.5 truncate">
+                  <span className="capitalize">
+                    {activeTab.replace('_', ' ')} context
+                  </span>
                   <span className="text-zinc-600">/</span>
-                  <span>{isPro ? 'Pro Unlimited' : `${remainingDaily ?? 8}/8 daily`}</span>
+                  <span>
+                    {isPro
+                      ? 'Pro Unlimited'
+                      : `${remainingDaily ?? 8}/8 daily`}
+                  </span>
                 </div>
               </div>
             </div>
 
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
                 onClick={handleClearChat}
@@ -311,7 +524,7 @@ export function SliceCopilotDock({
                 key={i}
                 type="button"
                 disabled={isThinking}
-                onClick={() => handleSendMessage(promptText)}
+                onClick={() => void handleSendMessage(promptText)}
                 className="px-2.5 py-1 rounded-lg bg-zinc-900/90 hover:bg-zinc-800 border border-zinc-800 hover:border-zinc-700 text-[11px] text-zinc-300 hover:text-zinc-100 whitespace-nowrap cursor-pointer transition-colors disabled:opacity-50 shrink-0 font-medium"
               >
                 {promptText}
@@ -326,30 +539,83 @@ export function SliceCopilotDock({
           >
             {messages.map((msg) => {
               const isUser = msg.role === 'user';
+              const isInitialWelcome = !isUser && msg.id.startsWith('init_');
+
               return (
                 <div
                   key={msg.id}
-                  className={`flex flex-col ${isUser ? 'items-end' : 'items-start'} space-y-1.5`}
+                  className={`flex flex-col ${
+                    isUser ? 'items-end' : 'items-start'
+                  } space-y-1.5`}
                 >
                   <div
-                    className={`max-w-[88%] rounded-xl px-3.5 py-2.5 text-xs leading-relaxed ${
+                    className={`max-w-[92%] rounded-xl px-3.5 py-2.5 text-xs leading-relaxed ${
                       isUser
                         ? 'bg-zinc-800 text-zinc-100 border border-zinc-700/60'
                         : 'bg-[#18181B] text-zinc-200 border border-zinc-800 shadow-sm'
                     }`}
                   >
-                    <p className="whitespace-pre-line break-words">{msg.content}</p>
+                    <p className="whitespace-pre-line break-words">
+                      {msg.content}
+                    </p>
+
+                    {/* 1-Click Actionable Studio Buttons on Initial Welcome */}
+                    {isInitialWelcome && (
+                      <div className="mt-3 pt-2.5 border-t border-zinc-800/80 flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={handleQuickAuditDraft}
+                          className="px-2.5 py-1.5 rounded-lg bg-[#09090B] hover:bg-zinc-900 border border-zinc-800 hover:border-emerald-500/40 text-[11px] font-medium text-zinc-200 hover:text-emerald-300 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                        >
+                          <ShieldCheck
+                            className="w-3 h-3 text-emerald-400"
+                            strokeWidth={1.75}
+                          />
+                          <span>Audit Draft</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleQuickGenerateHooks}
+                          className="px-2.5 py-1.5 rounded-lg bg-[#09090B] hover:bg-zinc-900 border border-zinc-800 hover:border-emerald-500/40 text-[11px] font-medium text-zinc-200 hover:text-emerald-300 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                        >
+                          <Wand2
+                            className="w-3 h-3 text-emerald-400"
+                            strokeWidth={1.75}
+                          />
+                          <span>Generate Hooks</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isThinking}
+                          onClick={handleQuickPlanDailySprint}
+                          className="px-2.5 py-1.5 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-[11px] font-semibold text-emerald-300 hover:text-emerald-200 inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          <CalendarCheck
+                            className="w-3 h-3 text-emerald-400"
+                            strokeWidth={1.75}
+                          />
+                          <span>Plan Daily Sprint</span>
+                        </button>
+                      </div>
+                    )}
 
                     {/* 1-Click Executable Action Button inside SLICE Message */}
                     {msg.suggestedAction && (
                       <div className="mt-2.5 pt-2 border-t border-zinc-800/80">
                         <button
                           type="button"
-                          onClick={() => handleExecuteAction(msg.suggestedAction)}
+                          onClick={() =>
+                            handleExecuteAction(msg.suggestedAction)
+                          }
                           className="w-full text-left px-2.5 py-1.5 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/25 text-[11px] font-semibold text-emerald-300 hover:text-emerald-200 inline-flex items-center justify-between gap-1.5 transition-colors cursor-pointer"
                         >
-                          <span className="truncate">{msg.suggestedAction.label}</span>
-                          <ArrowRight className="w-3 h-3 shrink-0" strokeWidth={2} />
+                          <span className="truncate">
+                            {msg.suggestedAction.label}
+                          </span>
+                          <ArrowRight
+                            className="w-3 h-3 shrink-0"
+                            strokeWidth={2}
+                          />
                         </button>
                       </div>
                     )}
@@ -364,7 +630,10 @@ export function SliceCopilotDock({
 
             {isThinking && (
               <div className="flex items-center gap-2 p-3 rounded-xl bg-[#18181B] border border-zinc-800 text-xs text-zinc-400 animate-pulse">
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-400 shrink-0" strokeWidth={2} />
+                <Loader2
+                  className="w-3.5 h-3.5 animate-spin text-emerald-400 shrink-0"
+                  strokeWidth={2}
+                />
                 <span>SLICE is computing algorithmic breakdown...</span>
               </div>
             )}
@@ -375,7 +644,9 @@ export function SliceCopilotDock({
                   Starter Daily Quota Reached (8/8)
                 </p>
                 <p className="text-[11px] text-amber-200/80 leading-relaxed">
-                  Unlock unlimited 24/7 SLICE co-pilot coaching, real-time CapCut pacing blueprints, and priority brief audits on Clipfy Pro.
+                  Unlock unlimited 24/7 SLICE co-pilot coaching, real-time
+                  CapCut pacing blueprints, and priority brief audits on Clipfy
+                  Pro.
                 </p>
                 {onOpenPricing && (
                   <button
@@ -398,7 +669,7 @@ export function SliceCopilotDock({
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              handleSendMessage(input);
+              void handleSendMessage(input);
             }}
             className="p-3 border-t border-zinc-800/80 bg-[#09090B]/90 flex items-center gap-2 shrink-0"
           >

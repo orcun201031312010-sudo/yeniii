@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type {
+  AllowedPlatform,
   CampaignKPIs,
   CampaignRules,
   CandidateVideo,
@@ -14,6 +15,7 @@ import {
   extractYouTubeVideoId,
   isOfficialBrandCreatorHandle,
   isValidVideoPostUrl,
+  normalizeAllowedPlatforms,
   normalizeApifyActorId,
   sanitizeHashtagList,
   selectApplicablePhrases,
@@ -977,7 +979,7 @@ async function runApifyActorAsyncWithPolling(params: {
   const itemsResp = await fetch(
     `https://api.apify.com/v2/datasets/${encodeURIComponent(
       datasetId
-    )}/items?token=${encodeURIComponent(params.token)}&limit=60&clean=true`,
+    )}/items?token=${encodeURIComponent(params.token)}&limit=12&clean=true`,
     { signal: AbortSignal.timeout(60_000) }
   );
 
@@ -1181,11 +1183,14 @@ function mapApifyItemsToCandidates(
   return candidates;
 }
 
+export type ApifyRunnerFn = typeof runApifyActorAsyncWithPolling;
+
 async function discoverApifyPlatform(params: {
   campaignId: string;
   platform: 'TikTok' | 'Instagram Reels';
   queries: string[];
   apifyToken?: string;
+  apifyRunner?: ApifyRunnerFn;
 }): Promise<{
   candidates: RawCandidate[];
   status: PlatformStats['status'];
@@ -1195,6 +1200,7 @@ async function discoverApifyPlatform(params: {
   errorMessage?: string;
 }> {
   const token = params.apifyToken || process.env.APIFY_API_TOKEN;
+  const runApify = params.apifyRunner || runApifyActorAsyncWithPolling;
   const queryList = params.queries.map((q) => q.trim()).filter(Boolean).slice(0, 5);
 
   if (queryList.length === 0) {
@@ -1228,7 +1234,9 @@ async function discoverApifyPlatform(params: {
           ...(searchTerms.length > 0 ? { searchQueries: searchTerms } : {}),
           ...(hashtagTokens.length > 0 ? { hashtags: hashtagTokens } : {}),
           ...(profileHandles.length > 0 ? { profiles: profileHandles } : {}),
-          resultsPerPage: 25,
+          resultsPerPage: 8,
+          resultsLimit: 8,
+          maxItems: 8,
           shouldDownloadVideos: false,
         },
       });
@@ -1251,7 +1259,8 @@ async function discoverApifyPlatform(params: {
           actorId: 'apify~instagram-hashtag-scraper',
           input: {
             hashtags: igHashtags,
-            resultsLimit: 25,
+            resultsLimit: 8,
+            maxItems: 8,
             resultsType: 'reels',
           },
         });
@@ -1261,7 +1270,8 @@ async function discoverApifyPlatform(params: {
           actorId: 'apify~instagram-reel-scraper',
           input: {
             username: igHandles,
-            resultsLimit: 25,
+            resultsLimit: 8,
+            maxItems: 8,
           },
         });
       }
@@ -1269,7 +1279,7 @@ async function discoverApifyPlatform(params: {
 
     for (const attempt of attempts) {
       try {
-        const res = await runApifyActorAsyncWithPolling({
+        const res = await runApify({
           actorId: attempt.actorId,
           token,
           input: attempt.input,
@@ -1528,10 +1538,12 @@ export async function runCompetitorDiscovery(params: {
   searchQueries: string[];
   strictMatchTerms: string[];
   rules: CampaignRules;
+  allowedPlatforms?: AllowedPlatform[];
   startDate?: string;
   systemConfig: SystemConfig;
   existingVideos?: CandidateVideo[];
   campaignContext?: { title?: string; summary?: string };
+  apifyRunner?: ApifyRunnerFn;
 }): Promise<{
   videos: CandidateVideo[];
   platformStats: PlatformStats[];
@@ -1547,30 +1559,62 @@ export async function runCompetitorDiscovery(params: {
     )
   ).slice(0, 5);
 
+  const allowed = normalizeAllowedPlatforms(params.allowedPlatforms);
+  const allowYoutube = allowed.includes('youtube');
+  const allowTikTok = allowed.includes('tiktok');
+  const allowInstagram = allowed.includes('instagram');
+
   const ytKey =
     decryptSecret(params.systemConfig.youtubeApiKeyEncrypted) || undefined;
   const apifyToken =
     decryptSecret(params.systemConfig.apifyApiTokenEncrypted) || undefined;
 
   const [ytRes, ttRes, igRes] = await Promise.all([
-    discoverYouTubeShorts({
-      campaignId: params.campaignId,
-      queries,
-      youtubeApiKey: ytKey,
-      publishedAfter: params.startDate,
-    }),
-    discoverApifyPlatform({
-      campaignId: params.campaignId,
-      platform: 'TikTok',
-      queries,
-      apifyToken,
-    }),
-    discoverApifyPlatform({
-      campaignId: params.campaignId,
-      platform: 'Instagram Reels',
-      queries,
-      apifyToken,
-    }),
+    allowYoutube
+      ? discoverYouTubeShorts({
+          campaignId: params.campaignId,
+          queries,
+          youtubeApiKey: ytKey,
+          publishedAfter: params.startDate,
+        })
+      : Promise.resolve({
+          candidates: [] as RawCandidate[],
+          status: 'skipped' as const,
+          discoverySource: 'youtube_api' as const,
+          errorMessage: undefined,
+        }),
+    allowTikTok
+      ? discoverApifyPlatform({
+          campaignId: params.campaignId,
+          platform: 'TikTok',
+          queries,
+          apifyToken,
+          apifyRunner: params.apifyRunner,
+        })
+      : Promise.resolve({
+          candidates: [] as RawCandidate[],
+          status: 'skipped' as const,
+          discoverySource: 'apify' as const,
+          quotaLimited: undefined,
+          fallbackReason: 'Excluded by campaign brief',
+          errorMessage: undefined,
+        }),
+    allowInstagram
+      ? discoverApifyPlatform({
+          campaignId: params.campaignId,
+          platform: 'Instagram Reels',
+          queries,
+          apifyToken,
+          apifyRunner: params.apifyRunner,
+        })
+      : Promise.resolve({
+          candidates: [] as RawCandidate[],
+          status: 'skipped' as const,
+          discoverySource: 'apify' as const,
+          quotaLimited: undefined,
+          fallbackReason: 'Excluded by campaign brief',
+          errorMessage: undefined,
+        }),
   ]);
 
   const manualExisting: RawCandidate[] = (params.existingVideos || [])
@@ -1667,6 +1711,17 @@ export async function runCompetitorDiscovery(params: {
   const syncedStats: PlatformStats[] = gated.platformStats.map((stat) => {
     const info = providerMap.get(stat.platform);
     if (!info) return stat;
+    if (info.status === 'skipped') {
+      return {
+        ...stat,
+        status: 'skipped',
+        foundCount: 0,
+        matchedTagsDateCount: 0,
+        passedFullBriefCount: 0,
+        discoverySource: info.discoverySource,
+        ...(info.fallbackReason ? { fallbackReason: info.fallbackReason } : {}),
+      };
+    }
     return {
       ...stat,
       status: info.status,
@@ -1905,3 +1960,255 @@ export async function fetchLivePostMetrics(
     syncedLive: false,
   };
 }
+
+export interface BatchSyncMetricResult {
+  platform: 'tiktok' | 'youtube' | 'instagram';
+  views: number;
+  likes: number;
+  syncedLive: boolean;
+}
+
+function classifyPostUrlPlatform(
+  postUrl: string
+): 'tiktok' | 'youtube' | 'instagram' {
+  try {
+    const host = new URL(postUrl.trim()).hostname.toLowerCase().replace(/^www\./, '');
+    if (host.includes('youtube.com') || host === 'youtu.be') return 'youtube';
+    if (host.includes('instagram.com') || host === 'instagr.am') return 'instagram';
+  } catch {
+    // Fallback to tiktok if malformed
+  }
+  return 'tiktok';
+}
+
+function extractTikTokVideoId(rawUrl: string): string | null {
+  const match = rawUrl.match(/\/video\/(\d{6,})/i);
+  return match?.[1] || null;
+}
+
+/**
+ * Batches view/like sync across user clips by platform:
+ * - YouTube: free YouTube Data API v3 batched (50 IDs per request)
+ * - TikTok: single Apify run per batch (clockworks~tiktok-scraper postURLs) with TikWM fallback
+ * - Instagram: single Apify run per batch (apify~instagram-reel-scraper directUrls) with embed fallback
+ */
+export async function batchSyncPostMetrics(
+  postUrls: string[],
+  systemConfig: SystemConfig,
+  options?: { apifyRunner?: ApifyRunnerFn }
+): Promise<Map<string, BatchSyncMetricResult>> {
+  const results = new Map<string, BatchSyncMetricResult>();
+  const uniqueUrls = Array.from(
+    new Set(postUrls.map((u) => u.trim()).filter(Boolean))
+  );
+  if (uniqueUrls.length === 0) return results;
+
+  const youtubeUrls: string[] = [];
+  const tiktokUrls: string[] = [];
+  const instagramUrls: string[] = [];
+
+  for (const url of uniqueUrls) {
+    const p = classifyPostUrlPlatform(url);
+    if (p === 'youtube') youtubeUrls.push(url);
+    else if (p === 'instagram') instagramUrls.push(url);
+    else tiktokUrls.push(url);
+  }
+
+  const apifyToken =
+    decryptSecret(systemConfig.apifyApiTokenEncrypted) ||
+    process.env.APIFY_API_TOKEN;
+  const ytKey =
+    decryptSecret(systemConfig.youtubeApiKeyEncrypted) ||
+    process.env.YOUTUBE_API_KEY;
+  const runApify = options?.apifyRunner || runApifyActorAsyncWithPolling;
+
+  // 1. YouTube Batch (free YouTube Data API v3)
+  if (youtubeUrls.length > 0) {
+    const urlByVideoId = new Map<string, string[]>();
+    for (const u of youtubeUrls) {
+      const vid = extractYouTubeVideoId(u);
+      if (vid) {
+        const list = urlByVideoId.get(vid) || [];
+        list.push(u);
+        urlByVideoId.set(vid, list);
+      }
+    }
+    const allIds = Array.from(urlByVideoId.keys());
+    if (ytKey && allIds.length > 0) {
+      for (let i = 0; i < allIds.length; i += 50) {
+        const chunk = allIds.slice(i, i + 50);
+        try {
+          const apiUrl = new URL('https://www.googleapis.com/youtube/v3/videos');
+          apiUrl.searchParams.set('part', 'statistics');
+          apiUrl.searchParams.set('id', chunk.join(','));
+          apiUrl.searchParams.set('key', ytKey);
+          const resp = await fetch(apiUrl.toString(), {
+            signal: AbortSignal.timeout(10000),
+          });
+          if (resp.ok) {
+            const data = (await resp.json()) as {
+              items?: { id?: string; statistics?: { viewCount?: string; likeCount?: string } }[];
+            };
+            for (const item of data.items || []) {
+              if (!item.id || !item.statistics) continue;
+              const views = Math.max(0, parseInt(item.statistics.viewCount || '0', 10) || 0);
+              const likes = Math.max(0, parseInt(item.statistics.likeCount || '0', 10) || 0);
+              for (const u of urlByVideoId.get(item.id) || []) {
+                results.set(u, {
+                  platform: 'youtube',
+                  views,
+                  likes,
+                  syncedLive: true,
+                });
+              }
+            }
+          }
+        } catch {
+          // Fall through to individual watch-page fallback
+        }
+      }
+    }
+
+    for (const u of youtubeUrls) {
+      if (!results.has(u)) {
+        try {
+          results.set(u, await fetchLivePostMetrics(u, systemConfig));
+        } catch {
+          results.set(u, { platform: 'youtube', views: 0, likes: 0, syncedLive: false });
+        }
+      }
+    }
+  }
+
+  // 2. TikTok Batch (1 Apify run for all TikTok URLs, fallback to TikWM)
+  if (tiktokUrls.length > 0) {
+    if (apifyToken) {
+      try {
+        const apifyRes = await runApify({
+          actorId: 'clockworks~tiktok-scraper',
+          token: apifyToken,
+          input: {
+            postURLs: tiktokUrls,
+            resultsPerPage: Math.min(50, Math.max(tiktokUrls.length, 1)),
+            resultsLimit: Math.min(50, Math.max(tiktokUrls.length, 1)),
+            maxItems: Math.min(50, Math.max(tiktokUrls.length, 1)),
+            shouldDownloadVideos: false,
+          },
+          maxWaitMs: 50_000,
+        });
+
+        for (const item of apifyRes.items) {
+          const itemUrl = String(item.webVideoUrl || item.url || '').trim();
+          const itemVid =
+            String(item.id || '').trim() || extractTikTokVideoId(itemUrl) || '';
+          const views = Math.max(
+            0,
+            Number(item.playCount || item.videoPlayCount || item.viewsCount || 0)
+          );
+          const likes = Math.max(
+            0,
+            Number(item.diggCount || item.likesCount || 0)
+          );
+
+          for (const targetUrl of tiktokUrls) {
+            const targetVid = extractTikTokVideoId(targetUrl);
+            const isMatch =
+              (itemUrl &&
+                itemUrl.split('?')[0].toLowerCase() ===
+                  targetUrl.split('?')[0].toLowerCase()) ||
+              (itemVid && targetVid && itemVid === targetVid);
+            if (isMatch && (views > 0 || likes > 0)) {
+              results.set(targetUrl, {
+                platform: 'tiktok',
+                views,
+                likes,
+                syncedLive: true,
+              });
+            }
+          }
+        }
+      } catch {
+        // Fall through to TikWM fallback
+      }
+    }
+
+    for (const u of tiktokUrls) {
+      if (!results.has(u)) {
+        try {
+          results.set(u, await fetchLivePostMetrics(u, systemConfig));
+        } catch {
+          results.set(u, { platform: 'tiktok', views: 0, likes: 0, syncedLive: false });
+        }
+      }
+    }
+  }
+
+  // 3. Instagram Batch (1 Apify run for all IG URLs, fallback to Instagram embed)
+  if (instagramUrls.length > 0) {
+    if (apifyToken) {
+      try {
+        const apifyRes = await runApify({
+          actorId: 'apify~instagram-reel-scraper',
+          token: apifyToken,
+          input: {
+            directUrls: instagramUrls,
+            resultsLimit: Math.min(50, Math.max(instagramUrls.length, 1)),
+            maxItems: Math.min(50, Math.max(instagramUrls.length, 1)),
+          },
+          maxWaitMs: 50_000,
+        });
+
+        for (const item of apifyRes.items) {
+          const itemUrl = String(item.url || item.postUrl || '').trim();
+          const itemShortcode =
+            String(item.shortCode || '').trim() ||
+            extractInstagramShortcode(itemUrl) ||
+            '';
+          const views = Math.max(
+            0,
+            Number(
+              item.videoPlayCount ||
+                item.videoViewCount ||
+                item.playCount ||
+                item.viewsCount ||
+                0
+            )
+          );
+          const likes = Math.max(0, Number(item.likesCount || item.diggCount || 0));
+
+          for (const targetUrl of instagramUrls) {
+            const targetShortcode = extractInstagramShortcode(targetUrl);
+            const isMatch =
+              (itemUrl &&
+                itemUrl.split('?')[0].toLowerCase() ===
+                  targetUrl.split('?')[0].toLowerCase()) ||
+              (itemShortcode && targetShortcode && itemShortcode === targetShortcode);
+            if (isMatch && (views > 0 || likes > 0)) {
+              results.set(targetUrl, {
+                platform: 'instagram',
+                views,
+                likes,
+                syncedLive: true,
+              });
+            }
+          }
+        }
+      } catch {
+        // Fall through to IG embed fallback
+      }
+    }
+
+    for (const u of instagramUrls) {
+      if (!results.has(u)) {
+        try {
+          results.set(u, await fetchLivePostMetrics(u, systemConfig));
+        } catch {
+          results.set(u, { platform: 'instagram', views: 0, likes: 0, syncedLive: false });
+        }
+      }
+    }
+  }
+
+  return results;
+}
+

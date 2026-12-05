@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -26,6 +26,7 @@ import { AnimatedNumber, TiltSpotlightCard } from './MotionPrimitives';
 import { api, setAuthToken } from '../lib/api';
 import { useToast } from './ui/ToastStack';
 import { playScanComplete, playCopyTick } from '../utils/studioSound';
+import { trackEvent } from '../utils/telemetry';
 
 export interface SliceOnboardingModalProps {
   initialMode?: 'register' | 'login';
@@ -63,6 +64,14 @@ export function SliceOnboardingModal({
   const [isLoginMode, setIsLoginMode] = useState<boolean>(initialMode === 'login');
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isLoginMode) return;
+    trackEvent('onboarding_step_viewed', {
+      page: '/onboarding',
+      metadata: { step, mode: operationMode },
+    });
+  }, [step, isLoginMode]);
 
   const toggleNiche = (niche: string) => {
     playCopyTick();
@@ -147,6 +156,14 @@ export function SliceOnboardingModal({
         });
         if (regRes?.token && regRes?.user) {
           setAuthToken(regRes.token);
+          trackEvent('onboarding_completed', {
+            page: '/onboarding',
+            metadata: {
+              operationMode,
+              primaryPlatform,
+              monthlyGoal,
+            },
+          });
           pushToast({
             kind: 'success',
             title: 'Studio Pass Unlocked',

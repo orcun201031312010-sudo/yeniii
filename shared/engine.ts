@@ -1,5 +1,6 @@
 
 import type {
+  AllowedPlatform,
   BudgetBurnMetrics,
   BudgetSnapshot,
   Campaign,
@@ -20,6 +21,7 @@ import type {
   PublishedClip,
   PublishedClipStatus,
   RuleEntry,
+  SliceOnboardingProfile,
 } from './types';
 
 export interface ParsedCookieSet {
@@ -2972,6 +2974,9 @@ export function buildRadarCampaignSummary(c: Campaign): import('./types').RadarC
     viewsToBeatTop5,
     aiBanned: Boolean(c.rules?.aiBanned),
     mandatoryHashtags: c.rules?.mandatoryHashtags || [],
+    ...(Array.isArray(c.allowedPlatforms) && c.allowedPlatforms.length > 0
+      ? { allowedPlatforms: c.allowedPlatforms }
+      : {}),
     adminPinnedNote: c.adminPinnedNote,
     adminOverrideHashtags: c.adminOverrideHashtags,
     adminBudgetStatus: c.adminBudgetStatus,
@@ -3214,6 +3219,152 @@ export function buildCapCutSrt(blueprint: CapCutBlueprintItem): string {
       text: cleanSrtCueLine(blueprint.timeline?.payoffAndLoop, 'Payoff and Loop'),
     },
   ];
+
+  return (
+    cues
+      .map((cue, idx) => `${idx + 1}\n${cue.start} --> ${cue.end}\n${cue.text}`)
+      .join('\n\n') + '\n'
+  );
+}
+
+function stripSrtEmojis(input: string): string {
+  return (input || '')
+    .replace(/\p{Extended_Pictographic}|\uFE0F|\u200D/gu, '')
+    .replace(/\r?\n+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function formatSrtTimecode(totalSeconds: number): string {
+  const clampedMs = Math.max(0, Math.round(totalSeconds * 1000));
+  const hrs = Math.floor(clampedMs / 3_600_000);
+  const mins = Math.floor((clampedMs % 3_600_000) / 60_000);
+  const secs = Math.floor((clampedMs % 60_000) / 1000);
+  const ms = clampedMs % 1000;
+  return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')},${String(ms).padStart(3, '0')}`;
+}
+
+function splitTextIntoCaptionBeats(raw: string, maxWordsPerBeat = 9): string[] {
+  const cleaned = stripSrtEmojis(raw);
+  if (!cleaned) return [];
+  const clauses = cleaned
+    .split(/(?<=[.!?])\s+|\s*[;|•·]\s*|\s+->\s+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+
+  const beats: string[] = [];
+  for (const clause of clauses) {
+    const words = clause.split(/\s+/).filter(Boolean);
+    if (words.length <= maxWordsPerBeat) {
+      beats.push(clause);
+      continue;
+    }
+    for (let i = 0; i < words.length; i += maxWordsPerBeat) {
+      const chunk = words.slice(i, i + maxWordsPerBeat).join(' ').trim();
+      if (chunk) beats.push(chunk);
+    }
+  }
+  return beats;
+}
+
+export function buildCapCutTimedSrt(blueprint: CapCutBlueprintItem): string {
+  const hookLine =
+    stripSrtEmojis(blueprint.timeline?.hook || '') ||
+    stripSrtEmojis(blueprint.title || '') ||
+    'Opening Hook';
+
+  const bodyBeats: string[] = [
+    ...splitTextIntoCaptionBeats(blueprint.timeline?.pacingAndBroll || ''),
+    ...splitTextIntoCaptionBeats(blueprint.timeline?.payoffAndLoop || ''),
+  ];
+
+  const captionBeats = splitTextIntoCaptionBeats(
+    (blueprint.captionSuggestion || '')
+      .replace(/(^|\s)[#@][A-Za-z0-9._]+/g, ' ')
+      .trim(),
+    10
+  );
+  if (captionBeats.length > 0 && bodyBeats.length < 7) {
+    bodyBeats.push(captionBeats[0]);
+  }
+
+  if (bodyBeats.length === 0) {
+    bodyBeats.push('Pacing and B-Roll cut', 'Payoff reveal and seamless loop');
+  }
+
+  const cues: Array<{ start: string; end: string; text: string }> = [
+    {
+      start: formatSrtTimecode(0),
+      end: formatSrtTimecode(3),
+      text: hookLine,
+    },
+  ];
+
+  let cursorSec = 3;
+  for (const beat of bodyBeats) {
+    cues.push({
+      start: formatSrtTimecode(cursorSec),
+      end: formatSrtTimecode(cursorSec + 4),
+      text: beat,
+    });
+    cursorSec += 4;
+  }
+
+  return (
+    cues
+      .map((cue, idx) => `${idx + 1}\n${cue.start} --> ${cue.end}\n${cue.text}`)
+      .join('\n\n') + '\n'
+  );
+}
+
+export function buildHookCapCutSrt(params: {
+  hookText: string;
+  whyItWorks?: string;
+  pacingBeat?: string;
+  payoffBeat?: string;
+  ctaLine?: string;
+}): string {
+  const hookLine = stripSrtEmojis(params.hookText || '') || 'Opening Hook';
+  const beatSources: string[] = [
+    ...splitTextIntoCaptionBeats(params.pacingBeat || '', 9),
+    ...splitTextIntoCaptionBeats(params.payoffBeat || '', 9),
+  ];
+
+  if (beatSources.length === 0 && params.whyItWorks) {
+    beatSources.push(...splitTextIntoCaptionBeats(params.whyItWorks, 9));
+  }
+  if (params.ctaLine) {
+    const cleanCta = stripSrtEmojis(params.ctaLine)
+      .replace(/(^|\s)[#@][A-Za-z0-9._]+/g, ' ')
+      .trim();
+    if (cleanCta) {
+      beatSources.push(...splitTextIntoCaptionBeats(cleanCta, 9).slice(0, 1));
+    }
+  }
+  if (beatSources.length === 0) {
+    beatSources.push(
+      'Deliver visual proof immediately with fast J-cuts',
+      'Land the payoff and loop back to frame one'
+    );
+  }
+
+  const cues: Array<{ start: string; end: string; text: string }> = [
+    {
+      start: formatSrtTimecode(0),
+      end: formatSrtTimecode(3),
+      text: hookLine,
+    },
+  ];
+
+  let cursorSec = 3;
+  for (const beat of beatSources) {
+    cues.push({
+      start: formatSrtTimecode(cursorSec),
+      end: formatSrtTimecode(cursorSec + 4),
+      text: beat,
+    });
+    cursorSec += 4;
+  }
 
   return (
     cues
@@ -3944,10 +4095,292 @@ export function computeLeaderboardStanding(params: {
   };
 }
 
+export const ALL_ALLOWED_PLATFORMS: AllowedPlatform[] = ['tiktok', 'youtube', 'instagram'];
 
+export type UiPlatformLabel = 'TikTok' | 'YouTube Shorts' | 'Instagram Reels';
 
+export function allowedPlatformToUiLabel(platform: AllowedPlatform): UiPlatformLabel {
+  if (platform === 'youtube') return 'YouTube Shorts';
+  if (platform === 'instagram') return 'Instagram Reels';
+  return 'TikTok';
+}
 
+export function uiPlatformToAllowedKey(platform: string): AllowedPlatform | null {
+  const lower = String(platform || '').trim().toLowerCase();
+  if (!lower) return null;
+  if (lower.includes('tiktok') || lower === 'tt') return 'tiktok';
+  if (lower.includes('youtube') || lower === 'yt' || lower.includes('shorts')) return 'youtube';
+  if (lower.includes('instagram') || lower === 'ig' || lower.includes('reels')) return 'instagram';
+  return null;
+}
 
+export function normalizeAllowedPlatforms(input?: unknown): AllowedPlatform[] {
+  if (!Array.isArray(input) || input.length === 0) {
+    return [...ALL_ALLOWED_PLATFORMS];
+  }
+  const set = new Set<AllowedPlatform>();
+  for (const raw of input) {
+    if (typeof raw !== 'string') continue;
+    const mapped = uiPlatformToAllowedKey(raw);
+    if (mapped) set.add(mapped);
+  }
+  if (set.size === 0) {
+    return [...ALL_ALLOWED_PLATFORMS];
+  }
+  return ALL_ALLOWED_PLATFORMS.filter((p) => set.has(p));
+}
 
+export function getAllowedUiPlatforms(allowedPlatforms?: AllowedPlatform[]): UiPlatformLabel[] {
+  return normalizeAllowedPlatforms(allowedPlatforms).map(allowedPlatformToUiLabel);
+}
 
+function parsePlatformsFromSnippet(snippet: string): AllowedPlatform[] {
+  const clean = decodeHtmlAndEscapes(snippet || '').toLowerCase();
+  const found = new Set<AllowedPlatform>();
+  if (/\btik\s*tok\b|\btt\b/i.test(clean)) found.add('tiktok');
+  if (/\byoutube(?:\s+shorts)?\b|\byt\s*shorts?\b/i.test(clean)) found.add('youtube');
+  if (/\binstagram(?:\s+reels)?\b|\big\s*reels?\b|\breels?\b/i.test(clean)) found.add('instagram');
+  return ALL_ALLOWED_PLATFORMS.filter((p) => found.has(p));
+}
+
+/**
+ * Extracts explicitly allowed campaign platforms from structured campaign metadata,
+ * platform badge hints, rules text, summary, and linked docs.
+ * Defaults to all 3 ['tiktok', 'youtube', 'instagram'] when no restriction is stated.
+ */
+export function extractAllowedPlatforms(params: {
+  structuredPlatforms?: unknown[];
+  platformBadgeHints?: string[];
+  rulesTexts?: string[];
+  summaryText?: string;
+  docTexts?: string[];
+  geminiPlatforms?: unknown[];
+}): AllowedPlatform[] {
+  // 1. Explicit structured platforms array from Content Rewards Next.js node / API
+  if (Array.isArray(params.structuredPlatforms) && params.structuredPlatforms.length > 0) {
+    const structured = new Set<AllowedPlatform>();
+    for (const item of params.structuredPlatforms) {
+      if (typeof item === 'string') {
+        const mapped = uiPlatformToAllowedKey(item);
+        if (mapped) structured.add(mapped);
+      } else if (item && typeof item === 'object') {
+        const obj = item as Record<string, unknown>;
+        const label = obj.name ?? obj.platform ?? obj.slug ?? obj.type ?? obj.id;
+        if (typeof label === 'string') {
+          const mapped = uiPlatformToAllowedKey(label);
+          if (mapped) structured.add(mapped);
+        }
+      }
+    }
+    if (structured.size > 0 && structured.size < ALL_ALLOWED_PLATFORMS.length) {
+      return ALL_ALLOWED_PLATFORMS.filter((p) => structured.has(p));
+    }
+  }
+
+  // 2. Explicit platform badge hints scoped to the campaign header
+  if (Array.isArray(params.platformBadgeHints) && params.platformBadgeHints.length > 0) {
+    const badges = new Set<AllowedPlatform>();
+    for (const hint of params.platformBadgeHints) {
+      const mapped = uiPlatformToAllowedKey(hint);
+      if (mapped) badges.add(mapped);
+    }
+    if (badges.size > 0 && badges.size < ALL_ALLOWED_PLATFORMS.length) {
+      return ALL_ALLOWED_PLATFORMS.filter((p) => badges.has(p));
+    }
+  }
+
+  // 3. Explicit restriction clauses in rules, summary, and external docs
+  const combinedText = decodeHtmlAndEscapes(
+    [
+      ...(params.rulesTexts || []),
+      params.summaryText || '',
+      ...(params.docTexts || []),
+    ]
+      .filter(Boolean)
+      .join('\n')
+  );
+
+  const positiveConstraints = new Set<AllowedPlatform>();
+  const excludedPlatforms = new Set<AllowedPlatform>();
+
+  if (combinedText.trim()) {
+    const positivePatterns = [
+      /\b(?:allowed|accepted|supported|eligible|target)\s+platforms?\s*[:\-–]\s*([^\n.;]{2,110})/gi,
+      /\bplatforms?\s*[:\-–]\s*([^\n.;]{2,110})/gi,
+      /\b(?:only\s+(?:post|upload|clip|submit)?\s*(?:on|for|to)|post\s+only\s+on|restricted\s+to|exclusively\s+on)\s+([^\n.;]{2,90})/gi,
+      /\b((?:tiktok|youtube(?:\s+shorts)?|yt\s*shorts?|instagram(?:\s+reels)?|ig\s*reels?|reels?)(?:\s*(?:,|&|and|\/|\+)\s*(?:tiktok|youtube(?:\s+shorts)?|yt\s*shorts?|instagram(?:\s+reels)?|ig\s*reels?|reels?))*)\s+only\b/gi,
+    ];
+
+    for (const rx of positivePatterns) {
+      let match: RegExpExecArray | null;
+      while ((match = rx.exec(combinedText)) !== null) {
+        const segment = match[1] || match[0];
+        for (const p of parsePlatformsFromSnippet(segment)) {
+          positiveConstraints.add(p);
+        }
+      }
+    }
+
+    const negativePatterns = [
+      /\b(?:no|not\s+allowed\s+on|do\s+not\s+post\s+on|don'?t\s+post\s+on|excluded\s*:?|exclude)\s+(tiktok|youtube(?:\s+shorts)?|yt\s*shorts?|instagram(?:\s+reels)?|ig\s*reels?)\b/gi,
+      /\b(tiktok|youtube(?:\s+shorts)?|yt\s*shorts?|instagram(?:\s+reels)?|ig\s*reels?)\s+(?:is\s+|are\s+)?(?:not\s+allowed|prohibited|excluded|banned|not\s+accepted|not\s+eligible)\b/gi,
+    ];
+
+    for (const rx of negativePatterns) {
+      let match: RegExpExecArray | null;
+      while ((match = rx.exec(combinedText)) !== null) {
+        const mapped = uiPlatformToAllowedKey(match[1] || '');
+        if (mapped) excludedPlatforms.add(mapped);
+      }
+    }
+  }
+
+  if (positiveConstraints.size > 0) {
+    const narrowed = ALL_ALLOWED_PLATFORMS.filter(
+      (p) => positiveConstraints.has(p) && !excludedPlatforms.has(p)
+    );
+    if (narrowed.length > 0) return narrowed;
+  }
+
+  if (excludedPlatforms.size > 0 && excludedPlatforms.size < ALL_ALLOWED_PLATFORMS.length) {
+    const narrowed = ALL_ALLOWED_PLATFORMS.filter((p) => !excludedPlatforms.has(p));
+    if (narrowed.length > 0) return narrowed;
+  }
+
+  // 4. Gemini platform inference fallback when deterministic rules did not narrow platforms
+  if (Array.isArray(params.geminiPlatforms) && params.geminiPlatforms.length > 0) {
+    const aiSet = new Set<AllowedPlatform>();
+    for (const raw of params.geminiPlatforms) {
+      if (typeof raw !== 'string') continue;
+      const mapped = uiPlatformToAllowedKey(raw);
+      if (mapped) aiSet.add(mapped);
+    }
+    if (aiSet.size > 0 && aiSet.size < ALL_ALLOWED_PLATFORMS.length) {
+      return ALL_ALLOWED_PLATFORMS.filter((p) => aiSet.has(p));
+    }
+  }
+
+  return [...ALL_ALLOWED_PLATFORMS];
+}
+
+export interface DiscoveredCampaignDnaMatch {
+  score: number;
+  tier: 'High Match' | 'Solid Match' | 'Explore';
+  matchedSignals: string[];
+}
+
+const DISCOVERY_NICHE_KEYWORDS: Record<string, string[]> = {
+  podcasts: ['podcast', 'podcasts', 'interview', 'clip', 'clips', 'talk', 'show', 'joe', 'theo', 'comedy', 'standup'],
+  comedy: ['comedy', 'standup', 'funny', 'skit', 'roast', 'prank', 'reaction', 'laugh', 'netflix'],
+  gaming: ['gaming', 'game', 'gta', 'fortnite', 'minecraft', 'twitch', 'stream', 'streamer', 'vod', 'esports', 'roblox'],
+  ugc: ['ugc', 'app', 'apps', 'saas', 'software', 'product', 'review', 'ai', 'tool', 'mobile'],
+  finance: ['finance', 'business', 'money', 'crypto', 'trading', 'startup', 'ecommerce', 'sidehustle', 'invest'],
+  entertainment: ['entertainment', 'movie', 'music', 'celebrity', 'drama', 'viral', 'story', 'creator'],
+  sports: ['sports', 'nba', 'nfl', 'ufc', 'mma', 'fitness', 'gym', 'workout', 'athlete'],
+  lifestyle: ['lifestyle', 'beauty', 'skincare', 'fashion', 'wellness', 'vlog', 'hair', 'glow'],
+};
+
+export function scoreDiscoveredCampaignDnaMatch(params: {
+  campaign: {
+    title: string;
+    categoryTag?: string;
+    summary?: string;
+    allowedPlatforms?: AllowedPlatform[];
+    cpmRate?: number;
+    budgetLeftPct?: number;
+    aiBanned?: boolean;
+    mandatoryHashtags?: string[];
+  };
+  clipperDna?: ClipperDNA | null;
+  onboardingProfile?: SliceOnboardingProfile | null;
+}): DiscoveredCampaignDnaMatch {
+  const { campaign, clipperDna, onboardingProfile } = params;
+  const pillars = (clipperDna?.primaryPillars || []).filter(Boolean);
+  const recommendedTypes = (clipperDna?.recommendedCampaignTypes || []).filter(Boolean);
+  const onboardingNiches = (onboardingProfile?.niches || []).filter(Boolean);
+  const primaryPlatform = onboardingProfile?.primaryPlatform;
+
+  const userProfileText = [
+    ...pillars,
+    ...recommendedTypes,
+    ...onboardingNiches,
+    clipperDna?.editingTone || '',
+    clipperDna?.hookStyle || '',
+    clipperDna?.audienceSummary || '',
+  ]
+    .join(' ')
+    .toLowerCase();
+
+  const campaignText = [
+    campaign.title || '',
+    campaign.categoryTag || '',
+    campaign.summary || '',
+    ...(campaign.mandatoryHashtags || []),
+  ]
+    .join(' ')
+    .toLowerCase();
+
+  const userTokens = Array.from(new Set(tokenizeFitText(userProfileText)));
+  const campaignTokenSet = new Set(tokenizeFitText(campaignText));
+  const matchedSignals: string[] = [];
+
+  for (const tok of userTokens) {
+    if (campaignTokenSet.has(tok) || campaignText.includes(tok)) {
+      if (!matchedSignals.includes(tok)) matchedSignals.push(tok);
+    }
+  }
+
+  for (const [cluster, keywords] of Object.entries(DISCOVERY_NICHE_KEYWORDS)) {
+    const inUser = keywords.some((kw) => userProfileText.includes(kw));
+    const inCamp = keywords.some((kw) => campaignText.includes(kw));
+    if (inUser && inCamp && !matchedSignals.includes(cluster)) {
+      matchedSignals.push(cluster);
+    }
+  }
+
+  let score = 58;
+  score += Math.min(22, matchedSignals.length * 7);
+
+  const allowed = normalizeAllowedPlatforms(campaign.allowedPlatforms);
+  if (primaryPlatform) {
+    if (allowed.includes(primaryPlatform)) {
+      score += 8;
+    } else {
+      score -= 14;
+    }
+  }
+
+  if (typeof campaign.cpmRate === 'number' && campaign.cpmRate >= 2) {
+    score += 4;
+  } else if (typeof campaign.cpmRate === 'number' && campaign.cpmRate >= 1.25) {
+    score += 2;
+  }
+
+  if (typeof campaign.budgetLeftPct === 'number' && campaign.budgetLeftPct >= 50) {
+    score += 3;
+  }
+
+  const prefersOriginal =
+    userProfileText.includes('podcast') ||
+    userProfileText.includes('standup') ||
+    userProfileText.includes('reaction') ||
+    userProfileText.includes('authentic');
+  if (campaign.aiBanned && prefersOriginal) {
+    score += 3;
+  }
+
+  if (onboardingProfile?.editorTool === 'ai' && campaign.aiBanned) {
+    score -= 6;
+  }
+
+  const clamped = Math.max(38, Math.min(98, Math.round(score)));
+  const tier: DiscoveredCampaignDnaMatch['tier'] =
+    clamped >= 78 ? 'High Match' : clamped >= 62 ? 'Solid Match' : 'Explore';
+
+  return {
+    score: clamped,
+    tier,
+    matchedSignals: matchedSignals.slice(0, 4),
+  };
+}
 

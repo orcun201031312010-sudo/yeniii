@@ -9,6 +9,7 @@ import {
 } from '../db';
 import { type AuthedRequest, requireAuth } from '../middleware/auth';
 import { createRateLimiter } from '../middleware/rateLimit';
+import { SsrfValidationError, assertSafeExternalUrl } from '../security/ssrf';
 import {
   analyzeYouTubeTimestampsPipeline,
   validateYouTubeUrl,
@@ -36,12 +37,18 @@ timestampsRouter.post('/', timestampsRateLimiter, async (req: AuthedRequest, res
   let videoId: string;
   let canonicalUrl: string;
   try {
+    assertSafeExternalUrl(youtubeUrl || '');
     const validated = validateYouTubeUrl(youtubeUrl || '');
     videoId = validated.videoId;
     canonicalUrl = validated.canonicalUrl;
   } catch (err) {
     res.status(400).json({
-      error: err instanceof Error ? err.message : 'Enter a valid YouTube URL.',
+      error:
+        err instanceof SsrfValidationError
+          ? err.message
+          : err instanceof Error
+          ? err.message
+          : 'Enter a valid YouTube URL.',
     });
     return;
   }

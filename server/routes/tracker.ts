@@ -7,15 +7,19 @@ import {
   sanitizeMonthlyGoalUsd,
 } from '../../shared/engine';
 import {
+  CREDIT_ACTION_COSTS,
   appendActivity,
+  chargeCreditsAtomic,
   getDbSnapshot,
   mutateDb,
   recordTrackedPayoutAuditFeedEntry,
   recordUserClipperStreak,
+  refundCreditsAtomic,
   toPublicUser,
 } from '../db';
 import { type AuthedRequest, requireAuth } from '../middleware/auth';
-import { fetchLivePostMetrics } from '../services/discovery';
+import { SsrfValidationError, assertSafeExternalUrl } from '../security/ssrf';
+import { batchSyncPostMetrics, fetchLivePostMetrics } from '../services/discovery';
 import {
   batchFetchYouTubeVideoStats,
   fetchYouTubeChannelAndShorts,
@@ -150,13 +154,14 @@ trackerRouter.post('/clips', async (req: AuthedRequest, res) => {
 
   let normalizedUrl: string;
   try {
-    const parsed = new URL(postUrl.trim());
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      throw new Error('Invalid protocol');
-    }
-    normalizedUrl = parsed.toString();
-  } catch {
-    res.status(400).json({ error: 'Enter a valid http/https clip post URL.' });
+    normalizedUrl = assertSafeExternalUrl(postUrl.trim()).toString();
+  } catch (err) {
+    res.status(400).json({
+      error:
+        err instanceof SsrfValidationError
+          ? err.message
+          : 'Enter a valid clip post URL from TikTok, YouTube, or Instagram.',
+    });
     return;
   }
 
@@ -243,59 +248,91 @@ trackerRouter.post('/clips', async (req: AuthedRequest, res) => {
 });
 
 trackerRouter.post('/sync', async (req: AuthedRequest, res) => {
-  const snap = getDbSnapshot();
-  const userClips = (snap.publishedClips || []).filter(
-    (c) => c.userId === req.user!.id
-  );
-
-  const updates = await Promise.all(
-    userClips.map(async (clip) => {
-      try {
-        const live = await fetchLivePostMetrics(clip.postUrl, snap.systemConfig);
-        return { id: clip.id, live };
-      } catch {
-        return { id: clip.id, live: null };
-      }
+  const chargeOutcome = await mutateDb((db) =>
+    chargeCreditsAtomic(db, {
+      actorUserId: req.user!.id,
+      amount: CREDIT_ACTION_COSTS.clips_sync,
+      reason: 'My Clips live metrics sync',
     })
   );
+  if (!chargeOutcome.ok) {
+    res.status(402).json({
+      ok: false,
+      code: 'INSUFFICIENT_CREDITS',
+      error: `Insufficient credits for My Clips sync (${chargeOutcome.required} Credit required; balance: ${chargeOutcome.balance}).`,
+      required: chargeOutcome.required,
+      balance: chargeOutcome.balance,
+    });
+    return;
+  }
 
-  const payload = await mutateDb((db) => {
-    const nowIso = new Date().toISOString();
-    for (const upd of updates) {
-      const target = (db.publishedClips || []).find((c) => c.id === upd.id);
-      if (!target) continue;
-
-      // Refresh campaign economics in case admin updated CPM or cap
-      const camp = db.campaigns.find(
-        (c) => c.id === target.campaignId || c.crCampaignId === target.campaignId
-      );
-      if (camp) {
-        if (typeof camp.cpmRate === 'number') target.cpmRate = camp.cpmRate;
-        if (typeof camp.maxPayoutPerClip === 'number') {
-          target.maxPayoutPerClip = camp.maxPayoutPerClip;
-        }
-      }
-
-      if (upd.live?.syncedLive && upd.live.views > 0) {
-        target.views = Math.max(target.views, upd.live.views);
-        target.likes = Math.max(target.likes, upd.live.likes);
-      }
-      target.estimatedEarnings = calculateEstimatedEarnings(
-        target.views,
-        target.cpmRate,
-        target.maxPayoutPerClip
-      );
-      target.lastSyncedAt = nowIso;
-    }
-
-    const user = db.users.find((u) => u.id === req.user!.id);
-    const updatedUserClips = (db.publishedClips || []).filter(
+  try {
+    const snap = getDbSnapshot();
+    const userClips = (snap.publishedClips || []).filter(
       (c) => c.userId === req.user!.id
     );
-    return enrichTrackerPayload(updatedUserClips, db.campaigns, user?.monthlyGoalUsd);
-  });
 
-  res.json(payload);
+    const metricsByUrl = await batchSyncPostMetrics(
+      userClips.map((c) => c.postUrl),
+      snap.systemConfig
+    );
+
+    const updates = userClips.map((clip) => ({
+      id: clip.id,
+      live: metricsByUrl.get(clip.postUrl.trim()) || null,
+    }));
+
+    const payload = await mutateDb((db) => {
+      const nowIso = new Date().toISOString();
+      for (const upd of updates) {
+        const target = (db.publishedClips || []).find((c) => c.id === upd.id);
+        if (!target) continue;
+
+        const camp = db.campaigns.find(
+          (c) => c.id === target.campaignId || c.crCampaignId === target.campaignId
+        );
+        if (camp) {
+          if (typeof camp.cpmRate === 'number') target.cpmRate = camp.cpmRate;
+          if (typeof camp.maxPayoutPerClip === 'number') {
+            target.maxPayoutPerClip = camp.maxPayoutPerClip;
+          }
+        }
+
+        if (upd.live?.syncedLive && upd.live.views > 0) {
+          target.views = Math.max(target.views, upd.live.views);
+          target.likes = Math.max(target.likes, upd.live.likes);
+        }
+        target.estimatedEarnings = calculateEstimatedEarnings(
+          target.views,
+          target.cpmRate,
+          target.maxPayoutPerClip
+        );
+        target.lastSyncedAt = nowIso;
+      }
+
+      const user = db.users.find((u) => u.id === req.user!.id);
+      const updatedUserClips = (db.publishedClips || []).filter(
+        (c) => c.userId === req.user!.id
+      );
+      return {
+        ...enrichTrackerPayload(updatedUserClips, db.campaigns, user?.monthlyGoalUsd),
+        creditsCharged: CREDIT_ACTION_COSTS.clips_sync,
+        ...(user ? { user: toPublicUser(user, db) } : {}),
+      };
+    });
+
+    res.json(payload);
+  } catch (err) {
+    await refundCreditsAtomic({
+      actorUserId: req.user!.id,
+      amount: CREDIT_ACTION_COSTS.clips_sync,
+      reason: 'Refund: My Clips live metrics sync failed',
+    });
+    res.status(502).json({
+      ok: false,
+      error: err instanceof Error ? err.message : 'Unable to sync tracked clips.',
+    });
+  }
 });
 
 trackerRouter.post('/sync-youtube', async (req: AuthedRequest, res) => {
@@ -305,12 +342,34 @@ trackerRouter.post('/sync-youtube', async (req: AuthedRequest, res) => {
     refreshChannels?: boolean;
   };
 
-  const snap = getDbSnapshot();
-  const user = snap.users.find((u) => u.id === req.user!.id);
-  if (!user) {
+  const snapCheck = getDbSnapshot();
+  const userCheck = snapCheck.users.find((u) => u.id === req.user!.id);
+  if (!userCheck) {
     res.status(404).json({ error: 'User not found.' });
     return;
   }
+
+  const chargeOutcome = await mutateDb((db) =>
+    chargeCreditsAtomic(db, {
+      actorUserId: req.user!.id,
+      amount: CREDIT_ACTION_COSTS.clips_sync,
+      reason: 'My Clips YouTube sync & auto-import',
+    })
+  );
+  if (!chargeOutcome.ok) {
+    res.status(402).json({
+      ok: false,
+      code: 'INSUFFICIENT_CREDITS',
+      error: `Insufficient credits for YouTube clip sync (${chargeOutcome.required} Credit required; balance: ${chargeOutcome.balance}).`,
+      required: chargeOutcome.required,
+      balance: chargeOutcome.balance,
+    });
+    return;
+  }
+
+  try {
+  const snap = getDbSnapshot();
+  const user = snap.users.find((u) => u.id === req.user!.id)!;
 
   const userClips = (snap.publishedClips || []).filter(
     (c) => c.userId === req.user!.id
@@ -490,11 +549,23 @@ trackerRouter.post('/sync-youtube', async (req: AuthedRequest, res) => {
       ...enrichTrackerPayload(updatedUserClips, db.campaigns, dbUser?.monthlyGoalUsd),
       syncedCount,
       autoImportedCount,
+      creditsCharged: CREDIT_ACTION_COSTS.clips_sync,
       ...(dbUser ? { user: toPublicUser(dbUser, db) } : {}),
     };
   });
 
   res.json(payload);
+  } catch (err) {
+    await refundCreditsAtomic({
+      actorUserId: req.user!.id,
+      amount: CREDIT_ACTION_COSTS.clips_sync,
+      reason: 'Refund: My Clips YouTube sync failed',
+    });
+    res.status(502).json({
+      ok: false,
+      error: err instanceof Error ? err.message : 'Unable to sync YouTube clips.',
+    });
+  }
 });
 
 trackerRouter.patch('/clips/:id', async (req: AuthedRequest, res) => {

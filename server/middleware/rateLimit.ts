@@ -1,9 +1,16 @@
 import type { NextFunction, Request, Response } from 'express';
 import type { AuthedRequest } from './auth';
 
-interface RateLimitBucket {
-  count: number;
-  resetAt: number;
+interface SlidingWindowBucket {
+  timestamps: number[];
+}
+
+const allLimiterRegistries: Array<Map<string, SlidingWindowBucket>> = [];
+
+export function clearRateLimitBuckets(): void {
+  for (const registry of allLimiterRegistries) {
+    registry.clear();
+  }
 }
 
 export function createRateLimiter(options: {
@@ -11,59 +18,85 @@ export function createRateLimiter(options: {
   maxRequests: number;
   message?: string;
 }) {
-  const buckets = new Map<string, RateLimitBucket>();
+  const buckets = new Map<string, SlidingWindowBucket>();
+  allLimiterRegistries.push(buckets);
 
-  // Periodically cleanup expired buckets to prevent memory leak
+  // Periodically prune stale entries so long-lived processes stay bounded
   const interval = setInterval(() => {
-    const now = Date.now();
+    const cutoff = Date.now() - options.windowMs;
     for (const [key, bucket] of buckets.entries()) {
-      if (now > bucket.resetAt) {
+      bucket.timestamps = bucket.timestamps.filter((ts) => ts > cutoff);
+      if (bucket.timestamps.length === 0) {
         buckets.delete(key);
       }
     }
-  }, 5 * 60 * 1000);
+  }, Math.max(60_000, Math.min(options.windowMs, 5 * 60 * 1000)));
   interval.unref();
 
   return (req: Request, res: Response, next: NextFunction): void => {
     const authedUser = (req as AuthedRequest).user;
-    // Admins bypass rate limiting
     if (authedUser?.is_admin) {
       next();
       return;
     }
 
-    const key =
-      authedUser?.id ||
-      (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() ||
+    const forwarded = req.headers['x-forwarded-for'];
+    const rawIp =
+      (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(',')[0]?.trim() ||
       req.ip ||
       req.socket.remoteAddress ||
       'anonymous';
+    const userPart = authedUser?.id || 'anon';
+    const key = `${rawIp}:${userPart}`;
 
     const now = Date.now();
-    let bucket = buckets.get(key);
+    const cutoff = now - options.windowMs;
 
-    if (!bucket || now > bucket.resetAt) {
-      bucket = {
-        count: 1,
-        resetAt: now + options.windowMs,
-      };
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      bucket = { timestamps: [] };
       buckets.set(key, bucket);
-      next();
-      return;
     }
 
-    if (bucket.count >= options.maxRequests) {
-      const retryAfterSec = Math.ceil((bucket.resetAt - now) / 1000);
-      res.set('Retry-After', String(retryAfterSec));
+    // Evict timestamps outside the sliding window
+    bucket.timestamps = bucket.timestamps.filter((ts) => ts > cutoff);
+
+    if (bucket.timestamps.length >= options.maxRequests) {
+      const oldestInWindow = bucket.timestamps[0] ?? now;
+      const retryAfterSeconds = Math.max(
+        1,
+        Math.ceil((oldestInWindow + options.windowMs - now) / 1000)
+      );
+      res.set('Retry-After', String(retryAfterSeconds));
       res.status(429).json({
+        ok: false,
         error:
           options.message ||
-          `Rate limit exceeded. Please wait ${retryAfterSec}s before making another request.`,
+          `Rate limit exceeded. Please wait ${retryAfterSeconds}s before trying again.`,
+        retryAfterSeconds,
       });
       return;
     }
 
-    bucket.count += 1;
+    bucket.timestamps.push(now);
     next();
   };
 }
+
+export const authRateLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  maxRequests: 10,
+  message: 'Too many authentication attempts. Please wait a moment and try again.',
+});
+
+export const analyzeRateLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  maxRequests: 15,
+  message: 'Too many campaign analysis requests. Please wait a moment and try again.',
+});
+
+export const sliceChatRateLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  maxRequests: 25,
+  message: 'SLICE AI Co-Pilot rate limit reached. Please pause briefly and try again.',
+});

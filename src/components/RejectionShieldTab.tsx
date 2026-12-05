@@ -21,6 +21,7 @@ import { CelebrationBurst } from './ui/CelebrationBurst';
 import { SliceMascot3D } from './BrandMark';
 import { VerticalSafeZonePreview } from './VerticalSafeZonePreview';
 import { playShieldVerified } from '../utils/studioSound';
+import { trackEvent } from '../utils/telemetry';
 
 const SHIELD_PLATFORMS: ShieldPlatform[] = [
   'TikTok',
@@ -110,6 +111,14 @@ export function RejectionShieldTab({
         ...prev,
         [auditKey]: res.audit,
       }));
+      trackEvent('rejection_shield_run', {
+        page: '/workspace/shield',
+        metadata: {
+          campaignId: campaign.id,
+          platform: selectedPlatform,
+          verdict: res.audit.verdict,
+        },
+      });
       if (res.audit.verdict === 'PASS') {
         playShieldVerified();
         setPassBurst(true);

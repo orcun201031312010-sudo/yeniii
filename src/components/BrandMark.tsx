@@ -178,6 +178,7 @@ export interface SliceMascot3DProps {
   mood?: SliceMascotMood;
   size?: 'sm' | 'md' | 'lg';
   speechText?: string;
+  hideSpeechBubble?: boolean;
   interactive?: boolean;
   className?: string;
 }
@@ -213,6 +214,7 @@ export function SliceMascot3D({
   mood = 'idle',
   size = 'md',
   speechText,
+  hideSpeechBubble = false,
   interactive = true,
   className = '',
 }: SliceMascot3DProps) {
@@ -466,7 +468,7 @@ export function SliceMascot3D({
         </div>
       </div>
 
-      {speechText && (
+      {!hideSpeechBubble && speechText && (
         <div className="relative rounded-xl bg-[#111113] border border-zinc-800 px-3 py-2 text-xs text-zinc-200 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)] max-w-xs text-left">
           <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-emerald-400 mb-0.5">
             <span

@@ -7,12 +7,15 @@ import type {
   PromoValidationResult,
 } from '../../shared/types';
 import {
+  PLAN_MONTHLY_ALLOCATIONS,
   appendActivity,
-  appendCreditLedger,
   appendNotification,
   appendWhopWebhookLog,
   getDbSnapshot,
+  getMonthlyAllocationForTier,
+  grantCreditsToWallet,
   mutateDb,
+  syncUserCreditWallet,
   toPublicUser,
   touchUserActivity,
 } from '../db';
@@ -477,7 +480,15 @@ billingRouter.post('/checkout', requireAuth, async (req: AuthedRequest, res) => 
       };
 
       u.planTier = isAgency ? 'agency' : 'pro';
-      u.credits = (u.credits || 0) + bonusCredits;
+      grantCreditsToWallet(draftDb, {
+        targetUserId: u.id,
+        delta: bonusCredits,
+        reason: isAgency
+          ? 'Clipfy Agency Subscription Bonus Credits'
+          : 'Clipfy Pro Subscription Bonus Credits',
+        newMonthlyAllocation: getMonthlyAllocationForTier(u.planTier),
+        resolveTeamPool: false,
+      });
       touchUserActivity(draftDb, u.id);
       if (!Array.isArray(u.receipts)) {
         u.receipts = [];
@@ -494,14 +505,6 @@ billingRouter.post('/checkout', requireAuth, async (req: AuthedRequest, res) => 
           appliedPromoCode ? `, promo: ${appliedPromoCode}` : ''
         }) at $${amount}. Granted +${bonusCredits} bonus credits.`,
         creditsDelta: bonusCredits,
-      });
-
-      appendCreditLedger(draftDb, {
-        userId: u.id,
-        delta: bonusCredits,
-        reason: isAgency
-          ? 'Clipfy Agency Subscription Bonus Credits'
-          : 'Clipfy Pro Subscription Bonus Credits',
       });
 
       appendNotification(draftDb, {
@@ -539,7 +542,13 @@ billingRouter.post('/verify-session', requireAuth, async (req: AuthedRequest, re
 
       if (u.planTier !== 'pro' && u.planTier !== 'agency') {
         u.planTier = 'pro';
-        u.credits = (u.credits || 0) + 100;
+        grantCreditsToWallet(db, {
+          targetUserId: u.id,
+          delta: 100,
+          reason: 'Clipfy Pro Verification Bonus Credits',
+          newMonthlyAllocation: PLAN_MONTHLY_ALLOCATIONS.pro,
+          resolveTeamPool: false,
+        });
         const receipt: BillingReceipt = {
           id: `rcpt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
           userId: u.id,
@@ -728,14 +737,13 @@ whopWebhookRouter.post('/whop', async (req: Request, res) => {
       }
 
       const bonusCredits = alreadySameMembership ? 0 : tier === 'agency' ? 250 : 100;
-      if (bonusCredits > 0) {
-        matchedUser.credits = (matchedUser.credits || 0) + bonusCredits;
-        appendCreditLedger(db, {
-          userId: matchedUser.id,
-          delta: bonusCredits,
-          reason: `Whop ${tier === 'agency' ? 'Agency' : 'Pro'} Activation Bonus`,
-        });
-      }
+      grantCreditsToWallet(db, {
+        targetUserId: matchedUser.id,
+        delta: bonusCredits,
+        reason: `Whop ${tier === 'agency' ? 'Agency' : 'Pro'} Activation Bonus`,
+        newMonthlyAllocation: getMonthlyAllocationForTier(tier),
+        resolveTeamPool: false,
+      });
 
       if (!Array.isArray(matchedUser.receipts)) {
         matchedUser.receipts = [];
@@ -796,6 +804,8 @@ whopWebhookRouter.post('/whop', async (req: Request, res) => {
     matchedUser.planTier = matchedUser.is_admin ? 'pro' : 'free';
     delete matchedUser.whopMembershipId;
     matchedUser.agencyTeamEmails = [];
+    const deactivatedWallet = syncUserCreditWallet(db, matchedUser);
+    deactivatedWallet.monthlyAllocation = getMonthlyAllocationForTier(matchedUser.planTier);
 
     for (const seatEmail of previousSeats) {
       const teammate = db.users.find(

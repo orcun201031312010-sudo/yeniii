@@ -18,6 +18,7 @@ import {
   hooksRouter,
   publicRouter,
 } from './server/routes/campaignsAndCopilot';
+import { analyzeRawRouter } from './server/routes/analyzeRaw';
 import {
   adminRouter,
   remixRouter,
@@ -37,6 +38,8 @@ import { reverseEngineerRouter } from './server/routes/reverseEngineer';
 import { reviewsRouter } from './server/routes/reviews';
 import { snapshotsRouter } from './server/routes/snapshots';
 import { sliceRouter } from './server/routes/sliceChat';
+import { telemetryRouter } from './server/routes/telemetry';
+import { creditsRouter } from './server/routes/credits';
 
 async function startServer() {
   await initDb();
@@ -73,6 +76,7 @@ async function startServer() {
   app.use('/api/inspect-folder', folderInspectorRouter);
   app.use('/api/campaigns', campaignsRouter);
   app.use('/api/analyze-batch', analyzeBatchRouter);
+  app.use('/api/analyze-raw', analyzeRawRouter);
   app.use('/api/copilot', copilotRouter);
   app.use('/api/activities', activitiesRouter);
   app.use('/api/remix', remixRouter);
@@ -88,6 +92,8 @@ async function startServer() {
   app.use('/api/snapshots', snapshotsRouter);
   app.use('/api/uploads', uploadsRouter);
   app.use('/api/slice', sliceRouter);
+  app.use('/api/telemetry', telemetryRouter);
+  app.use('/api/credits', creditsRouter);
 
   // Ensure unknown /api/* paths never fall through to Vite/SPA HTML and always return JSON
   app.all('/api/*', (_req, res) => {

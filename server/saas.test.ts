@@ -113,7 +113,7 @@ test('SaaS upgrade end-to-end persistence, RBAC, cache, cooldown, kits, blueprin
         ledger: { delta: number; reason: string }[];
       };
       assert.ok(ledgerData.ledger.length >= 1);
-      assert.equal(ledgerData.ledger[0].delta, 10);
+      assert.equal(ledgerData.ledger[0].delta, 25);
 
       // 3. Channel Kits CRUD
       const kitCreate = await fetch(`${base}/api/settings/channels`, {
@@ -279,7 +279,7 @@ test('SaaS upgrade end-to-end persistence, RBAC, cache, cooldown, kits, blueprin
       });
       assert.equal(batchBanned.status, 403);
       const creatorSnap = getDbSnapshot().users.find((u) => u.id === userJson.user.id)!;
-      assert.equal(creatorSnap.credits, 10);
+      assert.equal(creatorSnap.credits, 25);
 
       // 9. Admin RBAC: Standard Creator cannot adjust credits or promote roles; Admin can promote Moderator
       const forbidCredits = await fetch(
@@ -346,7 +346,7 @@ test('SaaS upgrade end-to-end persistence, RBAC, cache, cooldown, kits, blueprin
       );
       assert.equal(adjRes.status, 200);
       const adjJson = (await adjRes.json()) as { user: { credits: number } };
-      assert.equal(adjJson.user.credits, 35);
+      assert.equal(adjJson.user.credits, 50);
 
       // Touch mutateDb to ensure clean final write
       await mutateDb((db) => {

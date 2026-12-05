@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Shield, X } from 'lucide-react';
+import { trackConsentChoice } from '../utils/telemetry';
 
 export function CookieConsent() {
   const [visible, setVisible] = useState(false);
@@ -14,6 +15,7 @@ export function CookieConsent() {
 
   function handleAccept(level: 'all' | 'essential') {
     localStorage.setItem('clipfy_cookie_consent', level);
+    trackConsentChoice(level);
     setVisible(false);
   }
 

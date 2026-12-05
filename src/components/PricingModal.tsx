@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import { AnimatedNumber, TiltSpotlightCard } from './MotionPrimitives';
+import { trackEvent } from '../utils/telemetry';
 
 interface PricingModalProps {
   open: boolean;
@@ -339,7 +340,13 @@ export function PricingModal({ open, onClose, onSelectPlan }: PricingModalProps)
 
               <button
                 type="button"
-                onClick={() => onSelectPlan(billingCycle, 'pro')}
+                onClick={() => {
+                  trackEvent('pro_checkout_clicked', {
+                    page: '/pricing',
+                    metadata: { source: 'pricing_modal', cycle: billingCycle, plan: 'pro' },
+                  });
+                  onSelectPlan(billingCycle, 'pro');
+                }}
                 className="studio-cta-sheen relative w-full py-3 px-4 rounded-lg bg-white text-zinc-950 hover:bg-zinc-100 text-xs sm:text-sm font-semibold cursor-pointer shadow-lg transition-colors inline-flex items-center justify-center gap-2"
               >
                 <span>
@@ -423,7 +430,13 @@ export function PricingModal({ open, onClose, onSelectPlan }: PricingModalProps)
 
               <button
                 type="button"
-                onClick={() => onSelectPlan('monthly', 'agency')}
+                onClick={() => {
+                  trackEvent('pro_checkout_clicked', {
+                    page: '/pricing',
+                    metadata: { source: 'pricing_modal', cycle: 'monthly', plan: 'agency' },
+                  });
+                  onSelectPlan('monthly', 'agency');
+                }}
                 className="w-full h-10 px-4 rounded-lg bg-[#18181B] border border-zinc-700 hover:border-zinc-500 hover:bg-zinc-800 text-zinc-100 text-xs sm:text-sm font-medium cursor-pointer transition-colors"
               >
                 Get Agency (5 Seats)

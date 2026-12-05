@@ -1,8 +1,18 @@
 import { Router } from 'express';
-import type { SliceChatRequest, SliceChatResponse, User } from '../../shared/types';
-import { getDbSnapshot, mutateDb, resolveEffectivePlanTier } from '../db';
+import type { PublicUser, SliceChatRequest, SliceChatResponse } from '../../shared/types';
+import {
+  CREDIT_ACTION_COSTS,
+  PRO_SLICE_FREE_DAILY_MESSAGES,
+  chargeCreditsAtomic,
+  getDbSnapshot,
+  mutateDb,
+  refundCreditsAtomic,
+  resolveEffectivePlanTier,
+  toPublicUser,
+} from '../db';
 import { generateSliceChatReply } from '../gemini';
 import { optionalAuth, type AuthedRequest } from '../middleware/auth';
+import { sliceChatRateLimiter } from '../middleware/rateLimit';
 
 export const sliceRouter = Router();
 
@@ -16,7 +26,7 @@ function getUtcToday(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
-sliceRouter.post('/chat', optionalAuth, async (req: AuthedRequest, res) => {
+sliceRouter.post('/chat', optionalAuth, sliceChatRateLimiter, async (req: AuthedRequest, res) => {
   const body = req.body as Partial<SliceChatRequest>;
   const message = (body?.message || '').trim();
 
@@ -32,6 +42,8 @@ sliceRouter.post('/chat', optionalAuth, async (req: AuthedRequest, res) => {
   let isPro = false;
   let remainingDaily: number | null = null;
   let dailyLimit: number | null = null;
+  let creditsCharged = 0;
+  let updatedPublicUser: PublicUser | undefined;
 
   if (user) {
     const tierInfo = resolveEffectivePlanTier(db, user);
@@ -49,7 +61,7 @@ sliceRouter.post('/chat', optionalAuth, async (req: AuthedRequest, res) => {
           ok: false,
           quotaExceeded: true,
           reply:
-            'Daily SLICE coaching quota reached (8/8 messages for Starter plan). Upgrade to Clipfy Pro for unlimited 24/7 AI coaching, instant hook generation, and priority brief analysis.',
+            'Daily SLICE coaching quota reached (8/8 messages for Starter plan). Upgrade to Clipfy Pro for 5 daily free Pro messages plus credit-powered unlimited coaching.',
           mood: 'alert',
           remainingDailyMessages: 0,
           dailyLimit: FREE_SLICE_DAILY_LIMIT,
@@ -61,15 +73,73 @@ sliceRouter.post('/chat', optionalAuth, async (req: AuthedRequest, res) => {
         return;
       }
 
-      await mutateDb((mDb) => {
+      updatedPublicUser = await mutateDb((mDb) => {
         const target = mDb.users.find((u) => u.id === user.id);
-        if (target) {
-          target.sliceChatUsageDate = today;
-          target.sliceChatUsageCount = usedToday + 1;
-        }
+        if (!target) return undefined;
+        target.sliceChatUsageDate = today;
+        target.sliceChatUsageCount = usedToday + 1;
+        return toPublicUser(target, mDb);
       });
 
       remainingDaily = Math.max(0, FREE_SLICE_DAILY_LIMIT - (usedToday + 1));
+    } else {
+      dailyLimit = PRO_SLICE_FREE_DAILY_MESSAGES;
+      const usedToday =
+        user.sliceChatUsageDate === today
+          ? Math.max(0, Math.round(Number(user.sliceChatUsageCount ?? 0) || 0))
+          : 0;
+
+      if (usedToday < PRO_SLICE_FREE_DAILY_MESSAGES) {
+        updatedPublicUser = await mutateDb((mDb) => {
+          const target = mDb.users.find((u) => u.id === user.id);
+          if (!target) return undefined;
+          target.sliceChatUsageDate = today;
+          target.sliceChatUsageCount = usedToday + 1;
+          return toPublicUser(target, mDb);
+        });
+        remainingDaily = Math.max(0, PRO_SLICE_FREE_DAILY_MESSAGES - (usedToday + 1));
+      } else {
+        const chargeResult = await mutateDb((mDb) => {
+          const target = mDb.users.find((u) => u.id === user.id);
+          if (!target) {
+            return {
+              ok: false as const,
+              code: 'INSUFFICIENT_CREDITS' as const,
+              required: CREDIT_ACTION_COSTS.slice_chat_over_daily,
+              balance: 0,
+            };
+          }
+          const charge = chargeCreditsAtomic(mDb, {
+            actorUserId: target.id,
+            amount: CREDIT_ACTION_COSTS.slice_chat_over_daily,
+            reason: 'SLICE AI Co-Pilot message (beyond 5 free daily Pro messages)',
+          });
+          if (!charge.ok) {
+            return charge;
+          }
+          target.sliceChatUsageDate = today;
+          target.sliceChatUsageCount = usedToday + 1;
+          return {
+            ok: true as const,
+            user: toPublicUser(target, mDb),
+          };
+        });
+
+        if (!chargeResult.ok) {
+          res.status(402).json({
+            ok: false,
+            code: 'INSUFFICIENT_CREDITS',
+            error: `Insufficient credits for SLICE AI Chat (${chargeResult.required} Credit required after 5 daily free Pro messages; balance: ${chargeResult.balance}).`,
+            required: chargeResult.required,
+            balance: chargeResult.balance,
+          });
+          return;
+        }
+
+        creditsCharged = CREDIT_ACTION_COSTS.slice_chat_over_daily;
+        remainingDaily = 0;
+        updatedPublicUser = chargeResult.user;
+      }
     }
   } else {
     // Unauthenticated visitor (Landing Page interactive demo preview)
@@ -118,11 +188,20 @@ sliceRouter.post('/chat', optionalAuth, async (req: AuthedRequest, res) => {
       suggestedAction: result.suggestedAction,
       remainingDailyMessages: remainingDaily,
       dailyLimit,
+      creditsCharged,
+      ...(updatedPublicUser ? { user: updatedPublicUser } : {}),
       modelUsed: result.modelUsed,
     };
 
     res.json(responsePayload);
   } catch (err) {
+    if (user && creditsCharged > 0) {
+      await refundCreditsAtomic({
+        actorUserId: user.id,
+        amount: creditsCharged,
+        reason: 'Refund: SLICE AI Co-Pilot response failed',
+      });
+    }
     res.status(500).json({
       ok: false,
       error: err instanceof Error ? err.message : 'SLICE Co-Pilot processing failed.',

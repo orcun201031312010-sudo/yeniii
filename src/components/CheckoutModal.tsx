@@ -13,6 +13,7 @@ import {
 import type { PromoValidationResult, PublicUser } from '../../shared/types';
 import { api } from '../lib/api';
 import { useToast } from './ui/ToastStack';
+import { trackEvent } from '../utils/telemetry';
 
 interface CheckoutModalProps {
   open: boolean;
@@ -170,6 +171,14 @@ export function CheckoutModal({
   async function handleCompleteCheckout(e: React.FormEvent) {
     e.preventDefault();
     setSubmitting(true);
+    trackEvent('pro_checkout_clicked', {
+      page: '/checkout',
+      metadata: {
+        source: 'checkout_submit',
+        cycle: isAgency ? 'monthly' : billingCycle,
+        plan: selectedPlan,
+      },
+    });
     try {
       const res = await api.checkoutPro({
         billingCycle: isAgency ? 'monthly' : billingCycle,

@@ -10,6 +10,7 @@ import {
 } from '../db';
 import { type AuthedRequest, requireAuth } from '../middleware/auth';
 import { createRateLimiter } from '../middleware/rateLimit';
+import { SsrfValidationError, assertSafeExternalUrl } from '../security/ssrf';
 import {
   applyFolderInspectorProGate,
   inspectRawFolderPipeline,
@@ -39,11 +40,16 @@ folderInspectorRouter.post(
 
     let validatedUrl: string;
     try {
+      assertSafeExternalUrl(folderUrl || '', {
+        extraAllowedHosts: ['drive.google.com', 'dropbox.com'],
+      });
       validatedUrl = validateRawFolderUrl(folderUrl || '').url;
     } catch (err) {
       res.status(400).json({
         error:
-          err instanceof Error
+          err instanceof SsrfValidationError
+            ? err.message
+            : err instanceof Error
             ? err.message
             : 'Enter a valid https:// Google Drive or Dropbox folder URL.',
       });

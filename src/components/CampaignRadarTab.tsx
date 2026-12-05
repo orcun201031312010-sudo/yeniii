@@ -1,31 +1,42 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowDown,
+  ArrowRight,
   ArrowUp,
   ArrowUpDown,
   Award,
   Bell,
   CheckSquare,
+  Clock,
   Columns3,
   ExternalLink,
   Flame,
   Layers,
   Loader2,
   Radar,
+  RefreshCw,
   Search,
+  Sparkles,
   Square,
+  Star,
   X,
 } from 'lucide-react';
 import type {
+  AllowedPlatform,
   BatchScanResponse,
   Campaign,
+  ClipperDNA,
+  DiscoveredCatalogCampaign,
   FeaturedCampaignItem,
+  PublicUser,
+  SliceOnboardingProfile,
 } from '../../shared/types';
 import {
   computeCampaignRulesCount,
   computeEnhancedOpportunityScore,
   normalizeCampaignSlug,
+  scoreDiscoveredCampaignDnaMatch,
 } from '../../shared/engine';
 import { api } from '../lib/api';
 import { useToast } from './ui/ToastStack';
@@ -40,14 +51,36 @@ interface CampaignRadarTabProps {
   featuredCampaigns: FeaturedCampaignItem[];
   activeCampaign: Campaign | null;
   watchedSlugs: string[];
+  clipperDna?: ClipperDNA | null;
+  onboardingProfile?: SliceOnboardingProfile | null;
+  isAdmin?: boolean;
   analyzing: boolean;
   onOpenBrief: (campaign: Campaign) => void;
   onAnalyzeUrl: (url: string) => void;
   onBatchCampaignsAnalyzed?: (campaigns: Campaign[]) => void;
+  onUserUpdated?: (user: PublicUser) => void;
 }
 
 type SortField = 'score' | 'cpm' | 'budget' | 'velocity' | 'payout';
 type RadarFilter = 'all' | 'analyzed' | 'watched' | 'featured';
+type RadarViewMode = 'live' | 'personal';
+type LiveSortMode = 'dna' | 'cpm' | 'budget';
+type LivePlatformFilter = 'all' | AllowedPlatform;
+
+function formatLastSyncedRelative(iso?: string | null): string {
+  if (!iso) return 'Not synced yet';
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return 'Synced recently';
+  const diffMin = Math.max(0, Math.floor((Date.now() - ts) / 60_000));
+  if (diffMin === 0) return 'Last synced just now';
+  return `Last synced ${diffMin}m ago`;
+}
+
+function formatPlatformPillLabel(platform: AllowedPlatform): string {
+  if (platform === 'tiktok') return 'TikTok';
+  if (platform === 'youtube') return 'Shorts';
+  return 'Reels';
+}
 
 interface RadarRow {
   key: string;
@@ -87,18 +120,103 @@ export function CampaignRadarTab({
   featuredCampaigns,
   activeCampaign,
   watchedSlugs,
+  clipperDna,
+  onboardingProfile,
+  isAdmin = false,
   analyzing,
   onOpenBrief,
   onAnalyzeUrl,
   onBatchCampaignsAnalyzed,
+  onUserUpdated,
 }: CampaignRadarTabProps) {
   const { pushToast } = useToast();
+  const [radarViewMode, setRadarViewMode] = useState<RadarViewMode>('live');
+
+  // Live Content Rewards Discovery Feed state
+  const [liveCampaigns, setLiveCampaigns] = useState<DiscoveredCatalogCampaign[]>([]);
+  const [liveLoading, setLiveLoading] = useState(false);
+  const [liveRefreshing, setLiveRefreshing] = useState(false);
+  const [liveLastSyncedAt, setLiveLastSyncedAt] = useState<string | null>(null);
+  const [liveCookieNeedsRefresh, setLiveCookieNeedsRefresh] = useState(false);
+  const [liveError, setLiveError] = useState<string | null>(null);
+  const [liveSearchQuery, setLiveSearchQuery] = useState('');
+  const [liveSortMode, setLiveSortMode] = useState<LiveSortMode>('dna');
+  const [livePlatformFilter, setLivePlatformFilter] = useState<LivePlatformFilter>('all');
+  const [watchBusySlug, setWatchBusySlug] = useState<string | null>(null);
+  const [liveTick, setLiveTick] = useState(0);
+
+  // Personal Analyzed & Watched state
   const [searchQuery, setSearchQuery] = useState('');
   const [filterMode, setFilterMode] = useState<RadarFilter>('all');
   const [sortField, setSortField] = useState<SortField>('score');
   const [sortDir, setSortDir] = useState<'desc' | 'asc'>('desc');
   const [selectedCompareIds, setSelectedCompareIds] = useState<string[]>([]);
   const [showCompareDrawer, setShowCompareDrawer] = useState(false);
+
+  const loadLiveFeed = useCallback(
+    async (refresh = false) => {
+      if (refresh) {
+        setLiveRefreshing(true);
+      } else {
+        setLiveLoading(true);
+      }
+      setLiveError(null);
+      try {
+        const res = await api.discoverCampaigns(refresh);
+        setLiveCampaigns(Array.isArray(res.campaigns) ? res.campaigns : []);
+        setLiveLastSyncedAt(res.lastSyncedAt || new Date().toISOString());
+        setLiveCookieNeedsRefresh(Boolean(res.cookieNeedsRefresh));
+        if (refresh) {
+          pushToast({
+            kind: res.cookieNeedsRefresh ? 'info' : 'success',
+            title: res.cookieNeedsRefresh
+              ? 'Showing Fallback Catalog'
+              : 'Live Content Rewards Synced',
+            detail: res.cookieNeedsRefresh
+              ? 'Update CONTENTREWARDS_COOKIE in Settings to pull fresh live listings.'
+              : `Loaded ${res.campaigns.length} active campaigns directly from Content Rewards.`,
+          });
+        }
+      } catch (err) {
+        const typed = err as Error & { status?: number; retryAfterSeconds?: number };
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Unable to load Live Content Rewards Feed.';
+        if (typed?.status === 429) {
+          pushToast({
+            kind: 'info',
+            title: 'Refresh Cooldown Active',
+            detail: msg,
+          });
+        } else {
+          setLiveError(msg);
+          if (refresh) {
+            pushToast({
+              kind: 'error',
+              title: 'Live Feed Sync Failed',
+              detail: msg,
+            });
+          }
+        }
+      } finally {
+        setLiveLoading(false);
+        setLiveRefreshing(false);
+      }
+    },
+    [pushToast]
+  );
+
+  useEffect(() => {
+    void loadLiveFeed(false);
+  }, [loadLiveFeed]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setLiveTick((t) => t + 1);
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   // Batch Scan (Multi-URL) state
   const [showBatchScanner, setShowBatchScanner] = useState(false);
@@ -161,6 +279,103 @@ export function CampaignRadarTab({
     () => new Set((watchedSlugs || []).map((s) => normalizeCampaignSlug(s))),
     [watchedSlugs]
   );
+
+  const scoredLiveCampaigns = useMemo(() => {
+    const q = liveSearchQuery.trim().toLowerCase();
+    const enriched = liveCampaigns
+      .map((item) => {
+        const slug = normalizeCampaignSlug(item.id || item.url);
+        const dnaMatch = scoreDiscoveredCampaignDnaMatch({
+          campaign: item,
+          clipperDna,
+          onboardingProfile,
+        });
+        return {
+          item,
+          slug,
+          dnaMatch,
+          isWatched: Boolean(slug && watchedSet.has(slug)),
+        };
+      })
+      .filter(({ item }) => {
+        if (livePlatformFilter !== 'all') {
+          const allowed =
+            Array.isArray(item.allowedPlatforms) && item.allowedPlatforms.length > 0
+              ? item.allowedPlatforms
+              : (['tiktok', 'youtube', 'instagram'] as AllowedPlatform[]);
+          if (!allowed.includes(livePlatformFilter)) return false;
+        }
+        if (q) {
+          const hay = [
+            item.title,
+            item.categoryTag,
+            item.summary || '',
+            item.id,
+            ...(item.mandatoryHashtags || []),
+          ]
+            .join(' ')
+            .toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+    return enriched.sort((a, b) => {
+      if (liveSortMode === 'cpm') {
+        const diff = (b.item.cpmRate || 0) - (a.item.cpmRate || 0);
+        if (diff !== 0) return diff;
+        return b.dnaMatch.score - a.dnaMatch.score;
+      }
+      if (liveSortMode === 'budget') {
+        const pctDiff = (b.item.budgetLeftPct || 0) - (a.item.budgetLeftPct || 0);
+        if (pctDiff !== 0) return pctDiff;
+        return (b.item.remainingBudget || 0) - (a.item.remainingBudget || 0);
+      }
+      const dnaDiff = b.dnaMatch.score - a.dnaMatch.score;
+      if (dnaDiff !== 0) return dnaDiff;
+      return (b.item.cpmRate || 0) - (a.item.cpmRate || 0);
+    });
+  }, [
+    liveCampaigns,
+    clipperDna,
+    onboardingProfile,
+    watchedSet,
+    livePlatformFilter,
+    liveSearchQuery,
+    liveSortMode,
+  ]);
+
+  const syncedRelativeLabel = useMemo(() => {
+    void liveTick;
+    return formatLastSyncedRelative(liveLastSyncedAt);
+  }, [liveLastSyncedAt, liveTick]);
+
+  async function handleToggleLiveWatch(item: DiscoveredCatalogCampaign) {
+    const slug = normalizeCampaignSlug(item.id || item.url);
+    if (!slug || watchBusySlug) return;
+    setWatchBusySlug(slug);
+    try {
+      const res = await api.toggleWatchSlug(slug);
+      if (res?.user?.id) {
+        onUserUpdated?.(res.user);
+      }
+      pushToast({
+        kind: res.watched ? 'success' : 'info',
+        title: res.watched ? 'Campaign Starred' : 'Removed From Watchlist',
+        detail: res.watched
+          ? `Watching ${item.title} for budget drops and updates.`
+          : `Stopped watching ${item.title}.`,
+      });
+    } catch (err) {
+      pushToast({
+        kind: 'error',
+        title: 'Watch Toggle Failed',
+        detail: err instanceof Error ? err.message : 'Unable to update watchlist.',
+      });
+    } finally {
+      setWatchBusySlug(null);
+    }
+  }
 
   const featuredSlugMap = useMemo(() => {
     const map = new Map<string, FeaturedCampaignItem>();
@@ -378,59 +593,405 @@ export function CampaignRadarTab({
   );
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 min-w-0">
       {/* Header & Top ROI Highlight */}
-      <section className="rounded-xl studio-card p-5 sm:p-6 space-y-5">
+      <section className="rounded-xl studio-card p-4 sm:p-6 space-y-5 min-w-0 overflow-hidden">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <Radar className="w-4 h-4 text-indigo-400 shrink-0" strokeWidth={1.75} />
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <Radar className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
               <h2 className="text-base sm:text-lg font-semibold text-zinc-100 tracking-tight">
                 Campaign Arbitrage Radar
               </h2>
+              {radarViewMode === 'live' && (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-[#09090B] border border-zinc-800 text-[11px] font-mono-num text-zinc-400">
+                  <Clock className="w-3 h-3 text-emerald-400" strokeWidth={1.75} />
+                  <span>{syncedRelativeLabel}</span>
+                </span>
+              )}
             </div>
             <p className="text-xs sm:text-sm text-zinc-400 max-w-2xl">
-              Compare CPM rate, remaining budget, opportunity score, and Top-5 view velocity across campaigns you have analyzed, watched, or loaded from featured briefs.
+              {radarViewMode === 'live'
+                ? 'Browse live active Content Rewards campaigns automatically ranked by your SLICE Clipper DNA, CPM rate, remaining budget, and allowed platforms.'
+                : 'Compare CPM rate, remaining budget, opportunity score, and Top-5 view velocity across campaigns you have analyzed, watched, or loaded from featured briefs.'}
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setShowBatchScanner((v) => !v)}
-              className={`h-9 px-3.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                showBatchScanner
-                  ? 'bg-indigo-500 text-white shadow-sm'
-                  : 'bg-indigo-500/15 border border-indigo-500/35 text-indigo-300 hover:bg-indigo-500/25'
-              }`}
-            >
-              <Layers className="w-3.5 h-3.5" strokeWidth={1.75} />
-              <span>{showBatchScanner ? 'Close Batch Scan' : 'Batch Scan (Multi-URL)'}</span>
-            </button>
-
-            {campaigns.length >= 2 && (
+            {radarViewMode === 'live' ? (
               <button
                 type="button"
-                disabled={selectedCompareIds.length < 2}
-                onClick={() => setShowCompareDrawer((v) => !v)}
-                className={`h-9 px-3.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
-                  selectedCompareIds.length >= 2
-                    ? showCompareDrawer
-                      ? 'bg-indigo-500 text-white cursor-pointer'
-                      : 'bg-zinc-100 text-zinc-950 hover:bg-white cursor-pointer shadow-sm'
-                    : 'bg-[#18181B] border border-zinc-800 text-zinc-500 cursor-not-allowed'
-                }`}
+                disabled={liveRefreshing || liveLoading}
+                onClick={() => void loadLiveFeed(true)}
+                className="h-9 px-3.5 rounded-lg bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50 text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
-                <Columns3 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${liveRefreshing ? 'animate-spin' : ''}`}
+                  strokeWidth={1.75}
+                />
                 <span>
-                  {showCompareDrawer
-                    ? 'Hide Comparison'
-                    : `Compare (${selectedCompareIds.length}/3)`}
+                  {liveRefreshing ? 'Scanning Feed...' : 'Scan Live Feed'}
                 </span>
               </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setShowBatchScanner((v) => !v)}
+                  className={`h-9 px-3.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    showBatchScanner
+                      ? 'bg-indigo-500 text-white shadow-sm'
+                      : 'bg-indigo-500/15 border border-indigo-500/35 text-indigo-300 hover:bg-indigo-500/25'
+                  }`}
+                >
+                  <Layers className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  <span>{showBatchScanner ? 'Close Batch Scan' : 'Batch Scan (Multi-URL)'}</span>
+                </button>
+
+                {campaigns.length >= 2 && (
+                  <button
+                    type="button"
+                    disabled={selectedCompareIds.length < 2}
+                    onClick={() => setShowCompareDrawer((v) => !v)}
+                    className={`h-9 px-3.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                      selectedCompareIds.length >= 2
+                        ? showCompareDrawer
+                          ? 'bg-indigo-500 text-white cursor-pointer'
+                          : 'bg-zinc-100 text-zinc-950 hover:bg-white cursor-pointer shadow-sm'
+                        : 'bg-[#18181B] border border-zinc-800 text-zinc-500 cursor-not-allowed'
+                    }`}
+                  >
+                    <Columns3 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    <span>
+                      {showCompareDrawer
+                        ? 'Hide Comparison'
+                        : `Compare (${selectedCompareIds.length}/3)`}
+                    </span>
+                  </button>
+                )}
+              </>
             )}
           </div>
         </div>
+
+        {/* Mode Toggle: Live Content Rewards Feed vs My Analyzed & Watched */}
+        <div className="flex flex-wrap items-center gap-2 p-1 rounded-xl bg-[#09090B] border border-zinc-800 w-fit max-w-full">
+          <button
+            type="button"
+            onClick={() => setRadarViewMode('live')}
+            className={`h-8 px-3.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+              radarViewMode === 'live'
+                ? 'bg-[#18181B] text-emerald-300 border border-emerald-500/30 shadow-sm'
+                : 'text-zinc-400 hover:text-zinc-200 border border-transparent'
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />
+            <span>Live Content Rewards Feed</span>
+            {liveCampaigns.length > 0 && (
+              <span className="font-mono-num text-[11px] text-zinc-400">
+                ({liveCampaigns.length})
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setRadarViewMode('personal')}
+            className={`h-8 px-3.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+              radarViewMode === 'personal'
+                ? 'bg-[#18181B] text-zinc-100 border border-zinc-700 shadow-sm'
+                : 'text-zinc-400 hover:text-zinc-200 border border-transparent'
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5" strokeWidth={1.75} />
+            <span>My Analyzed &amp; Watched</span>
+            <span className="font-mono-num text-[11px] text-zinc-400">
+              ({rows.length})
+            </span>
+          </button>
+        </div>
+
+        {radarViewMode === 'live' ? (
+          <div className="space-y-4">
+            {liveCookieNeedsRefresh && (
+              <div className="rounded-lg bg-amber-500/10 border border-amber-500/25 px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-amber-200">
+                <div className="flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" strokeWidth={1.75} />
+                  <span>
+                    Content Rewards session cookie needs refresh — showing cached or saved workspace campaigns. Update your session cookie in Settings to sync live active listings.
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {liveError && (
+              <div className="rounded-lg bg-rose-500/10 border border-rose-500/25 px-3.5 py-2.5 flex items-center gap-2 text-xs text-rose-300">
+                <AlertCircle className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                <span>{liveError}</span>
+              </div>
+            )}
+
+            {/* Quick Sort & Platform Filter Pills + Search */}
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      { id: 'dna', label: 'Best DNA Fit' },
+                      { id: 'cpm', label: 'Highest CPM' },
+                      { id: 'budget', label: 'Most Budget Left' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setLiveSortMode(opt.id)}
+                      className={`h-8 px-3 rounded-lg text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap ${
+                        liveSortMode === opt.id
+                          ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                          : 'bg-[#09090B] border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                <span className="hidden sm:inline-block h-4 w-px bg-zinc-800" />
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      { id: 'all', label: 'All' },
+                      { id: 'tiktok', label: 'TikTok' },
+                      { id: 'youtube', label: 'Shorts' },
+                      { id: 'instagram', label: 'Reels' },
+                    ] as const
+                  ).map((plat) => (
+                    <button
+                      key={plat.id}
+                      type="button"
+                      onClick={() => setLivePlatformFilter(plat.id)}
+                      className={`h-8 px-2.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap ${
+                        livePlatformFilter === plat.id
+                          ? 'bg-zinc-100 text-zinc-950 border-zinc-100'
+                          : 'bg-[#09090B] border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
+                      }`}
+                    >
+                      {plat.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="relative w-full lg:w-72">
+                <Search
+                  className="w-4 h-4 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                  strokeWidth={1.75}
+                />
+                <input
+                  type="text"
+                  value={liveSearchQuery}
+                  onChange={(e) => setLiveSearchQuery(e.target.value)}
+                  placeholder="Search live campaigns, niche, or tags..."
+                  aria-label="Search live Content Rewards campaigns"
+                  className="w-full h-9 pl-9 pr-3 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs text-zinc-100 placeholder:text-zinc-600 transition-colors"
+                />
+              </div>
+            </div>
+
+            {liveLoading && liveCampaigns.length === 0 ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                {[0, 1, 2, 3].map((idx) => (
+                  <div
+                    key={idx}
+                    className="rounded-xl bg-[#09090B] border border-zinc-800/80 p-4 space-y-3 animate-pulse"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="h-4 w-28 rounded bg-zinc-800" />
+                      <div className="h-5 w-24 rounded bg-zinc-800" />
+                    </div>
+                    <div className="h-5 w-3/4 rounded bg-zinc-800" />
+                    <div className="h-3 w-full rounded bg-zinc-900" />
+                    <div className="flex items-center justify-between pt-2">
+                      <div className="h-7 w-28 rounded bg-zinc-800" />
+                      <div className="h-8 w-28 rounded bg-zinc-800" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : scoredLiveCampaigns.length === 0 ? (
+              <div className="rounded-lg bg-[#09090B] border border-zinc-800/80 p-8 text-center space-y-2">
+                <p className="text-xs sm:text-sm font-medium text-zinc-300">
+                  {liveCampaigns.length === 0
+                    ? 'No live active campaigns discovered yet.'
+                    : 'No discovered campaigns match your current platform filter or search query.'}
+                </p>
+                <p className="text-xs text-zinc-500">
+                  Click Scan Live Feed to pull active opportunities from Content Rewards or switch to My Analyzed &amp; Watched.
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                {scoredLiveCampaigns.map(({ item, slug, dnaMatch, isWatched }) => {
+                  const platforms =
+                    Array.isArray(item.allowedPlatforms) && item.allowedPlatforms.length > 0
+                      ? item.allowedPlatforms
+                      : (['tiktok', 'youtube', 'instagram'] as AllowedPlatform[]);
+                  const hasCpm = typeof item.cpmRate === 'number' && item.cpmRate > 0;
+                  const hasBudget =
+                    typeof item.remainingBudget === 'number' && item.remainingBudget > 0;
+                  const dnaToneClass =
+                    dnaMatch.score >= 78
+                      ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+                      : dnaMatch.score >= 62
+                      ? 'bg-indigo-500/15 border-indigo-500/35 text-indigo-300'
+                      : 'bg-zinc-900 border-zinc-700 text-zinc-300';
+
+                  return (
+                    <div
+                      key={item.id}
+                      className="rounded-xl bg-[#09090B] border border-zinc-800 hover:border-zinc-700 p-4 flex flex-col justify-between gap-4 transition-colors"
+                    >
+                      <div className="space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[11px] font-mono-num font-semibold ${dnaToneClass}`}
+                            >
+                              {dnaMatch.score}% DNA Match
+                            </span>
+                            <span className="px-2 py-0.5 rounded-md bg-[#111113] border border-zinc-800 text-[11px] font-medium text-zinc-300">
+                              {item.categoryTag || 'Creator Clips'}
+                            </span>
+                            {item.aiBanned && (
+                              <span className="px-2 py-0.5 rounded-md bg-rose-500/10 border border-rose-500/25 text-[10px] font-medium text-rose-300">
+                                No AI
+                              </span>
+                            )}
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={watchBusySlug === slug}
+                            onClick={() => void handleToggleLiveWatch(item)}
+                            aria-label={isWatched ? `Stop watching ${item.title}` : `Watch ${item.title}`}
+                            aria-pressed={isWatched}
+                            className={`h-7 px-2.5 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0 ${
+                              isWatched
+                                ? 'bg-amber-500/15 border-amber-500/35 text-amber-300'
+                                : 'bg-[#111113] border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
+                            }`}
+                          >
+                            {watchBusySlug === slug ? (
+                              <Loader2 className="w-3 h-3 animate-spin" strokeWidth={1.75} />
+                            ) : (
+                              <Star
+                                className={`w-3 h-3 ${isWatched ? 'fill-amber-400 text-amber-400' : ''}`}
+                                strokeWidth={1.75}
+                              />
+                            )}
+                            <span>{isWatched ? 'Watched' : 'Watch'}</span>
+                          </button>
+                        </div>
+
+                        <div className="space-y-1">
+                          <h3 className="text-sm font-semibold text-zinc-100 leading-snug line-clamp-2">
+                            {item.title}
+                          </h3>
+                          {item.summary && (
+                            <p className="text-xs text-zinc-400 line-clamp-2 leading-relaxed">
+                              {item.summary}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2.5 rounded-lg bg-[#111113] border border-zinc-800/80 p-2.5 text-xs">
+                          <div>
+                            <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-medium">
+                              CPM Rate
+                            </div>
+                            <div className="font-mono-num font-semibold text-emerald-400 mt-0.5">
+                              {hasCpm
+                                ? `$${Number(item.cpmRate).toLocaleString('en-US', {
+                                    minimumFractionDigits: 2,
+                                    maximumFractionDigits: 2,
+                                  })} / 1K`
+                                : 'Unstated'}
+                            </div>
+                          </div>
+
+                          <div>
+                            <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-medium">
+                              Remaining Budget
+                            </div>
+                            <div className="font-mono-num font-semibold text-zinc-100 mt-0.5">
+                              {hasBudget
+                                ? `$${Math.round(Number(item.remainingBudget)).toLocaleString('en-US')}`
+                                : 'Open Pool'}
+                              {item.budgetLeftPct > 0 && (
+                                <span className="text-[11px] font-normal text-zinc-400 ml-1">
+                                  ({item.budgetLeftPct}%)
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        {item.budgetLeftPct > 0 && (
+                          <div className="h-1.5 w-full rounded-full bg-zinc-900 overflow-hidden">
+                            <div
+                              className={`h-full rounded-full transition-all ${
+                                item.budgetLeftPct < 25
+                                  ? 'bg-rose-500'
+                                  : item.budgetLeftPct < 50
+                                  ? 'bg-amber-400'
+                                  : 'bg-emerald-500'
+                              }`}
+                              style={{ width: `${Math.max(4, Math.min(100, item.budgetLeftPct))}%` }}
+                            />
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-800/80">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {platforms.map((plat) => (
+                            <span
+                              key={plat}
+                              className="px-2 py-0.5 rounded bg-[#111113] border border-zinc-800 text-[10px] font-medium text-zinc-300"
+                            >
+                              {formatPlatformPillLabel(plat)}
+                            </span>
+                          ))}
+                          {item.startDateCutoff && (
+                            <span className="text-[10px] font-mono-num text-zinc-500 ml-1">
+                              Since {item.startDateCutoff}
+                            </span>
+                          )}
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={analyzing}
+                          onClick={() => onAnalyzeUrl(item.url)}
+                          className="h-8 px-3 rounded-lg bg-zinc-100 text-zinc-950 hover:bg-white disabled:opacity-50 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                        >
+                          {analyzing ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.75} />
+                          ) : null}
+                          <span>Audit Brief</span>
+                          <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="space-y-5">
 
         {/* Inline Multi-URL Batch Scanner */}
         {showBatchScanner && (
@@ -940,8 +1501,8 @@ export function CampaignRadarTab({
             </p>
           </div>
         ) : (
-          <div className="rounded-lg bg-[#09090B] border border-zinc-800/80 overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
+          <div className="rounded-lg bg-[#09090B] border border-zinc-800/80 overflow-x-auto max-w-full">
+            <table className="w-full min-w-[760px] text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-zinc-800/80 bg-[#111113]/60 text-zinc-400">
                   <th className="py-3 px-3 w-9 text-center font-medium">
@@ -1174,6 +1735,8 @@ export function CampaignRadarTab({
                 })}
               </tbody>
             </table>
+          </div>
+        )}
           </div>
         )}
       </section>

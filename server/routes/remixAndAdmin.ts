@@ -3,7 +3,9 @@ import path from 'node:path';
 import { Router } from 'express';
 import multer from 'multer';
 import type {
+  AdminHealthSubsystemCheck,
   AdminOverview,
+  AdminSystemHealthResponse,
   BotSessionEntry,
   FeaturedCampaignItem,
   HighIntentFreeUser,
@@ -21,20 +23,26 @@ import {
 } from '../../shared/engine';
 import {
   appendActivity,
+  appendAdminAuditLog,
   appendCreditLedger,
   appendNotification,
+  buildAdminTelemetrySummary,
   DEFAULT_REMIX_DEFAULTS,
   getDbSnapshot,
+  getMonthlyAllocationForTier,
   getStorageMode,
+  grantCreditsToWallet,
   mutateDb,
   notifyWatchersOfLowBudget,
   resolveEffectivePlanTier,
   sortPublicAuditFeed,
+  syncUserCreditWallet,
   toPublicBotSession,
   toPublicUser,
   UPLOADS_DIR,
 } from '../db';
 import { decryptSecret, encryptSecret, hashPassword, maskSecret } from '../vault';
+import { assertSafeExternalUrl, SsrfValidationError } from '../security/ssrf';
 import {
   type AuthedRequest,
   requireAdmin,
@@ -114,6 +122,17 @@ remixRouter.post('/resolve-mp4', async (req: AuthedRequest, res) => {
   if (!sourceVideoUrl && !directMp4Url) {
     res.status(400).json({ error: 'sourceVideoUrl is required.' });
     return;
+  }
+
+  if (sourceVideoUrl && /^https?:\/\//i.test(sourceVideoUrl.trim())) {
+    try {
+      assertSafeExternalUrl(sourceVideoUrl.trim());
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof SsrfValidationError ? err.message : 'Invalid sourceVideoUrl.',
+      });
+      return;
+    }
   }
 
   const db = getDbSnapshot();
@@ -651,6 +670,13 @@ function buildAdminSystemStatus(db: ReturnType<typeof getDbSnapshot>) {
     },
     storageMode: getStorageMode(),
     hasEnvContentRewardsCookie: Boolean(getEnvContentRewardsCookie()),
+    hasSavedBotCookie: Boolean(
+      db.systemConfig.botCookiesEncrypted ||
+        db.systemConfig.envRotatedCookiesEncrypted ||
+        getEnvContentRewardsCookie()
+    ),
+    cookieMaskPlaceholder: '••••••••••••',
+    cookieAuthAlert: db.systemConfig.cookieAuthAlert || null,
     uptimeSeconds: Math.round(process.uptime()),
     topVideoCacheBuckets: Object.keys(db.topVideosBySlug || {}).length,
     trackedClipsSummary: {
@@ -750,6 +776,7 @@ adminRouter.get('/overview', requireModeratorOrAdmin, (_req, res) => {
         userName: owner?.name,
       };
     }),
+    adminAuditLogs: (db.adminAuditLogs || []).slice(0, 100),
     publishedClips: (db.publishedClips || []).slice(0, 50),
     highIntentFreeUsers: buildHighIntentFreeUsers(db),
     promoCodes: [...(db.promoCodes || [])].sort(
@@ -788,7 +815,7 @@ adminRouter.post('/users', requireAdmin, async (req: AuthedRequest, res) => {
   const initialCredits =
     typeof body.credits === 'number' && Number.isFinite(body.credits)
       ? Math.max(0, Math.min(100000, Math.round(body.credits)))
-      : 10;
+      : 25;
   const role =
     body.role === 'admin' || body.role === 'moderator' ? body.role : 'creator';
 
@@ -806,7 +833,7 @@ adminRouter.post('/users', requireAdmin, async (req: AuthedRequest, res) => {
   }
 
   try {
-    const created = await mutateDb((db) => {
+    const publicCreated = await mutateDb((db) => {
       if (db.users.some((u) => u.email.toLowerCase() === email)) {
         throw new Error('An account with this email already exists.');
       }
@@ -826,6 +853,9 @@ adminRouter.post('/users', requireAdmin, async (req: AuthedRequest, res) => {
         createdAt: new Date().toISOString(),
       };
       db.users.push(newUser);
+      const wallet = syncUserCreditWallet(db, newUser);
+      wallet.balance = initialCredits;
+      newUser.creditWallet = { ...wallet };
       appendActivity(db, {
         userId: newUser.id,
         type: 'admin_adjustment',
@@ -840,10 +870,16 @@ adminRouter.post('/users', requireAdmin, async (req: AuthedRequest, res) => {
           reason: `Initial balance granted by admin (${req.user!.email})`,
         });
       }
-      return newUser;
+      appendAdminAuditLog(db, {
+        actorEmail: req.user!.email,
+        action: 'user_manage',
+        targetEmail: newUser.email,
+        detail: `Created ${role} user with ${initialCredits} credits.`,
+      });
+      return toPublicUser(newUser, db);
     });
 
-    res.status(201).json({ user: toPublicUser(created) });
+    res.status(201).json({ user: publicCreated });
   } catch (err) {
     res
       .status(400)
@@ -941,25 +977,34 @@ async function handleCreditAdjustment(req: AuthedRequest, res: import('express')
     const updatedUser = await mutateDb((db) => {
       const target = db.users.find((u) => u.id === req.params.id);
       if (!target) throw new Error('User not found.');
-      target.credits = Math.max(0, target.credits + amount);
       const reasonText =
         note || `Admin adjustment (${amount >= 0 ? `+${amount}` : amount}) by ${req.user!.email}`;
+
+      const grantRes = grantCreditsToWallet(db, {
+        targetUserId: target.id,
+        delta: amount,
+        reason: reasonText,
+        resolveTeamPool: false,
+      });
+      if (!grantRes) throw new Error('User wallet not found.');
+      const wallet = grantRes.wallet;
 
       appendActivity(db, {
         userId: target.id,
         type: 'admin_adjustment',
         title: `Admin Adjusted Credits (${amount >= 0 ? `+${amount}` : amount})`,
-        detail: `${reasonText} · New balance: ${target.credits} credits.`,
+        detail: `${reasonText} · New balance: ${wallet.balance} credits.`,
         creditsDelta: amount,
       });
-      appendCreditLedger(db, {
-        userId: target.id,
-        delta: amount,
-        reason: reasonText,
+      appendAdminAuditLog(db, {
+        actorEmail: req.user!.email,
+        action: 'credit_adjustment',
+        targetEmail: target.email,
+        detail: `${amount >= 0 ? `+${amount}` : amount} Cr (new balance: ${wallet.balance} Cr)${note ? ` — ${note}` : ''}`,
       });
-      return target;
+      return toPublicUser(target, db);
     });
-    res.json({ user: toPublicUser(updatedUser) });
+    res.json({ user: updatedUser });
   } catch (err) {
     res
       .status(404)
@@ -996,24 +1041,29 @@ adminRouter.patch('/users/:id/role', requireAdmin, async (req: AuthedRequest, re
 
       if (typeof is_admin === 'boolean') target.is_admin = is_admin;
       if (typeof isModerator === 'boolean') target.isModerator = isModerator;
+      const roleLabel = target.is_admin
+        ? 'Admin'
+        : target.isModerator
+        ? 'Moderator'
+        : 'Creator';
 
       appendActivity(db, {
         userId: target.id,
         type: 'admin_adjustment',
         title: 'Updated Account Role',
-        detail: `Role updated to ${
-          target.is_admin
-            ? 'Admin'
-            : target.isModerator
-            ? 'Moderator'
-            : 'Creator'
-        } by ${req.user!.email}.`,
+        detail: `Role updated to ${roleLabel} by ${req.user!.email}.`,
         creditsDelta: 0,
       });
-      return target;
+      appendAdminAuditLog(db, {
+        actorEmail: req.user!.email,
+        action: 'role_change',
+        targetEmail: target.email,
+        detail: `Updated role to ${roleLabel}.`,
+      });
+      return toPublicUser(target, db);
     });
 
-    res.json({ user: toPublicUser(updatedUser) });
+    res.json({ user: updatedUser });
   } catch (err) {
     res
       .status(400)
@@ -1196,6 +1246,9 @@ adminRouter.post('/bots', requireAdmin, async (req: AuthedRequest, res) => {
         db.systemConfig.botCookieSummary = primary.cookieSummary;
         db.systemConfig.botStatus = primary.status === 'active' ? 'active' : 'expired';
         db.systemConfig.botStatusMessage = verified.message;
+        if (primary.status === 'active') {
+          db.systemConfig.cookieAuthAlert = null;
+        }
       }
 
       appendActivity(db, {
@@ -1204,6 +1257,11 @@ adminRouter.post('/bots', requireAdmin, async (req: AuthedRequest, res) => {
         title: `Added Bot "${entry.label}" (${botStatus.toUpperCase()})`,
         detail: verified.message,
         creditsDelta: 0,
+      });
+      appendAdminAuditLog(db, {
+        actorEmail: req.user!.email,
+        action: 'cookie_update',
+        detail: `Added bot session "${entry.label}" (${botStatus}).`,
       });
 
       return db.systemConfig.botPool.map(toPublicBotSession);
@@ -1314,6 +1372,9 @@ adminRouter.post('/bot-session', requireAdmin, async (req: AuthedRequest, res) =
       db.systemConfig.botCookieSummary = verified.summary;
       db.systemConfig.botStatus = verified.status;
       db.systemConfig.botStatusMessage = verified.message;
+      if (verified.status === 'active') {
+        db.systemConfig.cookieAuthAlert = null;
+      }
 
       if (!Array.isArray(db.systemConfig.botPool)) {
         db.systemConfig.botPool = [];
@@ -1349,6 +1410,11 @@ adminRouter.post('/bot-session', requireAdmin, async (req: AuthedRequest, res) =
         title: `Shared Bot Session ${verified.status.toUpperCase()}`,
         detail: verified.message,
         creditsDelta: 0,
+      });
+      appendAdminAuditLog(db, {
+        actorEmail: req.user!.email,
+        action: 'cookie_update',
+        detail: `Updated shared bot session (${verified.status}).`,
       });
     });
 
@@ -1584,11 +1650,13 @@ adminRouter.post('/cache/clear', requireAdmin, async (req: AuthedRequest, res) =
     db.hookStudioCache = {};
     db.youtubeTimestampsCache = {};
     db.folderInspectCache = {};
+    db.campaignCache = {};
 
     let clearedCampaigns = 0;
     if (scope === 'all') {
       clearedCampaigns = db.campaigns.length;
       db.campaigns = [];
+      db.campaignRefreshCooldowns = {};
     } else {
       for (const camp of db.campaigns) {
         camp.cachedAt = '1970-01-01T00:00:00.000Z';
@@ -1631,8 +1699,23 @@ adminRouter.patch('/users/:id/manage', requireAdmin, async (req: AuthedRequest, 
       const target = db.users.find((u) => u.id === req.params.id);
       if (!target) throw new Error('User not found.');
 
+      const previousTier = target.planTier || 'free';
       if (body.planTier === 'free' || body.planTier === 'pro' || body.planTier === 'agency') {
         target.planTier = body.planTier;
+        const wallet = syncUserCreditWallet(db, target);
+        const nextAllocation = getMonthlyAllocationForTier(body.planTier);
+        wallet.monthlyAllocation = nextAllocation;
+        if (body.planTier !== 'free' && wallet.balance < nextAllocation) {
+          const topUp = nextAllocation - wallet.balance;
+          grantCreditsToWallet(db, {
+            targetUserId: target.id,
+            delta: topUp,
+            reason: `Admin plan override (${body.planTier.toUpperCase()}) monthly allocation`,
+            resolveTeamPool: false,
+          });
+        } else {
+          target.creditWallet = { ...wallet };
+        }
       }
 
       if (typeof body.suspended === 'boolean') {
@@ -1663,11 +1746,20 @@ adminRouter.patch('/users/:id/manage', requireAdmin, async (req: AuthedRequest, 
         detail: `${target.email} — Tier: ${target.planTier || 'free'}, Status: ${target.suspended ? 'Suspended' : 'Active'}${body.resetUsage === true ? ' (usage reset)' : ''}.`,
         creditsDelta: 0,
       });
+      appendAdminAuditLog(db, {
+        actorEmail: req.user!.email,
+        action:
+          body.planTier && body.planTier !== previousTier
+            ? 'plan_override'
+            : 'user_manage',
+        targetEmail: target.email,
+        detail: `Tier: ${(target.planTier || 'free').toUpperCase()}, Status: ${target.suspended ? 'Suspended' : 'Active'}${body.resetUsage === true ? ', usage reset' : ''}.`,
+      });
 
-      return target;
+      return toPublicUser(target, db);
     });
 
-    res.json({ user: toPublicUser(updated) });
+    res.json({ user: updated });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Unable to update user.';
     res.status(msg === 'User not found.' ? 404 : 400).json({ error: msg });
@@ -1676,12 +1768,31 @@ adminRouter.patch('/users/:id/manage', requireAdmin, async (req: AuthedRequest, 
 
 adminRouter.post('/cookie-health/test', requireAdmin, async (req: AuthedRequest, res) => {
   const { testUrl } = (req.body || {}) as { testUrl?: string };
+  if (testUrl && testUrl.trim()) {
+    try {
+      assertSafeExternalUrl(testUrl.trim(), { extraAllowedHosts: ['contentrewards.com'] });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof SsrfValidationError ? err.message : 'Invalid testUrl.',
+      });
+      return;
+    }
+  }
+
   const snap = getDbSnapshot();
   const result = await testLiveContentRewardsAccess(snap.systemConfig, testUrl);
 
   await mutateDb((db) => {
     if (result.status === 'healthy') {
       db.systemConfig.botStatus = 'active';
+      db.systemConfig.cookieAuthAlert = null;
+    } else if (result.httpStatus === 401 || result.httpStatus === 403) {
+      db.systemConfig.botStatus = 'rejected';
+      db.systemConfig.cookieAuthAlert = {
+        statusCode: result.httpStatus,
+        message: result.message,
+        detectedAt: result.checkedAt,
+      };
     } else if (result.status === 'expiring_blocked') {
       db.systemConfig.botStatus = 'expired';
     } else {
@@ -1720,6 +1831,9 @@ adminRouter.post('/cookie-health/update', requireAdmin, async (req: AuthedReques
       db.systemConfig.botStatus = verified.status;
       db.systemConfig.botStatusMessage = verified.message;
       db.systemConfig.auto_join_enabled = true;
+      if (verified.status === 'active') {
+        db.systemConfig.cookieAuthAlert = null;
+      }
 
       const restPool = (db.systemConfig.botPool || []).filter(
         (b) => b.id !== 'admin_cookie_override'
@@ -1743,11 +1857,26 @@ adminRouter.post('/cookie-health/update', requireAdmin, async (req: AuthedReques
         detail: verified.message,
         creditsDelta: 0,
       });
+      appendAdminAuditLog(db, {
+        actorEmail: req.user!.email,
+        action: 'cookie_update',
+        detail: `Updated runtime Content Rewards session cookie (${verified.status}).`,
+      });
 
       return db.systemConfig;
     });
 
     const cookieHealth = await testLiveContentRewardsAccess(updatedConfig);
+    if (cookieHealth.httpStatus === 401 || cookieHealth.httpStatus === 403) {
+      await mutateDb((db) => {
+        db.systemConfig.botStatus = 'rejected';
+        db.systemConfig.cookieAuthAlert = {
+          statusCode: cookieHealth.httpStatus as 401 | 403,
+          message: cookieHealth.message,
+          detectedAt: cookieHealth.checkedAt,
+        };
+      });
+    }
     res.json({
       ok: true,
       cookieHealth,
@@ -2394,4 +2523,124 @@ adminRouter.delete('/support-threads/:id', requireAdmin, async (req: AuthedReque
   }
 });
 
+adminRouter.get('/telemetry', requireModeratorOrAdmin, (_req: AuthedRequest, res) => {
+  const db = getDbSnapshot();
+  res.json(buildAdminTelemetrySummary(db));
+});
 
+export function buildAdminSystemHealth(
+  db: ReturnType<typeof getDbSnapshot>,
+  nowMs = Date.now()
+): AdminSystemHealthResponse {
+  const storageMode = getStorageMode();
+  const hasSupabaseEnv = Boolean(
+    process.env.SUPABASE_URL?.trim() && process.env.SUPABASE_SERVICE_ROLE_KEY?.trim()
+  );
+  const supabaseConnected = storageMode === 'supabase' && hasSupabaseEnv;
+
+  const ytDb = decryptSecret(db.systemConfig.youtubeApiKeyEncrypted);
+  const ytEnv = (process.env.YOUTUBE_API_KEY || '').trim();
+  const youtubeConnected = Boolean(ytDb || ytEnv);
+
+  const geminiDb = decryptSecret(db.systemConfig.geminiApiKeyEncrypted);
+  const geminiEnv = (process.env.GEMINI_API_KEY || '').trim();
+  const hasValidGeminiEnv = Boolean(geminiEnv && geminiEnv !== 'MY_GEMINI_API_KEY');
+  const geminiConnected = Boolean(geminiDb || hasValidGeminiEnv);
+
+  const apifyDb = decryptSecret(db.systemConfig.apifyApiTokenEncrypted);
+  const apifyEnv = (process.env.APIFY_API_TOKEN || process.env.APIFY_TOKEN || '').trim();
+  const apifyConnected = Boolean(apifyDb || apifyEnv);
+
+  const cacheHitsSaved = Math.max(
+    Number(db.cacheHitsSaved ?? 0) || 0,
+    Number(db.systemConfig.telemetry?.cacheHits ?? 0) || 0
+  );
+  const sixHoursMs = 6 * 60 * 60 * 1000;
+  const activeCachedCampaigns = Object.values(db.campaignCache || {}).filter((entry) => {
+    const ts = Date.parse(entry?.cachedAt || '');
+    return Number.isFinite(ts) && nowMs - ts < sixHoursMs;
+  }).length;
+
+  const whopApiKey = (process.env.WHOP_API_KEY || '').trim();
+  const whopSecretDb = decryptSecret(db.systemConfig.whopWebhookSecretEncrypted);
+  const whopSecretEnv = (process.env.WHOP_WEBHOOK_SECRET || '').trim();
+  const hasWhopWebhookSecret = Boolean(whopSecretDb || whopSecretEnv);
+  const whopUrlCount = [
+    db.systemConfig.whopMonthlyCheckoutUrl || process.env.WHOP_MONTHLY_CHECKOUT_URL,
+    db.systemConfig.whopYearlyCheckoutUrl || process.env.WHOP_YEARLY_CHECKOUT_URL,
+    db.systemConfig.whopAgencyCheckoutUrl || process.env.WHOP_AGENCY_CHECKOUT_URL,
+  ].filter((u) => Boolean(u && u.trim())).length;
+  const whopConnected = Boolean(whopApiKey || hasWhopWebhookSecret);
+
+  const checks: AdminHealthSubsystemCheck[] = [
+    {
+      id: 'supabase',
+      label: 'Supabase Persistence',
+      status: supabaseConnected ? 'connected' : 'missing',
+      detail: supabaseConnected
+        ? 'clipfy_state active'
+        : hasSupabaseEnv
+        ? 'Env keys present; using local JSON fallback'
+        : 'Missing SUPABASE_URL or SERVICE_ROLE_KEY',
+    },
+    {
+      id: 'gemini',
+      label: 'Gemini AI Engine',
+      status: geminiConnected ? 'connected' : 'missing',
+      detail: geminiConnected
+        ? geminiDb && hasValidGeminiEnv
+          ? 'Vault + GEMINI_API_KEY active'
+          : geminiDb
+          ? 'Encrypted vault key active'
+          : 'GEMINI_API_KEY active'
+        : 'Missing GEMINI_API_KEY',
+    },
+    {
+      id: 'youtube',
+      label: 'YouTube Data API v3',
+      status: youtubeConnected ? 'connected' : 'missing',
+      detail: youtubeConnected
+        ? ytDb
+          ? 'Encrypted vault key active'
+          : 'YOUTUBE_API_KEY active'
+        : 'Missing YOUTUBE_API_KEY',
+    },
+    {
+      id: 'apify',
+      label: 'Apify Scraper Pool',
+      status: apifyConnected ? 'connected' : 'missing',
+      detail: apifyConnected
+        ? `${cacheHitsSaved.toLocaleString('en-US')} cache hits saved · ${activeCachedCampaigns} warm briefs`
+        : `Missing APIFY_API_TOKEN · ${cacheHitsSaved.toLocaleString('en-US')} cache hits saved`,
+    },
+    {
+      id: 'whop',
+      label: 'Whop Billing & Webhook',
+      status: whopConnected ? 'connected' : 'missing',
+      detail: whopConnected
+        ? [
+            whopApiKey ? 'API key active' : null,
+            hasWhopWebhookSecret ? 'Webhook secret active' : null,
+            whopUrlCount > 0 ? `${whopUrlCount} checkout URL(s)` : null,
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        : 'Missing WHOP_API_KEY / WHOP_WEBHOOK_SECRET',
+    },
+  ];
+
+  return {
+    ok: true,
+    allConnected: checks.every((c) => c.status === 'connected'),
+    checkedAt: new Date(nowMs).toISOString(),
+    storageMode,
+    cacheHitsSaved,
+    activeCachedCampaigns,
+    checks,
+  };
+}
+
+adminRouter.get('/health', requireAdmin, (_req: AuthedRequest, res) => {
+  const db = getDbSnapshot();
+  res.json(buildAdminSystemHealth(db));
+});

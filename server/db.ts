@@ -4,13 +4,20 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type {
   ActivityItem,
   AdminAuditFeedItem,
+  AdminAuditLogEntry,
+  AdminTelemetrySummary,
   BotSessionEntry,
   BudgetBurnMetrics,
   BudgetSnapshot,
+  CachedCampaignEntry,
   CachedHookStudioEntry,
   Campaign,
   CandidateVideo,
+  CreditActionScheduleItem,
   CreditLedgerEntry,
+  CreditWallet,
+  CreditWalletLedgerEntry,
+  DiscoveredCatalogCacheState,
   FolderInspectResult,
   PlanTier,
   PromoCode,
@@ -20,6 +27,9 @@ import type {
   PublishedClip,
   RemixJob,
   SystemConfig,
+  TelemetryEvent,
+  TelemetryEventName,
+  TelemetryFunnelStep,
   User,
   UserNotification,
   WhopWebhookLogEntry,
@@ -34,6 +44,7 @@ import {
   computeBudgetBurnVelocity,
   computeCampaignRulesCount,
   computeVideoViewsPerDay,
+  normalizeAllowedPlatforms,
   normalizeCampaignSlug,
   sanitizeHashtagList,
   sanitizeMonthlyGoalUsd,
@@ -65,6 +76,16 @@ export interface ClipfyDatabase {
   sharedSnapshots?: Record<string, SharedCampaignSnapshot>;
   verifiedReviews?: VerifiedReview[];
   cacheHitsSaved?: number;
+  campaignCache?: Record<string, CachedCampaignEntry>;
+  campaignRefreshCooldowns?: Record<string, string>;
+  discoveredCatalogCache?: DiscoveredCatalogCacheState;
+  telemetryEvents?: TelemetryEvent[];
+  telemetryConsentCounts?: {
+    acceptedAll: number;
+    essentialOnly: number;
+  };
+  credits?: Record<string, CreditWallet>;
+  adminAuditLogs?: AdminAuditLogEntry[];
 }
 
 export type StorageBackendMode = 'supabase' | 'local_json';
@@ -137,6 +158,16 @@ export const defaultDb = (): ClipfyDatabase => ({
   sharedSnapshots: {},
   verifiedReviews: [],
   cacheHitsSaved: 0,
+  campaignCache: {},
+  campaignRefreshCooldowns: {},
+  discoveredCatalogCache: undefined,
+  telemetryEvents: [],
+  telemetryConsentCounts: {
+    acceptedAll: 0,
+    essentialOnly: 0,
+  },
+  credits: {},
+  adminAuditLogs: [],
 });
 
 /**
@@ -220,6 +251,9 @@ export function normalizeLoadedDb(rawInput: unknown): ClipfyDatabase {
     }
     if (c.rules && Array.isArray(c.rules.mandatoryHashtags)) {
       c.rules.mandatoryHashtags = sanitizeHashtagList(c.rules.mandatoryHashtags);
+    }
+    if (Array.isArray(c.allowedPlatforms) && c.allowedPlatforms.length > 0) {
+      c.allowedPlatforms = normalizeAllowedPlatforms(c.allowedPlatforms);
     }
     if (Array.isArray(c.videos)) {
       c.videos = c.videos.map((v) => ({ ...v, campaignId: c.id }));
@@ -327,6 +361,13 @@ export function normalizeLoadedDb(rawInput: unknown): ClipfyDatabase {
       rawSys.announcement.message.trim()
         ? rawSys.announcement
         : null,
+    cookieAuthAlert:
+      rawSys?.cookieAuthAlert &&
+      typeof rawSys.cookieAuthAlert === 'object' &&
+      typeof rawSys.cookieAuthAlert.statusCode === 'number' &&
+      typeof rawSys.cookieAuthAlert.message === 'string'
+        ? rawSys.cookieAuthAlert
+        : null,
   };
 
   const rawUsers = Array.isArray(parsed.users) ? parsed.users : [];
@@ -422,8 +463,61 @@ export function normalizeLoadedDb(rawInput: unknown): ClipfyDatabase {
           typeof u.streakLastDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(u.streakLastDate)
             ? u.streakLastDate
             : undefined,
+        leaderboardPrivacy:
+          u.showOnLeaderboard === false || u.leaderboardPrivacy === 'masked'
+            ? ('masked' as const)
+            : ('public' as const),
       };
     });
+
+  const normalizedCreditsMap: Record<string, CreditWallet> =
+    parsed.credits && typeof parsed.credits === 'object'
+      ? structuredClone(parsed.credits)
+      : {};
+  for (const u of users) {
+    const ownTier: PlanTier =
+      u.planTier === 'agency' ? 'agency' : u.planTier === 'pro' || u.is_admin ? 'pro' : 'free';
+    const defaultAlloc =
+      ownTier === 'agency' ? 2000 : ownTier === 'pro' ? 500 : 25;
+    const existingWallet = normalizedCreditsMap[u.id] || u.creditWallet;
+    const balance =
+      typeof existingWallet?.balance === 'number' && Number.isFinite(existingWallet.balance)
+        ? Math.max(0, Math.round(existingWallet.balance))
+        : typeof u.credits === 'number' && Number.isFinite(u.credits)
+        ? Math.max(0, Math.round(u.credits))
+        : defaultAlloc;
+    const monthlyAllocation =
+      typeof existingWallet?.monthlyAllocation === 'number' &&
+      Number.isFinite(existingWallet.monthlyAllocation) &&
+      existingWallet.monthlyAllocation > 0
+        ? Math.round(existingWallet.monthlyAllocation)
+        : defaultAlloc;
+    const ledger = Array.isArray(existingWallet?.ledger)
+      ? existingWallet.ledger
+          .filter(
+            (item): item is CreditWalletLedgerEntry =>
+              Boolean(
+                item &&
+                  typeof item === 'object' &&
+                  typeof item.id === 'string' &&
+                  typeof item.delta === 'number' &&
+                  typeof item.reason === 'string'
+              )
+          )
+          .slice(0, 100)
+      : [];
+    const syncedWallet: CreditWallet = {
+      balance,
+      monthlyAllocation,
+      ...(typeof existingWallet?.lastDailyClaimAt === 'string'
+        ? { lastDailyClaimAt: existingWallet.lastDailyClaimAt }
+        : {}),
+      ledger,
+    };
+    normalizedCreditsMap[u.id] = syncedWallet;
+    u.creditWallet = syncedWallet;
+    u.credits = syncedWallet.balance;
+  }
 
   const rawLedger = Array.isArray(parsed.creditLedger)
     ? parsed.creditLedger
@@ -663,6 +757,60 @@ export function normalizeLoadedDb(rawInput: unknown): ClipfyDatabase {
           .slice(0, 100)
       : [],
     cacheHitsSaved,
+    campaignCache:
+      parsed.campaignCache && typeof parsed.campaignCache === 'object'
+        ? parsed.campaignCache
+        : {},
+    campaignRefreshCooldowns:
+      parsed.campaignRefreshCooldowns && typeof parsed.campaignRefreshCooldowns === 'object'
+        ? parsed.campaignRefreshCooldowns
+        : {},
+    discoveredCatalogCache:
+      parsed.discoveredCatalogCache &&
+      typeof parsed.discoveredCatalogCache === 'object' &&
+      Array.isArray(parsed.discoveredCatalogCache.campaigns)
+        ? parsed.discoveredCatalogCache
+        : undefined,
+    telemetryEvents: Array.isArray(parsed.telemetryEvents)
+      ? parsed.telemetryEvents
+          .filter(
+            (e): e is TelemetryEvent =>
+              Boolean(
+                e &&
+                  typeof e === 'object' &&
+                  typeof e.id === 'string' &&
+                  typeof e.eventName === 'string' &&
+                  typeof e.sessionId === 'string'
+              )
+          )
+          .slice(0, 2000)
+      : [],
+    telemetryConsentCounts: {
+      acceptedAll: Math.max(
+        0,
+        Math.round(Number(parsed.telemetryConsentCounts?.acceptedAll ?? 0) || 0)
+      ),
+      essentialOnly: Math.max(
+        0,
+        Math.round(Number(parsed.telemetryConsentCounts?.essentialOnly ?? 0) || 0)
+      ),
+    },
+    credits: normalizedCreditsMap,
+    adminAuditLogs: Array.isArray(parsed.adminAuditLogs)
+      ? parsed.adminAuditLogs
+          .filter(
+            (l): l is AdminAuditLogEntry =>
+              Boolean(
+                l &&
+                  typeof l === 'object' &&
+                  typeof l.id === 'string' &&
+                  typeof l.actorEmail === 'string' &&
+                  typeof l.action === 'string' &&
+                  typeof l.detail === 'string'
+              )
+          )
+          .slice(0, 200)
+      : [],
   };
 }
 
@@ -1099,6 +1247,18 @@ export function ensureDefaultAdminUserInDraft(db: ClipfyDatabase): boolean {
     suspended: false,
     campaignsAnalyzedCount: 0,
     credits: 500,
+    creditWallet: {
+      balance: 500,
+      monthlyAllocation: 500,
+      ledger: [
+        {
+          id: `cred_init_${Date.now()}`,
+          delta: 500,
+          reason: 'Initial administrator workspace credit balance',
+          timestamp: new Date().toISOString(),
+        },
+      ],
+    },
     totalSpentCredits: 0,
     personalCrStatus: 'not_connected',
     remixDefaults: { ...DEFAULT_REMIX_DEFAULTS },
@@ -1108,6 +1268,10 @@ export function ensureDefaultAdminUserInDraft(db: ClipfyDatabase): boolean {
   };
 
   db.users.push(adminUser);
+  if (!db.credits || typeof db.credits !== 'object') {
+    db.credits = {};
+  }
+  db.credits[adminUser.id] = adminUser.creditWallet!;
   if (db.campaigns.length === 0) {
     seedStarterWorkspaceForUser(db, adminUser.id);
   }
@@ -1227,12 +1391,304 @@ export function hasProOrAgencyAccess(db: ClipfyDatabase, user: User): boolean {
   return resolved.planTier === 'pro' || resolved.planTier === 'agency';
 }
 
+export const PLAN_MONTHLY_ALLOCATIONS: Record<PlanTier, number> = {
+  free: 25,
+  pro: 500,
+  agency: 2000,
+};
+
+export const CREDIT_ACTION_COSTS = {
+  cached_brief: 0,
+  live_analyze: 5,
+  hook_studio: 3,
+  rejection_shield: 1,
+  clips_sync: 1,
+  slice_chat_over_daily: 1,
+} as const;
+
+export const CREDIT_ACTION_SCHEDULE: CreditActionScheduleItem[] = [
+  { action: 'cached_brief', cost: 0, label: 'Cached Brief Audit (<6h)' },
+  { action: 'live_analyze', cost: 5, label: 'Live Campaign Scrape & Top 5 Audit' },
+  { action: 'hook_studio', cost: 3, label: 'AI Hook Studio & .SRT Export' },
+  { action: 'rejection_shield', cost: 1, label: 'Rejection Shield Compliance Audit' },
+  { action: 'clips_sync', cost: 1, label: 'My Clips Live Metrics Sync' },
+  {
+    action: 'slice_chat_over_daily',
+    cost: 1,
+    label: 'SLICE AI Chat (after 5 free daily Pro msgs)',
+  },
+];
+
+export const PRO_SLICE_FREE_DAILY_MESSAGES = 5;
+
+export function getMonthlyAllocationForTier(tier: PlanTier | undefined): number {
+  if (tier === 'agency') return PLAN_MONTHLY_ALLOCATIONS.agency;
+  if (tier === 'pro') return PLAN_MONTHLY_ALLOCATIONS.pro;
+  return PLAN_MONTHLY_ALLOCATIONS.free;
+}
+
+export function resolveCreditWalletOwner(
+  db: ClipfyDatabase,
+  user: User
+): { owner: User; teamPoolOwnerEmail: string | null } {
+  const ownTier: PlanTier =
+    user.planTier === 'agency'
+      ? 'agency'
+      : user.planTier === 'pro' || user.is_admin
+      ? 'pro'
+      : 'free';
+
+  if (ownTier === 'free') {
+    const userEmail = (user.email || '').trim().toLowerCase();
+    if (userEmail) {
+      const agencyOwner = (db.users || []).find(
+        (candidate) =>
+          candidate.id !== user.id &&
+          candidate.planTier === 'agency' &&
+          !candidate.suspended &&
+          Array.isArray(candidate.agencyTeamEmails) &&
+          candidate.agencyTeamEmails
+            .slice(0, 4)
+            .some((seat) => seat.trim().toLowerCase() === userEmail)
+      );
+      if (agencyOwner) {
+        return { owner: agencyOwner, teamPoolOwnerEmail: agencyOwner.email };
+      }
+    }
+  }
+
+  return { owner: user, teamPoolOwnerEmail: null };
+}
+
+export function syncUserCreditWallet(db: ClipfyDatabase, user: User): CreditWallet {
+  if (!db.credits || typeof db.credits !== 'object') {
+    db.credits = {};
+  }
+  const ownTier: PlanTier =
+    user.planTier === 'agency'
+      ? 'agency'
+      : user.planTier === 'pro' || user.is_admin
+      ? 'pro'
+      : 'free';
+  const defaultAlloc = getMonthlyAllocationForTier(ownTier);
+  const existing = db.credits[user.id] || user.creditWallet;
+  const balance =
+    typeof existing?.balance === 'number' && Number.isFinite(existing.balance)
+      ? Math.max(0, Math.round(existing.balance))
+      : typeof user.credits === 'number' && Number.isFinite(user.credits)
+      ? Math.max(0, Math.round(user.credits))
+      : defaultAlloc;
+  const monthlyAllocation =
+    typeof existing?.monthlyAllocation === 'number' &&
+    Number.isFinite(existing.monthlyAllocation) &&
+    existing.monthlyAllocation > 0
+      ? Math.round(existing.monthlyAllocation)
+      : defaultAlloc;
+  const ledger = Array.isArray(existing?.ledger) ? existing.ledger.slice(0, 100) : [];
+
+  const wallet: CreditWallet = {
+    balance,
+    monthlyAllocation,
+    ...(typeof existing?.lastDailyClaimAt === 'string'
+      ? { lastDailyClaimAt: existing.lastDailyClaimAt }
+      : {}),
+    ledger,
+  };
+
+  db.credits[user.id] = wallet;
+  user.creditWallet = wallet;
+  user.credits = wallet.balance;
+  return wallet;
+}
+
+export function chargeCreditsAtomic(
+  db: ClipfyDatabase,
+  params: {
+    actorUserId: string;
+    amount: number;
+    reason: string;
+    campaignId?: string;
+  }
+):
+  | { ok: true; owner: User; wallet: CreditWallet; deltaApplied: number }
+  | { ok: false; code: 'INSUFFICIENT_CREDITS'; required: number; balance: number } {
+  const actor = (db.users || []).find((u) => u.id === params.actorUserId);
+  if (!actor) {
+    return {
+      ok: false,
+      code: 'INSUFFICIENT_CREDITS',
+      required: params.amount,
+      balance: 0,
+    };
+  }
+
+  const { owner } = resolveCreditWalletOwner(db, actor);
+  const wallet = syncUserCreditWallet(db, owner);
+  const amount = Math.max(0, Math.round(params.amount));
+
+  if (amount === 0) {
+    return { ok: true, owner, wallet, deltaApplied: 0 };
+  }
+
+  if (wallet.balance < amount) {
+    return {
+      ok: false,
+      code: 'INSUFFICIENT_CREDITS',
+      required: amount,
+      balance: wallet.balance,
+    };
+  }
+
+  const nowIso = new Date().toISOString();
+  wallet.balance = Math.max(0, wallet.balance - amount);
+  const entry: CreditWalletLedgerEntry = {
+    id: `wled_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    delta: -amount,
+    reason: params.reason,
+    timestamp: nowIso,
+    ...(params.campaignId ? { campaignId: params.campaignId } : {}),
+  };
+  wallet.ledger = [entry, ...wallet.ledger].slice(0, 100);
+
+  if (!db.credits) db.credits = {};
+  db.credits[owner.id] = wallet;
+  owner.creditWallet = wallet;
+  owner.credits = wallet.balance;
+  actor.totalSpentCredits = (actor.totalSpentCredits ?? 0) + amount;
+
+  appendCreditLedger(db, {
+    userId: owner.id,
+    delta: -amount,
+    reason:
+      owner.id !== actor.id
+        ? `${params.reason} (Team member ${actor.email})`
+        : params.reason,
+    campaignId: params.campaignId,
+  });
+
+  return { ok: true, owner, wallet, deltaApplied: -amount };
+}
+
+export function grantCreditsToWallet(
+  db: ClipfyDatabase,
+  params: {
+    targetUserId: string;
+    delta: number;
+    reason: string;
+    newMonthlyAllocation?: number;
+    campaignId?: string;
+    resolveTeamPool?: boolean;
+  }
+): { owner: User; wallet: CreditWallet } | null {
+  const target = (db.users || []).find((u) => u.id === params.targetUserId);
+  if (!target) return null;
+
+  const shouldResolvePool = params.resolveTeamPool !== false && !params.newMonthlyAllocation;
+  const { owner } = shouldResolvePool
+    ? resolveCreditWalletOwner(db, target)
+    : { owner: target };
+
+  const wallet = syncUserCreditWallet(db, owner);
+  const delta = Math.round(params.delta);
+
+  if (
+    typeof params.newMonthlyAllocation === 'number' &&
+    Number.isFinite(params.newMonthlyAllocation) &&
+    params.newMonthlyAllocation > 0
+  ) {
+    wallet.monthlyAllocation = Math.round(params.newMonthlyAllocation);
+  }
+
+  if (delta !== 0) {
+    const nextBalance = Math.max(0, wallet.balance + delta);
+    const actualDelta = nextBalance - wallet.balance;
+    wallet.balance = nextBalance;
+    const entry: CreditWalletLedgerEntry = {
+      id: `wled_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      delta: actualDelta,
+      reason: params.reason,
+      timestamp: new Date().toISOString(),
+      ...(params.campaignId ? { campaignId: params.campaignId } : {}),
+    };
+    wallet.ledger = [entry, ...wallet.ledger].slice(0, 100);
+    appendCreditLedger(db, {
+      userId: owner.id,
+      delta: actualDelta,
+      reason: params.reason,
+      campaignId: params.campaignId,
+    });
+  }
+
+  if (!db.credits) db.credits = {};
+  db.credits[owner.id] = wallet;
+  owner.creditWallet = wallet;
+  owner.credits = wallet.balance;
+  return { owner, wallet };
+}
+
+export async function refundCreditsAtomic(params: {
+  actorUserId: string;
+  amount: number;
+  reason: string;
+  campaignId?: string;
+}): Promise<void> {
+  const amount = Math.max(0, Math.round(params.amount));
+  if (amount <= 0) return;
+  try {
+    await mutateDb((db) => {
+      grantCreditsToWallet(db, {
+        targetUserId: params.actorUserId,
+        delta: amount,
+        reason: params.reason,
+        campaignId: params.campaignId,
+        resolveTeamPool: true,
+      });
+    });
+  } catch (err) {
+    console.error('[Credits] Failed to refund credits:', err instanceof Error ? err.message : err);
+  }
+}
+
+export function appendAdminAuditLog(
+  db: ClipfyDatabase,
+  entry: Omit<AdminAuditLogEntry, 'id' | 'createdAt'>
+): AdminAuditLogEntry {
+  if (!Array.isArray(db.adminAuditLogs)) {
+    db.adminAuditLogs = [];
+  }
+  const item: AdminAuditLogEntry = {
+    ...entry,
+    id: `audlog_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    createdAt: new Date().toISOString(),
+  };
+  db.adminAuditLogs.unshift(item);
+  db.adminAuditLogs = db.adminAuditLogs.slice(0, 200);
+  return item;
+}
+
 export function toPublicUser(user: User, db?: ClipfyDatabase): PublicUser {
   if (!user || typeof user.id !== 'string' || !user.id.trim()) {
     throw new Error('User record is missing a valid id.');
   }
   const resolvedDb = db ?? getDbSnapshot();
   const resolvedPlan = resolveEffectivePlanTier(resolvedDb, user);
+  const { owner: walletOwner } = resolveCreditWalletOwner(resolvedDb, user);
+  const wallet =
+    resolvedDb.credits?.[walletOwner.id] ||
+    walletOwner.creditWallet || {
+      balance:
+        typeof walletOwner.credits === 'number' && Number.isFinite(walletOwner.credits)
+          ? Math.max(0, Math.round(walletOwner.credits))
+          : getMonthlyAllocationForTier(resolvedPlan.planTier),
+      monthlyAllocation: getMonthlyAllocationForTier(
+        walletOwner.planTier === 'agency'
+          ? 'agency'
+          : walletOwner.planTier === 'pro' || walletOwner.is_admin
+          ? 'pro'
+          : 'free'
+      ),
+      ledger: [],
+    };
 
   const {
     passwordHash: _ph,
@@ -1242,7 +1698,13 @@ export function toPublicUser(user: User, db?: ClipfyDatabase): PublicUser {
   } = user;
   return {
     ...rest,
-    credits: typeof rest.credits === 'number' && Number.isFinite(rest.credits) ? rest.credits : 0,
+    credits: wallet.balance,
+    creditWallet: {
+      balance: wallet.balance,
+      monthlyAllocation: wallet.monthlyAllocation,
+      ...(wallet.lastDailyClaimAt ? { lastDailyClaimAt: wallet.lastDailyClaimAt } : {}),
+      ledger: Array.isArray(wallet.ledger) ? wallet.ledger.slice(0, 50) : [],
+    },
     is_admin: Boolean(rest.is_admin),
     isModerator: Boolean(rest.isModerator),
     planTier: resolvedPlan.planTier,
@@ -1267,6 +1729,10 @@ export function toPublicUser(user: User, db?: ClipfyDatabase): PublicUser {
     socialThemePages: Array.isArray(rest.socialThemePages) ? rest.socialThemePages : [],
     remixBlueprints: Array.isArray(rest.remixBlueprints) ? rest.remixBlueprints : [],
     personalCrStatus: rest.personalCrStatus || 'not_connected',
+    leaderboardPrivacy:
+      rest.showOnLeaderboard === false || rest.leaderboardPrivacy === 'masked'
+        ? 'masked'
+        : 'public',
     xrayUsageDate: typeof rest.xrayUsageDate === 'string' ? rest.xrayUsageDate : undefined,
     xrayUsageCount:
       typeof rest.xrayUsageCount === 'number' && Number.isFinite(rest.xrayUsageCount)
@@ -2087,3 +2553,186 @@ export function getSharedCampaignSnapshot(token: string): SharedCampaignSnapshot
   const db = getDbSnapshot();
   return db.sharedSnapshots?.[token] ?? null;
 }
+
+export const TELEMETRY_EVENT_STEPS: Array<{
+  eventName: TelemetryEventName;
+  label: string;
+}> = [
+  { eventName: 'landing_view', label: 'Landing Page View' },
+  { eventName: 'quick_try_clicked', label: 'Quick-Try Campaign Clicked' },
+  { eventName: 'onboarding_step_viewed', label: 'SLICE Onboarding Step Viewed' },
+  { eventName: 'onboarding_completed', label: 'SLICE Onboarding Completed' },
+  { eventName: 'campaign_analyzed', label: 'Campaign Brief Analyzed' },
+  { eventName: 'hook_studio_generated', label: 'AI Hook Studio Generated' },
+  { eventName: 'rejection_shield_run', label: 'Rejection Shield Audited' },
+  { eventName: 'slice_chat_sent', label: 'SLICE Co-Pilot Message Sent' },
+  { eventName: 'pro_checkout_clicked', label: 'Pro Checkout Clicked' },
+];
+
+export const TELEMETRY_EVENT_ALLOWLIST = new Set<TelemetryEventName>(
+  TELEMETRY_EVENT_STEPS.map((s) => s.eventName)
+);
+
+export function recordTelemetryConsent(
+  db: ClipfyDatabase,
+  consent: 'all' | 'essential'
+): { acceptedAll: number; essentialOnly: number } {
+  if (!db.telemetryConsentCounts) {
+    db.telemetryConsentCounts = { acceptedAll: 0, essentialOnly: 0 };
+  }
+  if (consent === 'all') {
+    db.telemetryConsentCounts.acceptedAll += 1;
+  } else {
+    db.telemetryConsentCounts.essentialOnly += 1;
+  }
+  return db.telemetryConsentCounts;
+}
+
+export function recordTelemetryEvent(
+  db: ClipfyDatabase,
+  input: {
+    eventName: TelemetryEventName;
+    page: string;
+    sessionId: string;
+    userId?: string;
+    userEmail?: string;
+    metadata?: Record<string, string | number | boolean>;
+    timestamp?: string;
+  }
+): TelemetryEvent {
+  if (!Array.isArray(db.telemetryEvents)) {
+    db.telemetryEvents = [];
+  }
+  const event: TelemetryEvent = {
+    id: `tel_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    eventName: input.eventName,
+    page: String(input.page || '/').trim().slice(0, 120) || '/',
+    sessionId: String(input.sessionId || 'anon').trim().slice(0, 80) || 'anon',
+    ...(input.userId ? { userId: input.userId } : {}),
+    ...(input.userEmail ? { userEmail: input.userEmail } : {}),
+    ...(input.metadata && Object.keys(input.metadata).length > 0
+      ? { metadata: input.metadata }
+      : {}),
+    timestamp:
+      input.timestamp && Number.isFinite(Date.parse(input.timestamp))
+        ? input.timestamp
+        : new Date().toISOString(),
+  };
+  db.telemetryEvents.unshift(event);
+  if (db.telemetryEvents.length > 2000) {
+    db.telemetryEvents = db.telemetryEvents.slice(0, 2000);
+  }
+  return event;
+}
+
+export function buildAdminTelemetrySummary(db: ClipfyDatabase): AdminTelemetrySummary {
+  const acceptedAll = Math.max(0, Number(db.telemetryConsentCounts?.acceptedAll ?? 0) || 0);
+  const essentialOnly = Math.max(0, Number(db.telemetryConsentCounts?.essentialOnly ?? 0) || 0);
+  const totalDecisions = acceptedAll + essentialOnly;
+  const acceptanceRatePercent =
+    totalDecisions > 0 ? Math.round((acceptedAll / totalDecisions) * 100) : 0;
+
+  const events = Array.isArray(db.telemetryEvents) ? db.telemetryEvents : [];
+  const uniqueSessionSet = new Set<string>();
+  const countByEvent = new Map<TelemetryEventName, number>();
+  const sessionsByEvent = new Map<TelemetryEventName, Set<string>>();
+  const campaignUrlCounts = new Map<
+    string,
+    { url: string; title?: string; count: number; lastAnalyzedAt: string }
+  >();
+
+  for (const ev of events) {
+    if (ev.sessionId) uniqueSessionSet.add(ev.sessionId);
+    countByEvent.set(ev.eventName, (countByEvent.get(ev.eventName) || 0) + 1);
+    const evSessions = sessionsByEvent.get(ev.eventName) || new Set<string>();
+    if (ev.sessionId) evSessions.add(ev.sessionId);
+    sessionsByEvent.set(ev.eventName, evSessions);
+
+    if (ev.eventName === 'campaign_analyzed' && typeof ev.metadata?.url === 'string') {
+      const cleanUrl = ev.metadata.url.trim();
+      if (cleanUrl) {
+        const key = cleanUrl.toLowerCase();
+        const existing = campaignUrlCounts.get(key);
+        const title =
+          typeof ev.metadata.title === 'string' && ev.metadata.title.trim()
+            ? ev.metadata.title.trim()
+            : existing?.title;
+        if (existing) {
+          existing.count += 1;
+          if (title) existing.title = title;
+          if (Date.parse(ev.timestamp) > Date.parse(existing.lastAnalyzedAt)) {
+            existing.lastAnalyzedAt = ev.timestamp;
+          }
+        } else {
+          campaignUrlCounts.set(key, {
+            url: cleanUrl,
+            ...(title ? { title } : {}),
+            count: 1,
+            lastAnalyzedAt: ev.timestamp,
+          });
+        }
+      }
+    }
+  }
+
+  const landingSessions = sessionsByEvent.get('landing_view')?.size || 0;
+  const topFunnelDenominator = Math.max(landingSessions, uniqueSessionSet.size, 1);
+
+  const funnel: TelemetryFunnelStep[] = TELEMETRY_EVENT_STEPS.map((step) => {
+    const count = countByEvent.get(step.eventName) || 0;
+    const uniqueSessions = sessionsByEvent.get(step.eventName)?.size || 0;
+    const conversionFromTopPercent =
+      events.length > 0
+        ? Math.min(100, Math.round((uniqueSessions / topFunnelDenominator) * 100))
+        : 0;
+    return {
+      eventName: step.eventName,
+      label: step.label,
+      count,
+      uniqueSessions,
+      conversionFromTopPercent,
+    };
+  });
+
+  const featureEvents: Array<{ feature: string; eventName: TelemetryEventName }> = [
+    { feature: 'Campaign Brief Analyzer', eventName: 'campaign_analyzed' },
+    { feature: 'AI Hook & CapCut Studio', eventName: 'hook_studio_generated' },
+    { feature: 'Rejection Shield Audit', eventName: 'rejection_shield_run' },
+    { feature: 'SLICE Co-Pilot Chat', eventName: 'slice_chat_sent' },
+    { feature: 'Quick-Try Campaign Preview', eventName: 'quick_try_clicked' },
+    { feature: 'Pro Checkout Flow', eventName: 'pro_checkout_clicked' },
+  ];
+
+  const topFeatures = featureEvents
+    .map((f) => ({
+      feature: f.feature,
+      eventName: f.eventName,
+      count: countByEvent.get(f.eventName) || 0,
+    }))
+    .sort((a, b) => b.count - a.count);
+
+  const topCampaignUrls = Array.from(campaignUrlCounts.values())
+    .sort((a, b) => b.count - a.count || Date.parse(b.lastAnalyzedAt) - Date.parse(a.lastAnalyzedAt))
+    .slice(0, 10);
+
+  return {
+    consentStats: {
+      acceptedAll,
+      essentialOnly,
+      totalDecisions,
+      acceptanceRatePercent,
+    },
+    kpis: {
+      totalEvents: events.length,
+      uniqueSessions: uniqueSessionSet.size,
+      onboardingCompletions: countByEvent.get('onboarding_completed') || 0,
+      campaignsAudited: countByEvent.get('campaign_analyzed') || 0,
+      proCheckoutClicks: countByEvent.get('pro_checkout_clicked') || 0,
+    },
+    funnel,
+    topFeatures,
+    topCampaignUrls,
+    recentEvents: events.slice(0, 30),
+  };
+}
+

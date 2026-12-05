@@ -19,6 +19,7 @@ import {
   sortLeaderboardEntries,
 } from '../../shared/engine';
 import {
+  PLAN_MONTHLY_ALLOCATIONS,
   appendActivity,
   appendCreditLedger,
   appendNotification,
@@ -26,9 +27,12 @@ import {
   getConfiguredAdminEmail,
   getConfiguredAdminEmails,
   getDbSnapshot,
+  grantCreditsToWallet,
   mutateDb,
+  resolveCreditWalletOwner,
   resolveEffectivePlanTier,
   seedStarterWorkspaceForUser,
+  syncUserCreditWallet,
   toPublicUser,
   touchUserActivity,
 } from '../db';
@@ -51,6 +55,7 @@ import {
   type AuthedRequest,
   requireAuth,
 } from '../middleware/auth';
+import { authRateLimiter } from '../middleware/rateLimit';
 
 export const authRouter = Router();
 export const settingsRouter = Router();
@@ -308,7 +313,7 @@ authRouter.get('/bootstrap-status', (_req, res) => {
   }
 });
 
-authRouter.post('/register', async (req, res) => {
+authRouter.post('/register', authRateLimiter, async (req, res) => {
   try {
     const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
       email?: unknown;
@@ -356,20 +361,41 @@ authRouter.post('/register', async (req, res) => {
             planTier: 'free',
           });
 
+          grantCreditsToWallet(db, {
+            targetUserId: referrer.id,
+            delta: 15,
+            reason: `Viral Referral Conversion Bonus (${cleanEmail})`,
+            resolveTeamPool: false,
+          });
+          appendActivity(db, {
+            userId: referrer.id,
+            type: 'admin_adjustment',
+            title: 'Referral Conversion Bonus (+15 Credits)',
+            detail: `${cleanEmail} joined with your referral link. Credited +15 studio credits.`,
+            creditsDelta: 15,
+          });
+          appendNotification(db, {
+            userId: referrer.id,
+            type: 'referral_reward',
+            title: 'Referral Bonus: +15 Credits',
+            message: `${cleanEmail} registered using your referral link (+15 Credits added to your wallet).`,
+          });
+
           if (referrer.referredCount >= 3 && referrer.planTier === 'free') {
             referrer.planTier = 'pro';
-            referrer.credits = (referrer.credits || 0) + 50;
+            grantCreditsToWallet(db, {
+              targetUserId: referrer.id,
+              delta: 50,
+              reason: 'Viral Referral Reward: Free Pro Upgrade',
+              newMonthlyAllocation: PLAN_MONTHLY_ALLOCATIONS.pro,
+              resolveTeamPool: false,
+            });
             appendActivity(db, {
               userId: referrer.id,
               type: 'admin_adjustment',
               title: 'Free Pro Unlocked via Referrals',
               detail: `Reached ${referrer.referredCount} successful clipper referrals. Upgraded to Pro + 50 bonus credits.`,
               creditsDelta: 50,
-            });
-            appendCreditLedger(db, {
-              userId: referrer.id,
-              delta: 50,
-              reason: 'Viral Referral Reward: Free Pro Upgrade',
             });
             appendNotification(db, {
               userId: referrer.id,
@@ -381,6 +407,10 @@ authRouter.post('/register', async (req, res) => {
         }
       }
 
+      const initialAllocation = isAdmin
+        ? PLAN_MONTHLY_ALLOCATIONS.pro
+        : PLAN_MONTHLY_ALLOCATIONS.free;
+      const nowIso = new Date().toISOString();
       const newUser: User = {
         id: `usr_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
         email: cleanEmail,
@@ -391,7 +421,21 @@ authRouter.post('/register', async (req, res) => {
         planTier: isAdmin ? 'pro' : 'free',
         suspended: false,
         campaignsAnalyzedCount: 0,
-        credits: isAdmin ? 100 : 10,
+        credits: initialAllocation,
+        creditWallet: {
+          balance: initialAllocation,
+          monthlyAllocation: initialAllocation,
+          ledger: [
+            {
+              id: `wled_init_${Date.now()}`,
+              delta: initialAllocation,
+              reason: isFirst
+                ? 'Initial admin workspace grant'
+                : 'New creator welcome credit grant',
+              timestamp: nowIso,
+            },
+          ],
+        },
         totalSpentCredits: 0,
         personalCrStatus: 'not_connected',
         referralCode,
@@ -399,6 +443,7 @@ authRouter.post('/register', async (req, res) => {
         referredCount: 0,
         referredUsers: [],
         showOnLeaderboard: true,
+        leaderboardPrivacy: 'public',
         remixDefaults: {
           aspectRatio: '9:16',
           captionStyle: 'bold_hormozi',
@@ -407,10 +452,14 @@ authRouter.post('/register', async (req, res) => {
         },
         channelKits: [],
         remixBlueprints: [],
-        createdAt: new Date().toISOString(),
-        lastActiveAt: new Date().toISOString(),
+        createdAt: nowIso,
+        lastActiveAt: nowIso,
       };
       db.users.push(newUser);
+      if (!db.credits || typeof db.credits !== 'object') {
+        db.credits = {};
+      }
+      db.credits[newUser.id] = newUser.creditWallet!;
       seedStarterWorkspaceForUser(db, newUser.id);
       appendActivity(db, {
         userId: newUser.id,
@@ -439,7 +488,7 @@ authRouter.post('/register', async (req, res) => {
   }
 });
 
-authRouter.post('/reset-password', async (req, res) => {
+authRouter.post('/reset-password', authRateLimiter, async (req, res) => {
   const { email, newPassword } = (req.body || {}) as {
     email?: unknown;
     newPassword?: unknown;
@@ -485,7 +534,7 @@ authRouter.post('/reset-password', async (req, res) => {
   }
 });
 
-authRouter.post('/login', async (req, res) => {
+authRouter.post('/login', authRateLimiter, async (req, res) => {
   try {
     const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
       email?: unknown;
@@ -536,7 +585,7 @@ authRouter.post('/login', async (req, res) => {
   }
 });
 
-authRouter.post('/demo-admin', async (_req, res) => {
+authRouter.post('/demo-admin', authRateLimiter, async (_req, res) => {
   try {
     const result = await mutateDb((db) => {
       if (db.users.length === 0) {
@@ -630,10 +679,11 @@ userRouter.get('/ledger', (req: AuthedRequest, res) => {
 });
 
 userRouter.put('/profile', async (req: AuthedRequest, res) => {
-  const { name, handle, showOnLeaderboard } = req.body as {
+  const { name, handle, showOnLeaderboard, leaderboardPrivacy } = req.body as {
     name?: string;
     handle?: string;
     showOnLeaderboard?: boolean;
+    leaderboardPrivacy?: 'public' | 'masked';
   };
   try {
     const updated = await mutateDb((db) => {
@@ -646,8 +696,12 @@ userRouter.put('/profile', async (req: AuthedRequest, res) => {
         const cleanHandle = handle.trim().replace(/^@+/, '').slice(0, 32);
         u.handle = cleanHandle ? `@${cleanHandle}` : undefined;
       }
-      if (typeof showOnLeaderboard === 'boolean') {
+      if (leaderboardPrivacy === 'masked' || leaderboardPrivacy === 'public') {
+        u.leaderboardPrivacy = leaderboardPrivacy;
+        u.showOnLeaderboard = leaderboardPrivacy === 'public';
+      } else if (typeof showOnLeaderboard === 'boolean') {
         u.showOnLeaderboard = showOnLeaderboard;
+        u.leaderboardPrivacy = showOnLeaderboard ? 'public' : 'masked';
       }
       return u;
     });
@@ -655,6 +709,34 @@ userRouter.put('/profile', async (req: AuthedRequest, res) => {
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to update profile.' });
   }
+});
+
+userRouter.get('/export', (req: AuthedRequest, res) => {
+  const db = getDbSnapshot();
+  const user = db.users.find((u) => u.id === req.user!.id);
+  if (!user) {
+    res.status(404).json({ ok: false, error: 'User account not found.' });
+    return;
+  }
+  const publicUser = toPublicUser(user, db);
+  const { owner } = resolveCreditWalletOwner(db, user);
+  const wallet = db.credits?.[owner.id] || owner.creditWallet || publicUser.creditWallet;
+
+  const campaigns = (db.campaigns || []).filter((c) => c.userId === user.id);
+  const publishedClips = (db.publishedClips || []).filter((c) => c.userId === user.id);
+  const activities = (db.activities || []).filter((a) => a.userId === user.id).slice(0, 200);
+  const remixJobs = (db.remixJobs || []).filter((j) => j.userId === user.id);
+
+  res.json({
+    exportedAt: new Date().toISOString(),
+    workspace: 'Clipfy Studio',
+    user: publicUser,
+    credits: wallet,
+    campaigns,
+    publishedClips,
+    remixJobs,
+    activities,
+  });
 });
 
 userRouter.put('/password', async (req: AuthedRequest, res) => {
@@ -1294,18 +1376,20 @@ settingsRouter.post('/checkout', async (req: AuthedRequest, res) => {
       const u = db.users.find((item) => item.id === req.user!.id);
       if (!u) throw new Error('User not found.');
       u.planTier = 'pro';
-      u.credits = (u.credits || 0) + 100;
+      grantCreditsToWallet(db, {
+        targetUserId: u.id,
+        delta: 100,
+        reason: 'Clipfy Pro Founder Subscription Bonus Credits',
+        newMonthlyAllocation: PLAN_MONTHLY_ALLOCATIONS.pro,
+        resolveTeamPool: false,
+      });
+      syncUserCreditWallet(db, u);
       appendActivity(db, {
         userId: u.id,
         type: 'admin_adjustment',
         title: 'Clipfy Pro Subscription Activated',
         detail: `Upgraded to Pro (${billingCycle || 'monthly'} plan, promo: ${promoCode || 'none'}). Granted +100 bonus credits.`,
         creditsDelta: 100,
-      });
-      appendCreditLedger(db, {
-        userId: u.id,
-        delta: 100,
-        reason: 'Clipfy Pro Founder Subscription Bonus Credits',
       });
       return u;
     });

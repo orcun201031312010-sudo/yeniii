@@ -30,7 +30,13 @@
       "monthlyGoalUsd": 1500,
       "stallScanUsageCount": 0,
       "streakDays": 0,
-      "sliceChatUsageCount": 0
+      "sliceChatUsageCount": 0,
+      "leaderboardPrivacy": "public",
+      "creditWallet": {
+        "balance": 124,
+        "monthlyAllocation": 500,
+        "ledger": []
+      }
     },
     {
       "id": "usr_1796375276102_blwhd7",
@@ -81,7 +87,13 @@
       "monthlyGoalUsd": 1500,
       "stallScanUsageCount": 0,
       "streakDays": 0,
-      "sliceChatUsageCount": 0
+      "sliceChatUsageCount": 0,
+      "leaderboardPrivacy": "public",
+      "creditWallet": {
+        "balance": 10,
+        "monthlyAllocation": 25,
+        "ledger": []
+      }
     },
     {
       "id": "usr_1796375539301_i1sgf7",
@@ -132,7 +144,13 @@
       "monthlyGoalUsd": 1500,
       "stallScanUsageCount": 0,
       "streakDays": 0,
-      "sliceChatUsageCount": 0
+      "sliceChatUsageCount": 0,
+      "leaderboardPrivacy": "public",
+      "creditWallet": {
+        "balance": 10,
+        "monthlyAllocation": 25,
+        "ledger": []
+      }
     },
     {
       "id": "usr_1796375774856_41gaxy",
@@ -164,7 +182,13 @@
       "monthlyGoalUsd": 1500,
       "stallScanUsageCount": 0,
       "streakDays": 0,
-      "sliceChatUsageCount": 0
+      "sliceChatUsageCount": 0,
+      "leaderboardPrivacy": "public",
+      "creditWallet": {
+        "balance": 10,
+        "monthlyAllocation": 25,
+        "ledger": []
+      }
     },
     {
       "id": "LrZGstxZEtWT7LQJMKtOplyGxAi1",
@@ -196,7 +220,13 @@
       "monthlyGoalUsd": 1500,
       "stallScanUsageCount": 0,
       "streakDays": 0,
-      "sliceChatUsageCount": 0
+      "sliceChatUsageCount": 0,
+      "leaderboardPrivacy": "public",
+      "creditWallet": {
+        "balance": 105,
+        "monthlyAllocation": 500,
+        "ledger": []
+      }
     },
     {
       "id": "usr_1796376641766_jz7zhy",
@@ -228,7 +258,13 @@
       "monthlyGoalUsd": 1500,
       "stallScanUsageCount": 0,
       "streakDays": 0,
-      "sliceChatUsageCount": 0
+      "sliceChatUsageCount": 0,
+      "leaderboardPrivacy": "public",
+      "creditWallet": {
+        "balance": 10,
+        "monthlyAllocation": 25,
+        "ledger": []
+      }
     },
     {
       "id": "usr_1796376909906_uy3r5c",
@@ -260,7 +296,13 @@
       "monthlyGoalUsd": 1500,
       "stallScanUsageCount": 0,
       "streakDays": 0,
-      "sliceChatUsageCount": 0
+      "sliceChatUsageCount": 0,
+      "leaderboardPrivacy": "public",
+      "creditWallet": {
+        "balance": 10,
+        "monthlyAllocation": 25,
+        "ledger": []
+      }
     },
     {
       "id": "usr_1796376958874_eacgyp",
@@ -292,16 +334,22 @@
       "monthlyGoalUsd": 1500,
       "stallScanUsageCount": 0,
       "streakDays": 0,
-      "sliceChatUsageCount": 0
+      "sliceChatUsageCount": 0,
+      "leaderboardPrivacy": "public",
+      "creditWallet": {
+        "balance": 10,
+        "monthlyAllocation": 25,
+        "ledger": []
+      }
     },
     {
       "id": "usr_admin_a26b2bdc9292e178",
       "email": "orcunkaan@gmail.com",
       "name": "Orcun Kaan",
-      "passwordHash": "fd0fa93214b01d248833e2025f232487:ce9b9718064ad6368216c8b55f8dad87d17ee9bf95fdc88b1f7351c2943f80f67f0ad8ee92a12dea6c122deb838cc0b0afad32ba2fb8811358fac7c302e70cf3",
+      "passwordHash": "343487a0c7bc845f9f158fe0a94673bb:6f2a3467980d840fb4f6fe3bd61bfde6778f51d46482f4b8322354d35b2710b07c8448964d2be2b75bf9ed3842bb477275276f0c40bd31b6effba0c01073561f",
       "is_admin": true,
       "isModerator": false,
-      "credits": 750,
+      "credits": 850,
       "totalSpentCredits": 0,
       "personalCrStatus": "connected",
       "remixDefaults": {
@@ -320,8 +368,19 @@
       "watchedCampaignSlugs": [
         "a8a5759c-5527-49f6-a1be-2b1319aa4810"
       ],
-      "lastActiveAt": "2026-12-05T09:21:09.450Z",
+      "lastActiveAt": "2026-12-05T10:08:15.501Z",
       "receipts": [
+        {
+          "id": "rcpt_1796465295501_u6i8x",
+          "userId": "usr_admin_a26b2bdc9292e178",
+          "amount": 9,
+          "currency": "USD",
+          "plan": "Clipfy Pro (FOUNDING50)",
+          "billingCycle": "monthly",
+          "status": "paid",
+          "provider": "launch_promo",
+          "createdAt": "2026-12-05T10:08:15.501Z"
+        },
         {
           "id": "rcpt_1796413195584_4lthh",
           "userId": "usr_admin_a26b2bdc9292e178",
@@ -518,7 +577,13 @@
       "showOnLeaderboard": false,
       "streakDays": 1,
       "streakLastDate": "2026-12-05",
-      "sliceChatUsageCount": 0
+      "sliceChatUsageCount": 0,
+      "leaderboardPrivacy": "masked",
+      "creditWallet": {
+        "balance": 850,
+        "monthlyAllocation": 500,
+        "ledger": []
+      }
     },
     {
       "id": "usr_1796414069847_s1r1xh",
@@ -555,7 +620,13 @@
       "monthlyGoalUsd": 1500,
       "stallScanUsageCount": 0,
       "streakDays": 0,
-      "sliceChatUsageCount": 0
+      "sliceChatUsageCount": 0,
+      "leaderboardPrivacy": "public",
+      "creditWallet": {
+        "balance": 10,
+        "monthlyAllocation": 25,
+        "ledger": []
+      }
     },
     {
       "id": "usr_1796461752911_e7dyfs",
@@ -593,7 +664,77 @@
       "xrayUsageCount": 0,
       "stallScanUsageCount": 0,
       "sliceChatUsageCount": 0,
-      "monthlyGoalUsd": 1500
+      "monthlyGoalUsd": 1500,
+      "leaderboardPrivacy": "public",
+      "creditWallet": {
+        "balance": 10,
+        "monthlyAllocation": 25,
+        "ledger": []
+      }
+    },
+    {
+      "id": "usr_1796467526543_9u1tbk",
+      "email": "test_1796467526448@t.com",
+      "name": "T",
+      "passwordHash": "9c6b09443d54874c6a5d4c2b24dcbe98:b88b8cea3b2158693729e60b2c9c3928f6b09ba42638699602a2eccc654d036bd17ab535254c947b950a0c518d2669762d65ee9360608bb6e777b4202b6aeea7",
+      "is_admin": false,
+      "isModerator": false,
+      "planTier": "free",
+      "suspended": false,
+      "campaignsAnalyzedCount": 0,
+      "credits": 25,
+      "creditWallet": {
+        "balance": 25,
+        "monthlyAllocation": 25,
+        "ledger": [
+          {
+            "id": "wled_1796467526896_to1l96",
+            "delta": 5,
+            "reason": "Automatic credit refund: live campaign scrape failed",
+            "timestamp": "2026-12-05T10:45:26.896Z",
+            "campaignId": "camp_1796467526638_ihyw6"
+          },
+          {
+            "id": "wled_1796467526640_wzjv1y",
+            "delta": -5,
+            "reason": "Live campaign scrape & Top 5 audit (brand-new-99998)",
+            "timestamp": "2026-12-05T10:45:26.640Z",
+            "campaignId": "camp_1796467526638_ihyw6"
+          },
+          {
+            "id": "wled_init_1796467526610",
+            "delta": 25,
+            "reason": "New creator welcome credit grant",
+            "timestamp": "2026-12-05T10:45:26.542Z"
+          }
+        ]
+      },
+      "totalSpentCredits": 5,
+      "personalCrStatus": "not_connected",
+      "referralCode": "CLIP-OZHGKI",
+      "referredCount": 0,
+      "referredUsers": [],
+      "showOnLeaderboard": true,
+      "leaderboardPrivacy": "public",
+      "remixDefaults": {
+        "aspectRatio": "9:16",
+        "captionStyle": "bold_hormozi",
+        "autoIncludeMandatoryHashtags": true,
+        "autoIncludeRequiredCaption": true
+      },
+      "channelKits": [],
+      "remixBlueprints": [],
+      "createdAt": "2026-12-05T10:45:26.542Z",
+      "lastActiveAt": "2026-12-05T10:45:26.542Z",
+      "agencyTeamEmails": [],
+      "watchedCampaignSlugs": [],
+      "connectedYouTubeChannels": [],
+      "socialThemePages": [],
+      "xrayUsageCount": 0,
+      "stallScanUsageCount": 0,
+      "sliceChatUsageCount": 0,
+      "monthlyGoalUsd": 1500,
+      "streakDays": 0
     }
   ],
   "systemConfig": {
@@ -639,7 +780,8 @@
         "id": "whop_1796406713069_ndtih",
         "timestamp": "2026-12-04T17:51:53.069Z"
       }
-    ]
+    ],
+    "cookieAuthAlert": null
   },
   "campaigns": [
     {
@@ -5254,6 +5396,578 @@
       "opportunityScore": 69,
       "cachedAt": "2026-12-05T09:09:12.975Z",
       "updatedAt": "2026-12-05T09:09:12.975Z"
+    },
+    {
+      "id": "camp_usr_1796_segura",
+      "userId": "usr_1796467526543_9u1tbk",
+      "crCampaignId": "tom-segura-preposterous",
+      "campaignSlug": "tom-segura-preposterous",
+      "url": "https://contentrewards.com/c/campaigns/tom-segura-preposterous",
+      "title": "Tom Segura — Preposterous Clips Bounty",
+      "summary": "Clip high-retention standup and podcast moments from Tom Segura’s Preposterous special. Original creator footage only with Netflix CTA and mandatory hashtags.",
+      "status": "done",
+      "startDate": "2026-11-10",
+      "startDateIsApprox": false,
+      "endDate": "2026-12-30",
+      "materialsLocked": false,
+      "diagnostics": [
+        "Unlocked campaign materials via Read-Only brief + Google Doc export",
+        "Extracted 2 mandatory hashtags and Netflix CTA from brief document",
+        "Evaluated top 5 viral competitor clips sorted by descending views"
+      ],
+      "rules": {
+        "aiBanned": true,
+        "aiBanReasons": [
+          "Original Creator Footage Required (No AI Video or Generative AI Avatars)"
+        ],
+        "mandatoryHashtags": [
+          "#TomSegura",
+          "#Preposterous"
+        ],
+        "requiredPhrases": [
+          {
+            "text": "Watch the full special on Netflix",
+            "source": "Google Doc",
+            "docUrl": "https://docs.google.com/document/d/1ClipfyBriefSeguraDemo/edit"
+          }
+        ],
+        "requiredBioUrls": [
+          {
+            "url": "https://tomsegura.com/special",
+            "source": "Campaign page (after join)"
+          }
+        ],
+        "contentRules": [
+          {
+            "text": "Must be vertical 9:16 with bold readable captions and clean audio.",
+            "source": "Google Doc",
+            "docUrl": "https://docs.google.com/document/d/1ClipfyBriefSeguraDemo/edit"
+          },
+          {
+            "text": "Minimum 18 seconds and maximum 60 seconds runtime per clip.",
+            "source": "Google Doc",
+            "docUrl": "https://docs.google.com/document/d/1ClipfyBriefSeguraDemo/edit"
+          }
+        ],
+        "prohibitedContent": [
+          {
+            "text": "No generative AI video, deepfake voiceovers, or AI-synthesized reaction faces.",
+            "source": "Google Doc",
+            "docUrl": "https://docs.google.com/document/d/1ClipfyBriefSeguraDemo/edit"
+          },
+          {
+            "text": "Do not include slurs or gambling watermarks (\"stake\", \"roobet\").",
+            "source": "Campaign page (after join)"
+          }
+        ],
+        "otherRequirements": [
+          {
+            "text": "Target US/UK/CA English-speaking comedy audiences.",
+            "source": "Campaign page (after join)"
+          }
+        ],
+        "minClipSeconds": 18,
+        "maxClipSeconds": 60,
+        "audienceGeoRequirement": "US / UK / CA"
+      },
+      "subjectEntities": [
+        "Tom Segura",
+        "Preposterous"
+      ],
+      "searchQueries": [
+        "Tom Segura Preposterous",
+        "#TomSegura",
+        "#Preposterous"
+      ],
+      "strictMatchTerms": [
+        "Tom Segura",
+        "#TomSegura",
+        "#Preposterous",
+        "Preposterous"
+      ],
+      "materials": [
+        {
+          "id": "mat_segura_doc",
+          "type": "Doc",
+          "label": "Official Preposterous Clipping Brief",
+          "url": "https://docs.google.com/document/d/1ClipfyBriefSeguraDemo/edit",
+          "source": "Campaign page (after join)",
+          "docReadStatus": "read",
+          "docCharCount": 2840
+        },
+        {
+          "id": "mat_segura_drive",
+          "type": "Video",
+          "label": "Google Drive Raw Standup Cuts (4K)",
+          "url": "https://drive.google.com/drive/folders/1SeguraRawClips",
+          "source": "Campaign page (after join)"
+        },
+        {
+          "id": "mat_segura_tt",
+          "type": "Example Account",
+          "label": "@standupdaily.tv (TikTok)",
+          "url": "https://www.tiktok.com/@standupdaily.tv",
+          "source": "Google Doc"
+        },
+        {
+          "id": "mat_segura_yt",
+          "type": "Example Channel",
+          "label": "@ComedyVaultClips (YouTube)",
+          "url": "https://www.youtube.com/@ComedyVaultClips",
+          "source": "Google Doc"
+        }
+      ],
+      "platformStats": [
+        {
+          "platform": "TikTok",
+          "status": "done",
+          "foundCount": 2,
+          "matchedTagsDateCount": 2,
+          "passedFullBriefCount": 2
+        },
+        {
+          "platform": "YouTube Shorts",
+          "status": "done",
+          "foundCount": 2,
+          "matchedTagsDateCount": 2,
+          "passedFullBriefCount": 2
+        },
+        {
+          "platform": "Instagram Reels",
+          "status": "done",
+          "foundCount": 1,
+          "matchedTagsDateCount": 1,
+          "passedFullBriefCount": 0
+        }
+      ],
+      "videos": [
+        {
+          "id": "vid_camp_usr_1796_segura_1",
+          "campaignId": "camp_usr_1796_segura",
+          "platform": "YouTube Shorts",
+          "authorHandle": "@ComedyVaultClips",
+          "videoUrl": "https://www.youtube.com/shorts/dQw4w9WgXcQ",
+          "caption": "Tom Segura loses it talking about airport luggage fees — Watch the full special on Netflix #TomSegura #Preposterous",
+          "hashtags": [
+            "#TomSegura",
+            "#Preposterous"
+          ],
+          "publishedAt": "2026-11-18T14:30:00Z",
+          "views": 684200,
+          "likes": 49200,
+          "comments": 1420,
+          "engagementRate": 7.4,
+          "verificationTier": "full_brief_match",
+          "matchExplanation": "Matches campaign tags, launch window, and all applicable brief phrases"
+        },
+        {
+          "id": "vid_camp_usr_1796_segura_2",
+          "campaignId": "camp_usr_1796_segura",
+          "platform": "TikTok",
+          "authorHandle": "@standupdaily.tv",
+          "videoUrl": "https://www.tiktok.com/@standupdaily.tv/video/743901223344",
+          "caption": "When your friend exaggerates every story — Watch the full special on Netflix #TomSegura #Preposterous",
+          "hashtags": [
+            "#TomSegura",
+            "#Preposterous"
+          ],
+          "publishedAt": "2026-11-20T18:10:00Z",
+          "views": 512900,
+          "likes": 41800,
+          "comments": 980,
+          "engagementRate": 8.3,
+          "verificationTier": "full_brief_match",
+          "matchExplanation": "Matches campaign tags, launch window, and all applicable brief phrases"
+        },
+        {
+          "id": "vid_camp_usr_1796_segura_3",
+          "campaignId": "camp_usr_1796_segura",
+          "platform": "Instagram Reels",
+          "authorHandle": "@micdropmoments",
+          "videoUrl": "https://www.instagram.com/reel/DC9xYzAb123/",
+          "caption": "Tom Segura crowd work gone sideways #TomSegura",
+          "hashtags": [
+            "#TomSegura"
+          ],
+          "publishedAt": "2026-11-22T09:15:00Z",
+          "views": 348500,
+          "likes": 22100,
+          "comments": 615,
+          "engagementRate": 6.5,
+          "verificationTier": "tag_date_near_match",
+          "matchExplanation": "Matches campaign tags & launch date; missing required caption phrase: Watch the full special on Netflix"
+        },
+        {
+          "id": "vid_camp_usr_1796_segura_4",
+          "campaignId": "camp_usr_1796_segura",
+          "platform": "YouTube Shorts",
+          "authorHandle": "@podcasthighlights",
+          "videoUrl": "https://www.youtube.com/shorts/9bZkp7q19f0",
+          "caption": "This 30 second bit had the whole theater crying — Watch the full special on Netflix #TomSegura #Preposterous",
+          "hashtags": [
+            "#TomSegura",
+            "#Preposterous"
+          ],
+          "publishedAt": "2026-11-24T21:00:00Z",
+          "views": 289400,
+          "likes": 19400,
+          "comments": 410,
+          "engagementRate": 6.8,
+          "verificationTier": "full_brief_match",
+          "matchExplanation": "Matches campaign tags, launch window, and all applicable brief phrases"
+        },
+        {
+          "id": "vid_camp_usr_1796_segura_5",
+          "campaignId": "camp_usr_1796_segura",
+          "platform": "TikTok",
+          "authorHandle": "@late_night_cuts",
+          "videoUrl": "https://www.tiktok.com/@late_night_cuts/video/743911889900",
+          "caption": "Never tell Tom Segura about your diet — Watch the full special on Netflix #TomSegura #Preposterous",
+          "hashtags": [
+            "#TomSegura",
+            "#Preposterous"
+          ],
+          "publishedAt": "2026-11-25T16:40:00Z",
+          "views": 214700,
+          "likes": 16200,
+          "comments": 350,
+          "engagementRate": 7.7,
+          "verificationTier": "full_brief_match",
+          "matchExplanation": "Matches campaign tags, launch window, and all applicable brief phrases"
+        }
+      ],
+      "topVideos": [
+        {
+          "id": "vid_camp_usr_1796_segura_1",
+          "campaignId": "camp_usr_1796_segura",
+          "platform": "YouTube Shorts",
+          "authorHandle": "@ComedyVaultClips",
+          "videoUrl": "https://www.youtube.com/shorts/dQw4w9WgXcQ",
+          "caption": "Tom Segura loses it talking about airport luggage fees — Watch the full special on Netflix #TomSegura #Preposterous",
+          "hashtags": [
+            "#TomSegura",
+            "#Preposterous"
+          ],
+          "publishedAt": "2026-11-18T14:30:00Z",
+          "views": 684200,
+          "likes": 49200,
+          "comments": 1420,
+          "engagementRate": 7.4,
+          "verificationTier": "full_brief_match",
+          "matchExplanation": "Matches campaign tags, launch window, and all applicable brief phrases"
+        },
+        {
+          "id": "vid_camp_usr_1796_segura_2",
+          "campaignId": "camp_usr_1796_segura",
+          "platform": "TikTok",
+          "authorHandle": "@standupdaily.tv",
+          "videoUrl": "https://www.tiktok.com/@standupdaily.tv/video/743901223344",
+          "caption": "When your friend exaggerates every story — Watch the full special on Netflix #TomSegura #Preposterous",
+          "hashtags": [
+            "#TomSegura",
+            "#Preposterous"
+          ],
+          "publishedAt": "2026-11-20T18:10:00Z",
+          "views": 512900,
+          "likes": 41800,
+          "comments": 980,
+          "engagementRate": 8.3,
+          "verificationTier": "full_brief_match",
+          "matchExplanation": "Matches campaign tags, launch window, and all applicable brief phrases"
+        },
+        {
+          "id": "vid_camp_usr_1796_segura_3",
+          "campaignId": "camp_usr_1796_segura",
+          "platform": "Instagram Reels",
+          "authorHandle": "@micdropmoments",
+          "videoUrl": "https://www.instagram.com/reel/DC9xYzAb123/",
+          "caption": "Tom Segura crowd work gone sideways #TomSegura",
+          "hashtags": [
+            "#TomSegura"
+          ],
+          "publishedAt": "2026-11-22T09:15:00Z",
+          "views": 348500,
+          "likes": 22100,
+          "comments": 615,
+          "engagementRate": 6.5,
+          "verificationTier": "tag_date_near_match",
+          "matchExplanation": "Matches campaign tags & launch date; missing required caption phrase: Watch the full special on Netflix"
+        },
+        {
+          "id": "vid_camp_usr_1796_segura_4",
+          "campaignId": "camp_usr_1796_segura",
+          "platform": "YouTube Shorts",
+          "authorHandle": "@podcasthighlights",
+          "videoUrl": "https://www.youtube.com/shorts/9bZkp7q19f0",
+          "caption": "This 30 second bit had the whole theater crying — Watch the full special on Netflix #TomSegura #Preposterous",
+          "hashtags": [
+            "#TomSegura",
+            "#Preposterous"
+          ],
+          "publishedAt": "2026-11-24T21:00:00Z",
+          "views": 289400,
+          "likes": 19400,
+          "comments": 410,
+          "engagementRate": 6.8,
+          "verificationTier": "full_brief_match",
+          "matchExplanation": "Matches campaign tags, launch window, and all applicable brief phrases"
+        },
+        {
+          "id": "vid_camp_usr_1796_segura_5",
+          "campaignId": "camp_usr_1796_segura",
+          "platform": "TikTok",
+          "authorHandle": "@late_night_cuts",
+          "videoUrl": "https://www.tiktok.com/@late_night_cuts/video/743911889900",
+          "caption": "Never tell Tom Segura about your diet — Watch the full special on Netflix #TomSegura #Preposterous",
+          "hashtags": [
+            "#TomSegura",
+            "#Preposterous"
+          ],
+          "publishedAt": "2026-11-25T16:40:00Z",
+          "views": 214700,
+          "likes": 16200,
+          "comments": 350,
+          "engagementRate": 7.7,
+          "verificationTier": "full_brief_match",
+          "matchExplanation": "Matches campaign tags, launch window, and all applicable brief phrases"
+        }
+      ],
+      "kpis": {
+        "viewsToBeat5th": 214700,
+        "medianViews": 348500,
+        "bestVideoViews": 684200,
+        "avgEngagement": 7.3
+      },
+      "budgetRemaining": 6800,
+      "budgetRemainingPercent": 68,
+      "cpmRate": 2,
+      "maxPayoutPerClip": 1000,
+      "viewsToBeatTop5": 214700,
+      "opportunityScore": 59,
+      "cachedAt": "2026-12-05T10:45:26.611Z",
+      "updatedAt": "2026-12-05T10:45:26.611Z"
+    },
+    {
+      "id": "camp_usr_1796_foltyn",
+      "userId": "usr_1796467526543_9u1tbk",
+      "crCampaignId": "gta-6-x-foltyn",
+      "campaignSlug": "gta-6-x-foltyn",
+      "url": "https://contentrewards.com/c/campaigns/gta-6-x-foltyn",
+      "title": "GTA 6 x Foltyn Creator Clips",
+      "summary": "Hashtag-less gaming discovery campaign featuring Foltyn GTA 6 reactions and commentary. AI captions, hooks, and Crayo remixes permitted.",
+      "status": "done",
+      "startDate": "2026-11-15",
+      "startDateIsApprox": true,
+      "materialsLocked": false,
+      "diagnostics": [
+        "No mandatory hashtags declared — automatically built keyword queries (\"Foltyn GTA 6\", \"Foltyn\")",
+        "Evaluated 3 platforms ranked by descending views"
+      ],
+      "rules": {
+        "aiBanned": false,
+        "aiBanReasons": [],
+        "mandatoryHashtags": [],
+        "requiredPhrases": [],
+        "requiredBioUrls": [],
+        "contentRules": [
+          {
+            "text": "Focus on Foltyn GTA 6 trailer breakdowns, reactions, and high-energy gaming hooks.",
+            "source": "Campaign page"
+          },
+          {
+            "text": "Clip duration between 15s and 55s with dynamic animated subtitles.",
+            "source": "Campaign page"
+          }
+        ],
+        "prohibitedContent": [
+          {
+            "text": "No static unedited re-uploads or watermarked competitor logos (\"capcut watermark\").",
+            "source": "Campaign page"
+          }
+        ],
+        "otherRequirements": [],
+        "minClipSeconds": 15,
+        "maxClipSeconds": 55
+      },
+      "subjectEntities": [
+        "Foltyn",
+        "GTA 6"
+      ],
+      "searchQueries": [
+        "Foltyn GTA 6",
+        "Foltyn"
+      ],
+      "strictMatchTerms": [
+        "Foltyn",
+        "#Foltyn"
+      ],
+      "materials": [
+        {
+          "id": "mat_foltyn_yt",
+          "type": "Example Channel",
+          "label": "@FoltynClipsHD (YouTube)",
+          "url": "https://www.youtube.com/@FoltynClipsHD",
+          "source": "Campaign page"
+        },
+        {
+          "id": "mat_foltyn_dropbox",
+          "type": "Video",
+          "label": "Dropbox B-Roll & Stream VoDs",
+          "url": "https://www.dropbox.com/sh/foltyngta6/vods",
+          "source": "Campaign page"
+        }
+      ],
+      "platformStats": [
+        {
+          "platform": "TikTok",
+          "status": "done",
+          "foundCount": 1,
+          "matchedTagsDateCount": 1,
+          "passedFullBriefCount": 1
+        },
+        {
+          "platform": "YouTube Shorts",
+          "status": "done",
+          "foundCount": 1,
+          "matchedTagsDateCount": 1,
+          "passedFullBriefCount": 1
+        },
+        {
+          "platform": "Instagram Reels",
+          "status": "done",
+          "foundCount": 1,
+          "matchedTagsDateCount": 1,
+          "passedFullBriefCount": 1
+        }
+      ],
+      "videos": [
+        {
+          "id": "vid_camp_usr_1796_foltyn_1",
+          "campaignId": "camp_usr_1796_foltyn",
+          "platform": "YouTube Shorts",
+          "authorHandle": "@FoltynClipsHD",
+          "videoUrl": "https://www.youtube.com/shorts/3JZ_D3ELwOQ",
+          "caption": "Foltyn reacts to hidden GTA 6 map details you missed!",
+          "hashtags": [
+            "#GTA6",
+            "#Foltyn"
+          ],
+          "publishedAt": "2026-11-24T12:00:00Z",
+          "views": 492000,
+          "likes": 38100,
+          "comments": 890,
+          "engagementRate": 7.9,
+          "verificationTier": "full_brief_match",
+          "matchExplanation": "Matches campaign tags, launch window, and brief rules"
+        },
+        {
+          "id": "vid_camp_usr_1796_foltyn_2",
+          "campaignId": "camp_usr_1796_foltyn",
+          "platform": "TikTok",
+          "authorHandle": "@gta6insiderclips",
+          "videoUrl": "https://www.tiktok.com/@gta6insiderclips/video/743955443322",
+          "caption": "Foltyn breaks down the Vice City leak frame by frame",
+          "hashtags": [
+            "#GTA6"
+          ],
+          "publishedAt": "2026-11-26T15:20:00Z",
+          "views": 318400,
+          "likes": 24900,
+          "comments": 540,
+          "engagementRate": 8,
+          "verificationTier": "full_brief_match",
+          "matchExplanation": "Matches campaign tags, launch window, and brief rules"
+        },
+        {
+          "id": "vid_camp_usr_1796_foltyn_3",
+          "campaignId": "camp_usr_1796_foltyn",
+          "platform": "Instagram Reels",
+          "authorHandle": "@gamingcliphub",
+          "videoUrl": "https://www.instagram.com/reel/DD12AbCdEf/",
+          "caption": "Foltyn losing his mind over GTA 6 physics engine",
+          "hashtags": [
+            "#gaming"
+          ],
+          "publishedAt": "2026-11-27T19:45:00Z",
+          "views": 194000,
+          "likes": 12700,
+          "comments": 210,
+          "engagementRate": 6.7,
+          "verificationTier": "full_brief_match",
+          "matchExplanation": "Matches campaign tags, launch window, and brief rules"
+        }
+      ],
+      "topVideos": [
+        {
+          "id": "vid_camp_usr_1796_foltyn_1",
+          "campaignId": "camp_usr_1796_foltyn",
+          "platform": "YouTube Shorts",
+          "authorHandle": "@FoltynClipsHD",
+          "videoUrl": "https://www.youtube.com/shorts/3JZ_D3ELwOQ",
+          "caption": "Foltyn reacts to hidden GTA 6 map details you missed!",
+          "hashtags": [
+            "#GTA6",
+            "#Foltyn"
+          ],
+          "publishedAt": "2026-11-24T12:00:00Z",
+          "views": 492000,
+          "likes": 38100,
+          "comments": 890,
+          "engagementRate": 7.9,
+          "verificationTier": "full_brief_match",
+          "matchExplanation": "Matches campaign tags, launch window, and brief rules"
+        },
+        {
+          "id": "vid_camp_usr_1796_foltyn_2",
+          "campaignId": "camp_usr_1796_foltyn",
+          "platform": "TikTok",
+          "authorHandle": "@gta6insiderclips",
+          "videoUrl": "https://www.tiktok.com/@gta6insiderclips/video/743955443322",
+          "caption": "Foltyn breaks down the Vice City leak frame by frame",
+          "hashtags": [
+            "#GTA6"
+          ],
+          "publishedAt": "2026-11-26T15:20:00Z",
+          "views": 318400,
+          "likes": 24900,
+          "comments": 540,
+          "engagementRate": 8,
+          "verificationTier": "full_brief_match",
+          "matchExplanation": "Matches campaign tags, launch window, and brief rules"
+        },
+        {
+          "id": "vid_camp_usr_1796_foltyn_3",
+          "campaignId": "camp_usr_1796_foltyn",
+          "platform": "Instagram Reels",
+          "authorHandle": "@gamingcliphub",
+          "videoUrl": "https://www.instagram.com/reel/DD12AbCdEf/",
+          "caption": "Foltyn losing his mind over GTA 6 physics engine",
+          "hashtags": [
+            "#gaming"
+          ],
+          "publishedAt": "2026-11-27T19:45:00Z",
+          "views": 194000,
+          "likes": 12700,
+          "comments": 210,
+          "engagementRate": 6.7,
+          "verificationTier": "full_brief_match",
+          "matchExplanation": "Matches campaign tags, launch window, and brief rules"
+        }
+      ],
+      "kpis": {
+        "viewsToBeat5th": 194000,
+        "medianViews": 318400,
+        "bestVideoViews": 492000,
+        "avgEngagement": 7.5
+      },
+      "budgetRemaining": 4200,
+      "budgetRemainingPercent": 84,
+      "cpmRate": 2.5,
+      "maxPayoutPerClip": 750,
+      "viewsToBeatTop5": 194000,
+      "opportunityScore": 69,
+      "cachedAt": "2026-12-05T10:45:26.611Z",
+      "updatedAt": "2026-12-05T10:45:26.611Z"
     }
   ],
   "remixJobs": [
@@ -5277,6 +5991,33 @@
     }
   ],
   "activities": [
+    {
+      "userId": "usr_1796467526543_9u1tbk",
+      "type": "admin_adjustment",
+      "title": "Creator Account Registered",
+      "detail": "Granted 25 initial credits.",
+      "creditsDelta": 25,
+      "id": "act_1796467526618_kzwd3d",
+      "createdAt": "2026-12-05T10:45:26.618Z"
+    },
+    {
+      "userId": "usr_1796467526543_9u1tbk",
+      "type": "video_scan",
+      "title": "Workspace Initialized with Reference Campaigns",
+      "detail": "Loaded Tom Segura — Preposterous and GTA 6 x Foltyn campaign briefs for immediate auditing.",
+      "creditsDelta": 0,
+      "id": "act_1796467526618_28pf60",
+      "createdAt": "2026-12-05T10:45:26.618Z"
+    },
+    {
+      "userId": "usr_admin_a26b2bdc9292e178",
+      "type": "admin_adjustment",
+      "title": "Clipfy Pro Subscription Activated",
+      "detail": "Upgraded to Pro (monthly plan, promo: FOUNDING50) at $9. Granted +100 bonus credits.",
+      "creditsDelta": 100,
+      "id": "act_1796465295501_wt6cit",
+      "createdAt": "2026-12-05T10:08:15.501Z"
+    },
     {
       "userId": "usr_admin_a26b2bdc9292e178",
       "type": "video_scan",
@@ -5819,6 +6560,36 @@
     }
   ],
   "creditLedger": [
+    {
+      "userId": "usr_1796467526543_9u1tbk",
+      "delta": 5,
+      "reason": "Automatic credit refund: live campaign scrape failed",
+      "campaignId": "camp_1796467526638_ihyw6",
+      "id": "led_1796467526896_yuzh3y",
+      "createdAt": "2026-12-05T10:45:26.896Z"
+    },
+    {
+      "userId": "usr_1796467526543_9u1tbk",
+      "delta": -5,
+      "reason": "Live campaign scrape & Top 5 audit (brand-new-99998)",
+      "campaignId": "camp_1796467526638_ihyw6",
+      "id": "led_1796467526640_f0znl0",
+      "createdAt": "2026-12-05T10:45:26.640Z"
+    },
+    {
+      "userId": "usr_1796467526543_9u1tbk",
+      "delta": 25,
+      "reason": "New creator welcome credit grant",
+      "id": "led_1796467526618_j8gbe5",
+      "createdAt": "2026-12-05T10:45:26.618Z"
+    },
+    {
+      "userId": "usr_admin_a26b2bdc9292e178",
+      "delta": 100,
+      "reason": "Clipfy Pro Subscription Bonus Credits",
+      "id": "led_1796465295501_ee193g",
+      "createdAt": "2026-12-05T10:08:15.501Z"
+    },
     {
       "userId": "usr_1796461752911_e7dyfs",
       "delta": 10,
@@ -7048,7 +7819,7 @@
       "code": "FOUNDING50",
       "discountPercent": 50,
       "maxUses": 1000,
-      "usedCount": 1,
+      "usedCount": 2,
       "active": true,
       "createdAt": "2026-01-01T00:00:00.000Z"
     }
@@ -7087,6 +7858,15 @@
     }
   ],
   "notifications": [
+    {
+      "userId": "usr_admin_a26b2bdc9292e178",
+      "type": "plan_upgrade",
+      "title": "Clipfy Pro Activated",
+      "message": "Welcome to Clipfy Pro. All Pro tools, unlimited Radar, and Hook Studio features are now unlocked.",
+      "id": "notif_1796465295501_l0iffo",
+      "read": false,
+      "createdAt": "2026-12-05T10:08:15.501Z"
+    },
     {
       "userId": "usr_admin_a26b2bdc9292e178",
       "type": "hot_campaign",
@@ -7284,5 +8064,161 @@
   ],
   "sharedSnapshots": {},
   "verifiedReviews": [],
-  "cacheHitsSaved": 3
+  "cacheHitsSaved": 3,
+  "campaignCache": {},
+  "campaignRefreshCooldowns": {},
+  "telemetryEvents": [
+    {
+      "id": "tel_1796467495502_j6640a",
+      "eventName": "landing_view",
+      "page": "/",
+      "sessionId": "697ee9a1-f022-4d24-9ec0-baa319b4b48d",
+      "userId": "usr_admin_a26b2bdc9292e178",
+      "userEmail": "orcunkaan@gmail.com",
+      "timestamp": "2026-12-05T10:44:55.295Z"
+    },
+    {
+      "id": "tel_1796467495495_bi9whs",
+      "eventName": "landing_view",
+      "page": "/",
+      "sessionId": "697ee9a1-f022-4d24-9ec0-baa319b4b48d",
+      "userId": "usr_admin_a26b2bdc9292e178",
+      "userEmail": "orcunkaan@gmail.com",
+      "timestamp": "2026-12-05T10:44:55.291Z"
+    },
+    {
+      "id": "tel_1796465295507_ljccmg",
+      "eventName": "pro_checkout_clicked",
+      "page": "/checkout",
+      "sessionId": "697ee9a1-f022-4d24-9ec0-baa319b4b48d",
+      "userId": "usr_admin_a26b2bdc9292e178",
+      "userEmail": "orcunkaan@gmail.com",
+      "metadata": {
+        "source": "checkout_submit",
+        "cycle": "monthly",
+        "plan": "pro"
+      },
+      "timestamp": "2026-12-05T10:08:15.321Z"
+    },
+    {
+      "id": "tel_1796465292032_xhl3vv",
+      "eventName": "pro_checkout_clicked",
+      "page": "/",
+      "sessionId": "697ee9a1-f022-4d24-9ec0-baa319b4b48d",
+      "userId": "usr_admin_a26b2bdc9292e178",
+      "userEmail": "orcunkaan@gmail.com",
+      "metadata": {
+        "source": "landing",
+        "cycle": "monthly",
+        "plan": "pro"
+      },
+      "timestamp": "2026-12-05T10:08:11.854Z"
+    },
+    {
+      "id": "tel_1796465287924_x02ira",
+      "eventName": "landing_view",
+      "page": "/",
+      "sessionId": "697ee9a1-f022-4d24-9ec0-baa319b4b48d",
+      "userId": "usr_admin_a26b2bdc9292e178",
+      "userEmail": "orcunkaan@gmail.com",
+      "timestamp": "2026-12-05T10:08:07.741Z"
+    },
+    {
+      "id": "tel_1796465287920_8t90t9",
+      "eventName": "landing_view",
+      "page": "/",
+      "sessionId": "697ee9a1-f022-4d24-9ec0-baa319b4b48d",
+      "userId": "usr_admin_a26b2bdc9292e178",
+      "userEmail": "orcunkaan@gmail.com",
+      "timestamp": "2026-12-05T10:08:07.737Z"
+    }
+  ],
+  "telemetryConsentCounts": {
+    "acceptedAll": 1,
+    "essentialOnly": 0
+  },
+  "credits": {
+    "usr_demo_admin": {
+      "balance": 124,
+      "monthlyAllocation": 500,
+      "ledger": []
+    },
+    "usr_1796375276102_blwhd7": {
+      "balance": 10,
+      "monthlyAllocation": 25,
+      "ledger": []
+    },
+    "usr_1796375539301_i1sgf7": {
+      "balance": 10,
+      "monthlyAllocation": 25,
+      "ledger": []
+    },
+    "usr_1796375774856_41gaxy": {
+      "balance": 10,
+      "monthlyAllocation": 25,
+      "ledger": []
+    },
+    "LrZGstxZEtWT7LQJMKtOplyGxAi1": {
+      "balance": 105,
+      "monthlyAllocation": 500,
+      "ledger": []
+    },
+    "usr_1796376641766_jz7zhy": {
+      "balance": 10,
+      "monthlyAllocation": 25,
+      "ledger": []
+    },
+    "usr_1796376909906_uy3r5c": {
+      "balance": 10,
+      "monthlyAllocation": 25,
+      "ledger": []
+    },
+    "usr_1796376958874_eacgyp": {
+      "balance": 10,
+      "monthlyAllocation": 25,
+      "ledger": []
+    },
+    "usr_admin_a26b2bdc9292e178": {
+      "balance": 850,
+      "monthlyAllocation": 500,
+      "ledger": []
+    },
+    "usr_1796414069847_s1r1xh": {
+      "balance": 10,
+      "monthlyAllocation": 25,
+      "ledger": []
+    },
+    "usr_1796461752911_e7dyfs": {
+      "balance": 10,
+      "monthlyAllocation": 25,
+      "ledger": []
+    },
+    "usr_1796467526543_9u1tbk": {
+      "balance": 25,
+      "monthlyAllocation": 25,
+      "ledger": [
+        {
+          "id": "wled_1796467526896_to1l96",
+          "delta": 5,
+          "reason": "Automatic credit refund: live campaign scrape failed",
+          "timestamp": "2026-12-05T10:45:26.896Z",
+          "campaignId": "camp_1796467526638_ihyw6"
+        },
+        {
+          "id": "wled_1796467526640_wzjv1y",
+          "delta": -5,
+          "reason": "Live campaign scrape & Top 5 audit (brand-new-99998)",
+          "timestamp": "2026-12-05T10:45:26.640Z",
+          "campaignId": "camp_1796467526638_ihyw6"
+        },
+        {
+          "id": "wled_init_1796467526610",
+          "delta": 25,
+          "reason": "New creator welcome credit grant",
+          "timestamp": "2026-12-05T10:45:26.542Z"
+        }
+      ]
+    }
+  },
+  "adminAuditLogs": []
 }

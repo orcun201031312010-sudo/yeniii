@@ -22,12 +22,17 @@ import type {
   HookAndBlueprintStudioResult,
   YouTubeTimestampsResult,
 } from '../../shared/types';
-import { buildCapCutSrt, findSourceFootageAssets } from '../../shared/engine';
+import {
+  buildCapCutTimedSrt,
+  buildHookCapCutSrt,
+  findSourceFootageAssets,
+} from '../../shared/engine';
 import { api } from '../lib/api';
 import { CelebrationBurst } from './ui/CelebrationBurst';
 import { useToast } from './ui/ToastStack';
 import { VerticalSafeZonePreview } from './VerticalSafeZonePreview';
 import { playCopyTick, playScanComplete } from '../utils/studioSound';
+import { trackEvent } from '../utils/telemetry';
 
 interface HookCapCutStudioTabProps {
   campaign: Campaign | null;
@@ -151,7 +156,7 @@ export function HookCapCutStudioTab({
   }
 
   function handleDownloadSrt(bp: CapCutBlueprintItem, idx: number) {
-    const srtContent = buildCapCutSrt(bp);
+    const srtContent = buildCapCutTimedSrt(bp);
     const slug = (bp.title || `capcut-blueprint-${idx + 1}`)
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
@@ -169,7 +174,40 @@ export function HookCapCutStudioTab({
     pushToast({
       kind: 'success',
       title: 'CapCut .SRT Exported',
-      detail: `Downloaded ${slug || 'clipfy-blueprint'}.srt — import directly into CapCut Text > Local Captions.`,
+      detail: `Downloaded ${slug || 'clipfy-blueprint'}.srt for CapCut Text > Local Captions.`,
+    });
+  }
+
+  function handleDownloadHookSrt(
+    hook: { id: string; angle: string; hookText: string; whyItWorks: string },
+    idx: number
+  ) {
+    const companionBp = studio?.blueprints?.[idx % Math.max(1, studio.blueprints.length)];
+    const srtContent = buildHookCapCutSrt({
+      hookText: hook.hookText,
+      whyItWorks: hook.whyItWorks,
+      pacingBeat: companionBp?.timeline?.pacingAndBroll,
+      payoffBeat: companionBp?.timeline?.payoffAndLoop,
+      ctaLine: companionBp?.captionSuggestion,
+    });
+    const slug = (hook.angle || `hook-${idx + 1}`)
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 40);
+    const blob = new Blob([srtContent], {
+      type: 'application/x-subrip;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `hook-${idx + 1}-${slug || 'capcut'}.srt`;
+    a.click();
+    URL.revokeObjectURL(url);
+    pushToast({
+      kind: 'success',
+      title: 'Hook CapCut .SRT Exported',
+      detail: `Downloaded hook-${idx + 1}-${slug || 'capcut'}.srt with 4s timed beat cues.`,
     });
   }
 
@@ -200,6 +238,14 @@ export function HookCapCutStudioTab({
       }));
       setSelectedHookIdx(0);
       playScanComplete();
+      trackEvent('hook_studio_generated', {
+        page: '/workspace/studio',
+        metadata: {
+          campaignId: campaign.id,
+          cached: Boolean(res.cached),
+          hooksCount: res.studio.hooks.length,
+        },
+      });
       pushToast({
         kind: 'success',
         title: res.cached ? 'Loaded From 6h Cache' : 'Studio Blueprints Ready',
@@ -432,7 +478,7 @@ export function HookCapCutStudioTab({
                       }`}
                     >
                       <div className="space-y-2.5">
-                        <div className="flex items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
                           <span
                             className={`px-2 py-0.5 rounded-md border text-[11px] font-medium ${
                               isPreviewSelected
@@ -442,32 +488,47 @@ export function HookCapCutStudioTab({
                           >
                             Hook #{idx + 1} &middot; {hook.angle}
                           </span>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setSelectedHookIdx(idx);
-                              copyText(key, hook.hookText);
-                            }}
-                            className={`relative h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
-                              isCopied
-                                ? 'bg-emerald-500/10 border border-emerald-500/25 text-emerald-400'
-                                : 'bg-[#18181B] border border-zinc-800 hover:border-zinc-700 text-zinc-200'
-                            }`}
-                          >
-                            <CelebrationBurst active={isCopied} />
-                            {isCopied ? (
-                              <>
-                                <Check className="w-3.5 h-3.5" strokeWidth={1.75} />
-                                <span>Copied</span>
-                              </>
-                            ) : (
-                              <>
-                                <Copy className="w-3.5 h-3.5 text-zinc-400" strokeWidth={1.75} />
-                                <span>Copy</span>
-                              </>
-                            )}
-                          </button>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedHookIdx(idx);
+                                handleDownloadHookSrt(hook, idx);
+                              }}
+                              title="Download timed CapCut .SRT subtitle file for this hook"
+                              className="h-7 px-2 rounded-md bg-[#18181B] border border-zinc-800 hover:border-emerald-500/40 text-xs font-medium text-zinc-200 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                            >
+                              <Download className="w-3 h-3 text-emerald-400" strokeWidth={1.75} />
+                              <span>Download CapCut .SRT</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedHookIdx(idx);
+                                copyText(key, hook.hookText);
+                              }}
+                              className={`relative h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                                isCopied
+                                  ? 'bg-emerald-500/10 border border-emerald-500/25 text-emerald-400'
+                                  : 'bg-[#18181B] border border-zinc-800 hover:border-zinc-700 text-zinc-200'
+                              }`}
+                            >
+                              <CelebrationBurst active={isCopied} />
+                              {isCopied ? (
+                                <>
+                                  <Check className="w-3.5 h-3.5" strokeWidth={1.75} />
+                                  <span>Copied</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-3.5 h-3.5 text-zinc-400" strokeWidth={1.75} />
+                                  <span>Copy</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
                         </div>
                         <p className="text-sm font-medium text-zinc-100 leading-snug">
                           &ldquo;{hook.hookText}&rdquo;
@@ -566,10 +627,10 @@ export function HookCapCutStudioTab({
                             type="button"
                             onClick={() => handleDownloadSrt(bp, idx)}
                             title="Export timed CapCut .SRT subtitle file"
-                            className="h-7 px-2.5 rounded-md bg-[#18181B] border border-zinc-800 hover:border-zinc-700 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                            className="h-7 px-2.5 rounded-md bg-[#18181B] border border-zinc-800 hover:border-emerald-500/40 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
                           >
                             <Download className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} />
-                            <span>Download .SRT</span>
+                            <span>Download CapCut .SRT</span>
                           </button>
                           <button
                             type="button"
