@@ -20,17 +20,18 @@ import type {
 } from '../../shared/types';
 import { SliceMascot3D } from './BrandMark';
 import { api, type TrackerPayload } from '../lib/api';
-import { playCopyTick, playScanComplete } from '../utils/studioSound';
+import { playCopyTick } from '../utils/studioSound';
+import { playSliceTick } from '../utils/soundFx';
 import { trackEvent } from '../utils/telemetry';
+
+import type { SidebarTabId } from './WorkspaceSidebar';
 
 export interface SliceCopilotDockProps {
   user: PublicUser | null;
-  activeTab: 'brief' | 'studio' | 'shield' | 'radar' | 'channels' | 'my_clips';
+  activeTab: SidebarTabId;
   activeCampaign: Campaign | null;
   trackerPayload?: TrackerPayload | null;
-  onNavigateTab: (
-    tabId: 'brief' | 'studio' | 'shield' | 'radar' | 'channels' | 'my_clips'
-  ) => void;
+  onNavigateTab: (tabId: SidebarTabId) => void;
   onRunAuditQuick?: () => void;
   onGenerateHooksQuick?: () => void;
   onOpenPricing?: () => void;
@@ -374,7 +375,7 @@ export function SliceCopilotDock({
       };
 
       setMessages((prev) => [...prev, assistantMessage]);
-      playScanComplete();
+      playSliceTick();
     } catch (err) {
       setActiveMood('alert');
       const errMessage: SliceChatMessage = {

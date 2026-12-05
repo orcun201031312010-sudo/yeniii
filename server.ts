@@ -40,6 +40,11 @@ import { snapshotsRouter } from './server/routes/snapshots';
 import { sliceRouter } from './server/routes/sliceChat';
 import { telemetryRouter } from './server/routes/telemetry';
 import { creditsRouter } from './server/routes/credits';
+import { pulseRouter } from './server/routes/pulse';
+import {
+  maintenanceGateMiddleware,
+  maintenancePublicRouter,
+} from './server/routes/maintenance';
 
 async function startServer() {
   await initDb();
@@ -63,6 +68,8 @@ async function startServer() {
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, service: 'clipfy-creator-os' });
   });
+  app.use('/api', maintenancePublicRouter);
+  app.use('/api', maintenanceGateMiddleware);
 
   app.use('/api/public', publicRouter);
   app.use('/api/auth', authRouter);
@@ -94,6 +101,7 @@ async function startServer() {
   app.use('/api/slice', sliceRouter);
   app.use('/api/telemetry', telemetryRouter);
   app.use('/api/credits', creditsRouter);
+  app.use('/api/pulse', pulseRouter);
 
   // Ensure unknown /api/* paths never fall through to Vite/SPA HTML and always return JSON
   app.all('/api/*', (_req, res) => {

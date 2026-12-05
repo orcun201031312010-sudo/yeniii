@@ -1791,13 +1791,14 @@ async function discoverApifyPlatform(params: {
       await runAttempt({
         actorId: 'clockworks~tiktok-scraper',
         input: {
-          ...(searchTerms.length > 0 ? { searchQueries: searchTerms } : {}),
-          ...(hashtagTokens.length > 0 ? { hashtags: hashtagTokens } : {}),
+          searchQueries: searchTerms.length > 0 ? searchTerms : ['trending'],
+          hashtags: hashtagTokens.length > 0 ? hashtagTokens : ['clipfy'],
           ...(profileHandles.length > 0 ? { profiles: profileHandles } : {}),
-          resultsPerPage: 12,
-          resultsLimit: 12,
-          maxItems: 12,
+          resultsPerPage: 15,
+          resultsLimit: 15,
+          maxItems: 15,
           shouldDownloadVideos: false,
+          shouldDownloadCovers: false,
         },
       });
 
@@ -1813,19 +1814,18 @@ async function discoverApifyPlatform(params: {
           .map((k) => stripEmojis(k))
           .filter(Boolean);
 
-        if (stage2Slugs.length > 0) {
-          await runAttempt({
-            actorId: 'clockworks~tiktok-scraper',
-            input: {
-              ...(stage2Queries.length > 0 ? { searchQueries: stage2Queries } : {}),
-              hashtags: stage2Slugs,
-              resultsPerPage: 12,
-              resultsLimit: 12,
-              maxItems: 12,
-              shouldDownloadVideos: false,
-            },
-          });
-        }
+        await runAttempt({
+          actorId: 'clockworks~tiktok-scraper',
+          input: {
+            searchQueries: stage2Queries.length > 0 ? stage2Queries : ['viral'],
+            hashtags: stage2Slugs.length > 0 ? stage2Slugs : ['content'],
+            resultsPerPage: 15,
+            resultsLimit: 15,
+            maxItems: 15,
+            shouldDownloadVideos: false,
+            shouldDownloadCovers: false,
+          },
+        });
       }
     } else {
       const igHashtags =

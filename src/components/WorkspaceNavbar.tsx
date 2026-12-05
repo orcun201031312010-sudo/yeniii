@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Bell,
   Check,
-  CheckCheck,
   ChevronDown,
   ChevronsUpDown,
   Cookie,
@@ -10,6 +9,7 @@ import {
   Gift,
   LayoutGrid,
   LogOut,
+  Menu,
   Pin,
   Search,
   Settings,
@@ -19,9 +19,17 @@ import {
   VolumeX,
   Zap,
 } from 'lucide-react';
-import type { Campaign, PublicUser, UserNotification } from '../../shared/types';
+import type {
+  Campaign,
+  GlobalAnnouncement,
+  PublicMaintenanceStatus,
+  PublicUser,
+  UserNotification,
+} from '../../shared/types';
 import { ClipfyLogo } from './BrandMark';
 import { CreditsPopover } from './CreditsPopover';
+import { StudioInboxPanel } from './StudioInboxPanel';
+import type { SidebarTabId } from './WorkspaceSidebar';
 import { isStudioSoundEnabled, toggleStudioSound } from '../utils/studioSound';
 
 interface WorkspaceNavbarProps {
@@ -34,11 +42,14 @@ interface WorkspaceNavbarProps {
   notifications: UserNotification[];
   unreadNotifCount: number;
   hasUnreadSupport: boolean;
+  announcement?: GlobalAnnouncement | null;
+  maintenanceStatus?: PublicMaintenanceStatus | null;
   onGoHome: () => void;
   onSelectCampaign: (campaign: Campaign | null) => void;
   onOpenCommandPalette: () => void;
   onOpenLeaderboard: () => void;
   onOpenReferrals: () => void;
+  onNavigateTab: (tabId: SidebarTabId) => void;
   onMarkNotificationsRead: (notificationId?: string) => void;
   onAnalyzeNotificationCampaign: (campaignUrl: string) => void;
   onOpenAdmin: () => void;
@@ -46,6 +57,9 @@ interface WorkspaceNavbarProps {
   onOpenPricing: () => void;
   onOpenCookieSettings: () => void;
   onSignOut: () => void;
+  onOpenMobileSidebar?: () => void;
+  creditsOpen?: boolean;
+  onCreditsOpenChange?: (open: boolean) => void;
 }
 
 function getInitials(user: PublicUser): string {
@@ -77,11 +91,14 @@ export function WorkspaceNavbar({
   notifications,
   unreadNotifCount,
   hasUnreadSupport,
+  announcement,
+  maintenanceStatus,
   onGoHome,
   onSelectCampaign,
   onOpenCommandPalette,
   onOpenLeaderboard,
   onOpenReferrals,
+  onNavigateTab,
   onMarkNotificationsRead,
   onAnalyzeNotificationCampaign,
   onOpenAdmin,
@@ -89,6 +106,9 @@ export function WorkspaceNavbar({
   onOpenPricing,
   onOpenCookieSettings,
   onSignOut,
+  onOpenMobileSidebar,
+  creditsOpen,
+  onCreditsOpenChange,
 }: WorkspaceNavbarProps) {
   const [campaignMenuOpen, setCampaignMenuOpen] = useState(false);
   const [notifPopoverOpen, setNotifPopoverOpen] = useState(false);
@@ -133,11 +153,24 @@ export function WorkspaceNavbar({
   return (
     <header
       ref={navRef}
-      className="sticky top-0 z-40 bg-[#09090B]/85 backdrop-blur-xl border-b border-white/[0.07] before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:h-px before:bg-gradient-to-r before:from-transparent before:via-white/15 before:to-transparent"
+      className="sticky top-0 z-40 sm:h-14 bg-[#09090B]/90 backdrop-blur-xl border-b border-white/[0.07] before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:h-px before:bg-gradient-to-r before:from-transparent before:via-white/15 before:to-transparent"
     >
-      <div className="max-w-6xl mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-2 sm:gap-3">
+      <div className="max-w-7xl mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-2 sm:gap-3">
         {/* Left Section: Linear / Vercel Breadcrumb Context */}
         <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+          {onOpenMobileSidebar && (
+            <button
+              type="button"
+              onClick={() => {
+                closeAllMenus();
+                onOpenMobileSidebar();
+              }}
+              aria-label="Open workspace navigation"
+              className="md:hidden p-1.5 rounded-lg text-zinc-300 hover:text-zinc-100 hover:bg-white/[0.06] cursor-pointer shrink-0 transition-colors"
+            >
+              <Menu className="w-4 h-4" strokeWidth={1.75} />
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -371,76 +404,43 @@ export function WorkspaceNavbar({
                 {unreadNotifCount > 0 && (
                   <span
                     aria-label={`${unreadNotifCount} unread notifications`}
-                    className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-amber-400 ring-2 ring-[#09090B]"
+                    className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-emerald-400 ring-2 ring-[#09090B]"
                   />
                 )}
               </button>
               {!notifPopoverOpen && (
                 <span className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute left-1/2 -translate-x-1/2 top-full mt-1.5 px-2 py-1 rounded-md bg-[#18181B] border border-zinc-800 text-[11px] font-medium text-zinc-200 whitespace-nowrap shadow-xl z-50">
                   {unreadNotifCount > 0
-                    ? `Notifications (${unreadNotifCount})`
-                    : 'Notifications'}
+                    ? `Studio Inbox (${unreadNotifCount})`
+                    : 'Studio Inbox'}
                 </span>
               )}
 
               {notifPopoverOpen && (
-                <div className="fixed inset-x-3 top-16 sm:inset-auto sm:absolute sm:right-0 sm:top-auto sm:mt-2 w-auto sm:w-96 rounded-xl bg-[#111113] border border-zinc-800 shadow-2xl z-50 overflow-hidden animate-studio-modal">
-                  <div className="px-4 py-2.5 border-b border-zinc-800/80 flex items-center justify-between gap-2 bg-[#09090B]">
-                    <span className="text-xs font-medium text-zinc-200 flex items-center gap-1.5">
-                      <Bell className="w-3.5 h-3.5 text-amber-400" strokeWidth={1.75} />
-                      <span>Watchlist Alerts ({unreadNotifCount} unread)</span>
-                    </span>
-                    {unreadNotifCount > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => onMarkNotificationsRead()}
-                        className="text-[11px] font-medium text-indigo-400 hover:text-indigo-300 inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <CheckCheck className="w-3.5 h-3.5" strokeWidth={1.75} />
-                        <span>Mark all read</span>
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="max-h-80 overflow-y-auto divide-y divide-zinc-800/70">
-                    {notifications.length === 0 ? (
-                      <div className="p-6 text-center text-xs text-zinc-500">
-                        No alerts yet. Click <span className="font-medium text-zinc-300">Watch Campaign</span> on any brief to receive alerts when remaining budget drops below 25%.
-                      </div>
-                    ) : (
-                      notifications.map((n) => (
-                        <button
-                          key={n.id}
-                          type="button"
-                          onClick={() => {
-                            if (!n.read) onMarkNotificationsRead(n.id);
-                            if (n.campaignUrl) {
-                              setNotifPopoverOpen(false);
-                              onAnalyzeNotificationCampaign(n.campaignUrl);
-                            }
-                          }}
-                          className={`w-full text-left p-3.5 space-y-1 text-xs cursor-pointer transition-colors ${
-                            n.read
-                              ? 'bg-transparent hover:bg-zinc-900/60 text-zinc-400'
-                              : 'bg-indigo-500/10 hover:bg-indigo-500/15 text-zinc-100'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-medium text-zinc-100">{n.title}</span>
-                            {!n.read && (
-                              <span className="w-1.5 h-1.5 rounded-full bg-indigo-400 shrink-0" />
-                            )}
-                          </div>
-                          <p className="text-[11px] leading-relaxed text-zinc-400">
-                            {n.message}
-                          </p>
-                          <div className="text-[10px] font-mono-num text-zinc-500">
-                            {new Date(n.createdAt).toLocaleString('en-US')}
-                          </div>
-                        </button>
-                      ))
-                    )}
-                  </div>
+                <div className="fixed inset-x-3 top-16 sm:inset-auto sm:right-0 sm:top-auto sm:mt-2 w-auto sm:w-[min(780px,calc(100vw-2rem))] z-50 animate-studio-modal">
+                  <StudioInboxPanel
+                    user={user}
+                    campaigns={campaigns}
+                    notifications={notifications}
+                    unreadNotifCount={unreadNotifCount}
+                    announcement={announcement}
+                    maintenanceStatus={maintenanceStatus}
+                    variant="drawer"
+                    onMarkNotificationsRead={onMarkNotificationsRead}
+                    onAnalyzeCampaignUrl={(url) => {
+                      setNotifPopoverOpen(false);
+                      onAnalyzeNotificationCampaign(url);
+                    }}
+                    onNavigateTab={(tabId) => {
+                      setNotifPopoverOpen(false);
+                      onNavigateTab(tabId);
+                    }}
+                    onExpandFullView={() => {
+                      setNotifPopoverOpen(false);
+                      onNavigateTab('inbox');
+                    }}
+                    onCloseDrawer={() => setNotifPopoverOpen(false)}
+                  />
                 </div>
               )}
             </div>
@@ -477,6 +477,8 @@ export function WorkspaceNavbar({
             user={user}
             onUserUpdated={onUserUpdated}
             onOpenPricing={onOpenPricing}
+            open={creditsOpen}
+            onOpenChange={onCreditsOpenChange}
           />
 
           {/* Unified User Studio Dropdown */}

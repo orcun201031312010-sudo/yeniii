@@ -33,6 +33,7 @@ import {
   getStorageMode,
   grantCreditsToWallet,
   mutateDb,
+  normalizeMaintenanceConfig,
   notifyWatchersOfLowBudget,
   resolveEffectivePlanTier,
   sortPublicAuditFeed,
@@ -41,6 +42,7 @@ import {
   toPublicUser,
   UPLOADS_DIR,
 } from '../db';
+import { registerMaintenanceAdminRoutes } from './maintenance';
 import { decryptSecret, encryptSecret, hashPassword, maskSecret } from '../vault';
 import { assertSafeExternalUrl, SsrfValidationError } from '../security/ssrf';
 import {
@@ -58,6 +60,7 @@ import {
   verifyContentRewardsSession,
 } from '../services/contentRewards';
 import { syncInFlightCrayoExportsForUser } from '../services/crayo';
+import { resolveApifyToken } from '../services/discovery';
 import {
   buildCompliantCaption,
   resolveVideoMp4Pipeline,
@@ -758,6 +761,7 @@ adminRouter.get('/overview', requireModeratorOrAdmin, (_req, res) => {
     featuredCampaigns: db.systemConfig.featuredCampaigns || [],
     publicAuditFeed: sortPublicAuditFeed(db.publicAuditFeed || []),
     announcement: db.systemConfig.announcement ?? null,
+    maintenanceConfig: normalizeMaintenanceConfig(db.systemConfig.maintenanceConfig),
     totalCampaigns: db.campaigns.length,
     totalRemixJobs: db.remixJobs.length,
     activities: (db.activities || []).slice(0, 100).map((item) => {
@@ -2663,7 +2667,49 @@ export function buildAdminSystemHealth(
   };
 }
 
+adminRouter.post('/test-apify', requireAdmin, async (req: AuthedRequest, res) => {
+  const { token } = req.body as { token?: string };
+  const db = getDbSnapshot();
+  const activeToken = resolveApifyToken(db.systemConfig, token);
+  if (!activeToken) {
+    res.status(400).json({ error: 'No Apify API token configured or provided.' });
+    return;
+  }
+  try {
+    const resp = await fetch(
+      `https://api.apify.com/v2/users/me?token=${encodeURIComponent(activeToken)}`,
+      { signal: AbortSignal.timeout(10000) }
+    );
+    if (!resp.ok) {
+      const errText = await resp.text().catch(() => '');
+      res.status(400).json({
+        error: `Apify validation failed (HTTP ${resp.status}): ${errText.slice(0, 100)}`,
+      });
+      return;
+    }
+    const json = (await resp.json()) as {
+      data?: {
+        username?: string;
+        plan?: { name?: string };
+        limits?: { usdBalance?: number };
+      };
+    };
+    res.json({
+      success: true,
+      username: json.data?.username || 'Apify Account',
+      plan: json.data?.plan?.name || 'Developer / Free',
+      creditBalance: json.data?.limits?.usdBalance ?? 0,
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Apify health test error',
+    });
+  }
+});
+
 adminRouter.get('/health', requireAdmin, (_req: AuthedRequest, res) => {
   const db = getDbSnapshot();
   res.json(buildAdminSystemHealth(db));
 });
+
+registerMaintenanceAdminRoutes(adminRouter);

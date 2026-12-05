@@ -10,6 +10,7 @@ import {
   CREDIT_ACTION_COSTS,
   appendActivity,
   chargeCreditsAtomic,
+  completeActivationStep,
   getDbSnapshot,
   mutateDb,
   recordTrackedPayoutAuditFeedEntry,
@@ -229,6 +230,7 @@ trackerRouter.post('/clips', async (req: AuthedRequest, res) => {
     const user = db.users.find((u) => u.id === req.user!.id);
     if (user) {
       recordUserClipperStreak(db, user.id);
+      completeActivationStep(db, user.id, 'log_first_clip');
     }
     if (newClip.estimatedEarnings > 0) {
       recordTrackedPayoutAuditFeedEntry(db, {
@@ -544,6 +546,10 @@ trackerRouter.post('/sync-youtube', async (req: AuthedRequest, res) => {
     const updatedUserClips = db.publishedClips
       .filter((c) => c.userId === req.user!.id)
       .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+
+    if (updatedUserClips.length > 0 && dbUser) {
+      completeActivationStep(db, dbUser.id, 'log_first_clip');
+    }
 
     return {
       ...enrichTrackerPayload(updatedUserClips, db.campaigns, dbUser?.monthlyGoalUsd),

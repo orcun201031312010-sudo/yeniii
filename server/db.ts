@@ -2,6 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type {
+  ActivationChecklistState,
+  ActivationChecklistSummary,
+  ActivationStepId,
+  ActivationStepStatus,
   ActivityItem,
   AdminAuditFeedItem,
   AdminAuditLogEntry,
@@ -19,6 +23,9 @@ import type {
   CreditWalletLedgerEntry,
   DiscoveredCatalogCacheState,
   FolderInspectResult,
+  MaintenanceConfig,
+  MaintenanceMode,
+  MaintenanceNotifyEntry,
   PlanTier,
   PromoCode,
   PublicAuditFeedItem,
@@ -128,6 +135,80 @@ export function createDefaultPromoCodes(): PromoCode[] {
   ];
 }
 
+export const DEFAULT_MAINTENANCE_HEADLINE =
+  'SLICE is calibrating studio engines';
+export const DEFAULT_MAINTENANCE_MESSAGE =
+  'We are upgrading campaign scrapers and AI audit pipelines. All tracked clips and credits remain safe.';
+
+export function createDefaultMaintenanceConfig(): MaintenanceConfig {
+  return {
+    mode: 'off',
+    headline: DEFAULT_MAINTENANCE_HEADLINE,
+    message: DEFAULT_MAINTENANCE_MESSAGE,
+    etaIso: null,
+    notifyEmails: [],
+  };
+}
+
+export function normalizeMaintenanceConfig(raw: unknown): MaintenanceConfig {
+  const defaults = createDefaultMaintenanceConfig();
+  if (!raw || typeof raw !== 'object') {
+    return defaults;
+  }
+  const src = raw as Partial<MaintenanceConfig>;
+  const mode: MaintenanceMode =
+    src.mode === 'banner' || src.mode === 'full' ? src.mode : 'off';
+  const headline =
+    typeof src.headline === 'string' && src.headline.trim()
+      ? src.headline.trim().slice(0, 140)
+      : defaults.headline;
+  const message =
+    typeof src.message === 'string' && src.message.trim()
+      ? src.message.trim().slice(0, 500)
+      : defaults.message;
+  let etaIso: string | null = null;
+  if (typeof src.etaIso === 'string' && src.etaIso.trim()) {
+    const parsedTs = Date.parse(src.etaIso);
+    if (Number.isFinite(parsedTs)) {
+      etaIso = new Date(parsedTs).toISOString();
+    }
+  }
+  const seenEmails = new Set<string>();
+  const notifyEmails: MaintenanceNotifyEntry[] = [];
+  if (Array.isArray(src.notifyEmails)) {
+    for (const item of src.notifyEmails) {
+      if (!item || typeof item !== 'object') continue;
+      const email =
+        typeof item.email === 'string' ? item.email.trim().toLowerCase() : '';
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) continue;
+      if (seenEmails.has(email)) continue;
+      seenEmails.add(email);
+      const createdAt =
+        typeof item.createdAt === 'string' &&
+        Number.isFinite(Date.parse(item.createdAt))
+          ? new Date(Date.parse(item.createdAt)).toISOString()
+          : new Date().toISOString();
+      notifyEmails.push({ email, createdAt });
+      if (notifyEmails.length >= 2000) break;
+    }
+  }
+
+  return {
+    mode,
+    headline,
+    message,
+    etaIso,
+    notifyEmails,
+    ...(typeof src.updatedAt === 'string' &&
+    Number.isFinite(Date.parse(src.updatedAt))
+      ? { updatedAt: new Date(Date.parse(src.updatedAt)).toISOString() }
+      : {}),
+    ...(typeof src.updatedBy === 'string' && src.updatedBy.trim()
+      ? { updatedBy: src.updatedBy.trim().slice(0, 140) }
+      : {}),
+  };
+}
+
 export const defaultDb = (): ClipfyDatabase => ({
   users: [],
   systemConfig: {
@@ -139,6 +220,7 @@ export const defaultDb = (): ClipfyDatabase => ({
     whopWebhookLogs: [],
     featuredCampaigns: [],
     announcement: null,
+    maintenanceConfig: createDefaultMaintenanceConfig(),
   },
   campaigns: [],
   remixJobs: [],
@@ -361,6 +443,7 @@ export function normalizeLoadedDb(rawInput: unknown): ClipfyDatabase {
       rawSys.announcement.message.trim()
         ? rawSys.announcement
         : null,
+    maintenanceConfig: normalizeMaintenanceConfig(rawSys?.maintenanceConfig),
     cookieAuthAlert:
       rawSys?.cookieAuthAlert &&
       typeof rawSys.cookieAuthAlert === 'object' &&
@@ -467,6 +550,7 @@ export function normalizeLoadedDb(rawInput: unknown): ClipfyDatabase {
           u.showOnLeaderboard === false || u.leaderboardPrivacy === 'masked'
             ? ('masked' as const)
             : ('public' as const),
+        activationChecklist: normalizeActivationChecklist(u.activationChecklist),
       };
     });
 
@@ -1775,6 +1859,7 @@ export function toPublicUser(user: User, db?: ClipfyDatabase): PublicUser {
         ? rest.remixDefaults
         : {}),
     },
+    activationChecklist: normalizeActivationChecklist(rest.activationChecklist),
   };
 }
 
@@ -2735,4 +2820,278 @@ export function buildAdminTelemetrySummary(db: ClipfyDatabase): AdminTelemetrySu
     recentEvents: events.slice(0, 30),
   };
 }
+
+export const ACTIVATION_STEP_CREDITS = 5;
+export const ACTIVATION_CREDIT_USD_RATE = 0.2;
+
+export const ACTIVATION_STEPS_META: ReadonlyArray<{
+  id: ActivationStepId;
+  label: string;
+  estimatedTime: string;
+  rewardCredits: number;
+  rewardUsdLabel: string;
+}> = [
+  {
+    id: 'audit_first_brief',
+    label: 'Audit your first campaign brief',
+    estimatedTime: '10s',
+    rewardCredits: ACTIVATION_STEP_CREDITS,
+    rewardUsdLabel: '+$1.00 Credit',
+  },
+  {
+    id: 'connect_channel',
+    label: 'Connect a YouTube or theme page',
+    estimatedTime: '15s',
+    rewardCredits: ACTIVATION_STEP_CREDITS,
+    rewardUsdLabel: '+$1.00 Credit',
+  },
+  {
+    id: 'verify_rejection_shield',
+    label: 'Verify a caption in Rejection Shield',
+    estimatedTime: '10s',
+    rewardCredits: ACTIVATION_STEP_CREDITS,
+    rewardUsdLabel: '+$1.00 Credit',
+  },
+  {
+    id: 'generate_hooks_or_srt',
+    label: 'Generate viral hooks or CapCut .SRT',
+    estimatedTime: '15s',
+    rewardCredits: ACTIVATION_STEP_CREDITS,
+    rewardUsdLabel: '+$1.00 Credit',
+  },
+  {
+    id: 'log_first_clip',
+    label: 'Log your first tracked clip',
+    estimatedTime: '10s',
+    rewardCredits: ACTIVATION_STEP_CREDITS,
+    rewardUsdLabel: '+$1.00 Credit',
+  },
+];
+
+const VALID_ACTIVATION_STEP_SET = new Set<ActivationStepId>(
+  ACTIVATION_STEPS_META.map((s) => s.id)
+);
+
+export function normalizeActivationChecklist(
+  raw?: unknown
+): ActivationChecklistState {
+  const input =
+    raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const completedSteps: Partial<Record<ActivationStepId, string>> = {};
+  const awardedSteps: Partial<Record<ActivationStepId, string>> = {};
+
+  if (input.completedSteps && typeof input.completedSteps === 'object') {
+    for (const [k, v] of Object.entries(
+      input.completedSteps as Record<string, unknown>
+    )) {
+      if (
+        VALID_ACTIVATION_STEP_SET.has(k as ActivationStepId) &&
+        typeof v === 'string' &&
+        v.trim()
+      ) {
+        completedSteps[k as ActivationStepId] = v.trim();
+      }
+    }
+  }
+
+  if (input.awardedSteps && typeof input.awardedSteps === 'object') {
+    for (const [k, v] of Object.entries(
+      input.awardedSteps as Record<string, unknown>
+    )) {
+      if (
+        VALID_ACTIVATION_STEP_SET.has(k as ActivationStepId) &&
+        typeof v === 'string' &&
+        v.trim()
+      ) {
+        awardedSteps[k as ActivationStepId] = v.trim();
+        if (!completedSteps[k as ActivationStepId]) {
+          completedSteps[k as ActivationStepId] = v.trim();
+        }
+      }
+    }
+  }
+
+  return {
+    completedSteps,
+    awardedSteps,
+    dismissed: Boolean(input.dismissed),
+    ...(typeof input.updatedAt === 'string' && input.updatedAt.trim()
+      ? { updatedAt: input.updatedAt.trim() }
+      : {}),
+  };
+}
+
+export function buildActivationChecklistSummary(
+  user?: Pick<User, 'activationChecklist'> | null
+): ActivationChecklistSummary {
+  const normalized = normalizeActivationChecklist(user?.activationChecklist);
+  const steps: ActivationStepStatus[] = ACTIVATION_STEPS_META.map((meta) => {
+    const completedAt = normalized.completedSteps[meta.id] || null;
+    return {
+      ...meta,
+      completed: Boolean(completedAt),
+      completedAt,
+    };
+  });
+  const completedCount = steps.filter((s) => s.completed).length;
+  const awardedCount = Math.min(
+    ACTIVATION_STEPS_META.length,
+    Object.keys(normalized.awardedSteps).length
+  );
+  const earnedCredits = awardedCount * ACTIVATION_STEP_CREDITS;
+  const maxCredits = ACTIVATION_STEPS_META.length * ACTIVATION_STEP_CREDITS;
+
+  return {
+    steps,
+    completedCount,
+    totalSteps: ACTIVATION_STEPS_META.length,
+    earnedCredits,
+    maxCredits,
+    earnedUsd: Number((earnedCredits * ACTIVATION_CREDIT_USD_RATE).toFixed(2)),
+    maxUsd: Number((maxCredits * ACTIVATION_CREDIT_USD_RATE).toFixed(2)),
+    dismissed: Boolean(normalized.dismissed),
+  };
+}
+
+export function completeActivationStep(
+  db: ClipfyDatabase,
+  userId: string,
+  stepId: ActivationStepId
+): {
+  awarded: boolean;
+  creditsGranted: number;
+  checklist: ActivationChecklistState;
+  summary: ActivationChecklistSummary;
+} {
+  const user = (db.users || []).find((u) => u.id === userId);
+  if (!user) {
+    const empty = normalizeActivationChecklist(undefined);
+    return {
+      awarded: false,
+      creditsGranted: 0,
+      checklist: empty,
+      summary: buildActivationChecklistSummary({ activationChecklist: empty }),
+    };
+  }
+
+  const meta = ACTIVATION_STEPS_META.find((s) => s.id === stepId);
+  const checklist = normalizeActivationChecklist(user.activationChecklist);
+  const nowIso = new Date().toISOString();
+
+  if (!meta) {
+    user.activationChecklist = checklist;
+    return {
+      awarded: false,
+      creditsGranted: 0,
+      checklist,
+      summary: buildActivationChecklistSummary(user),
+    };
+  }
+
+  let awarded = false;
+  let creditsGranted = 0;
+
+  if (!checklist.completedSteps[stepId]) {
+    checklist.completedSteps[stepId] = nowIso;
+    checklist.updatedAt = nowIso;
+  }
+
+  const totalAwardedSoFar = Object.keys(checklist.awardedSteps).length;
+  if (
+    !checklist.awardedSteps[stepId] &&
+    totalAwardedSoFar < ACTIVATION_STEPS_META.length
+  ) {
+    checklist.awardedSteps[stepId] = nowIso;
+    checklist.updatedAt = nowIso;
+    user.activationChecklist = checklist;
+
+    grantCreditsToWallet(db, {
+      targetUserId: user.id,
+      delta: meta.rewardCredits,
+      reason: `Activation Checklist: ${meta.label} (${meta.rewardUsdLabel})`,
+      resolveTeamPool: true,
+    });
+
+    appendActivity(db, {
+      userId: user.id,
+      type: 'admin_adjustment',
+      title: `Activation Reward: +${meta.rewardCredits} Cr (${meta.rewardUsdLabel})`,
+      detail: `Completed checklist milestone "${meta.label}". Non-cash studio credits added.`,
+      creditsDelta: meta.rewardCredits,
+    });
+
+    awarded = true;
+    creditsGranted = meta.rewardCredits;
+  } else {
+    user.activationChecklist = checklist;
+  }
+
+  return {
+    awarded,
+    creditsGranted,
+    checklist,
+    summary: buildActivationChecklistSummary(user),
+  };
+}
+
+export function reconcileActivationChecklistFromHistory(
+  db: ClipfyDatabase,
+  userId: string
+): boolean {
+  const user = (db.users || []).find((u) => u.id === userId);
+  if (!user) return false;
+
+  const samplePrefix = `camp_${user.id.slice(0, 8)}_`;
+  const userActivities = (db.activities || []).filter((a) => a.userId === user.id);
+  const userClips = (db.publishedClips || []).filter((c) => c.userId === user.id);
+  const nonSampleCampaigns = (db.campaigns || []).filter(
+    (c) => c.userId === user.id && !c.id.startsWith(samplePrefix)
+  );
+
+  let changed = false;
+
+  if (nonSampleCampaigns.length > 0) {
+    const res = completeActivationStep(db, user.id, 'audit_first_brief');
+    if (res.awarded) changed = true;
+  }
+
+  if (
+    (user.connectedYouTubeChannels?.length || 0) > 0 ||
+    (user.socialThemePages?.length || 0) > 0
+  ) {
+    const res = completeActivationStep(db, user.id, 'connect_channel');
+    if (res.awarded) changed = true;
+  }
+
+  if (
+    userActivities.some((a) =>
+      /rejection shield|preflight/i.test(`${a.title} ${a.detail}`)
+    )
+  ) {
+    const res = completeActivationStep(db, user.id, 'verify_rejection_shield');
+    if (res.awarded) changed = true;
+  }
+
+  if (
+    userActivities.some((a) =>
+      /ai hook|capcut|hook studio/i.test(`${a.title} ${a.detail}`)
+    )
+  ) {
+    const res = completeActivationStep(db, user.id, 'generate_hooks_or_srt');
+    if (res.awarded) changed = true;
+  }
+
+  if (userClips.length > 0) {
+    const res = completeActivationStep(db, user.id, 'log_first_clip');
+    if (res.awarded) changed = true;
+  }
+
+  if (!user.activationChecklist) {
+    user.activationChecklist = normalizeActivationChecklist(undefined);
+    changed = true;
+  }
+
+  return changed;
+}
+
 

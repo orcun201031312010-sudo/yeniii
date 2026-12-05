@@ -279,7 +279,8 @@ test('SaaS upgrade end-to-end persistence, RBAC, cache, cooldown, kits, blueprin
       });
       assert.equal(batchBanned.status, 403);
       const creatorSnap = getDbSnapshot().users.find((u) => u.id === userJson.user.id)!;
-      assert.equal(creatorSnap.credits, 25);
+      // 25 starter + 5 (audit_first_brief on cached analyze) + 5 (log_first_clip) = 35; rejected batch spent 0
+      assert.equal(creatorSnap.credits, 35);
 
       // 9. Admin RBAC: Standard Creator cannot adjust credits or promote roles; Admin can promote Moderator
       const forbidCredits = await fetch(
@@ -346,7 +347,7 @@ test('SaaS upgrade end-to-end persistence, RBAC, cache, cooldown, kits, blueprin
       );
       assert.equal(adjRes.status, 200);
       const adjJson = (await adjRes.json()) as { user: { credits: number } };
-      assert.equal(adjJson.user.credits, 50);
+      assert.equal(adjJson.user.credits, 60);
 
       // Touch mutateDb to ensure clean final write
       await mutateDb((db) => {

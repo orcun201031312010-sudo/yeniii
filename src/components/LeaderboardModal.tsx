@@ -1103,6 +1103,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
             clipCount={liveStanding.entry.clipsCount}
             weeklyRank={liveStanding.rank}
             streakDays={user.streakDays ?? 0}
+            referralCode={user.referralCode}
           />
         </div>
       )}

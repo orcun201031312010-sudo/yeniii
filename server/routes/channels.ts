@@ -1,6 +1,12 @@
 import { Router } from 'express';
 import type { SocialThemePage } from '../../shared/types';
-import { appendActivity, getDbSnapshot, mutateDb, toPublicUser } from '../db';
+import {
+  appendActivity,
+  completeActivationStep,
+  getDbSnapshot,
+  mutateDb,
+  toPublicUser,
+} from '../db';
 import { type AuthedRequest, requireAuth } from '../middleware/auth';
 import {
   buildClipperDnaWithGemini,
@@ -98,6 +104,8 @@ channelsRouter.post('/connect-youtube', async (req: AuthedRequest, res) => {
         detail: `Synced ${channel.recentShorts.length} Shorts (${channel.subscriberCount.toLocaleString()} subscribers).`,
         creditsDelta: 0,
       });
+
+      completeActivationStep(db, user.id, 'connect_channel');
 
       return {
         channel,
@@ -226,6 +234,7 @@ channelsRouter.post('/pages', async (req: AuthedRequest, res) => {
       createdAt: new Date().toISOString(),
     };
     user.socialThemePages.unshift(page);
+    completeActivationStep(db, user.id, 'connect_channel');
 
     return {
       page,

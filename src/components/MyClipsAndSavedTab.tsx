@@ -5,24 +5,25 @@ import {
   Bookmark,
   Check,
   CheckSquare,
+  ChevronRight,
+  Coins,
   Columns3,
-  DollarSign,
   Download,
   ExternalLink,
   Eye,
   Film,
-  FolderKanban,
   Loader2,
   Pencil,
   Pin,
   Plus,
+  Receipt,
   RefreshCw,
   Search,
   Square,
   Target,
   Trash2,
+  TrendingUp,
   X,
-  Youtube,
 } from 'lucide-react';
 import type {
   Campaign,
@@ -42,10 +43,8 @@ import { useToast } from './ui/ToastStack';
 import {
   AnimatedNumber,
   InteractiveAreaChart,
-  TiltSpotlightCard,
   type AreaChartPoint,
 } from './MotionPrimitives';
-import { SliceMascot3D } from './BrandMark';
 import { FlexCardModal } from './FlexCardModal';
 import { playCopyTick, playScanComplete } from '../utils/studioSound';
 
@@ -59,13 +58,26 @@ interface MyClipsAndSavedTabProps {
   onSelectCampaign: (campaign: Campaign) => void;
   onCampaignsChanged: (campaigns: Campaign[]) => void;
   onTrackerUpdated?: (payload: TrackerPayload) => void;
+  onOpenCredits?: () => void;
+  onOpenFlexCard?: () => void;
 }
+
+type ChartTimeframe = '7D' | '30D' | '90D' | 'ALL';
+type PlatformFilter = 'all' | 'tiktok' | 'youtube' | 'instagram';
+type StageFilter =
+  | 'all'
+  | 'pipeline'
+  | 'Pending Review'
+  | 'Approved'
+  | 'Paid';
 
 const PIPELINE_STAGES: NormalizedClipPayoutStage[] = [
   'Pending Review',
   'Approved',
   'Paid',
 ];
+
+const TIMEFRAME_OPTIONS: ChartTimeframe[] = ['7D', '30D', '90D', 'ALL'];
 
 function stripCsvEmojis(value: string): string {
   return value
@@ -81,6 +93,42 @@ function csvCell(value: string | number | undefined): string {
   return str;
 }
 
+function computeClipperLevel(params: {
+  totalEarningsUsd: number;
+  clipCount: number;
+  totalViews: number;
+  streakDays: number;
+}): { level: number; progressPercent: number; nextLevelXp: number; xp: number } {
+  const xp = Math.max(
+    0,
+    Math.round(
+      params.totalEarningsUsd * 12 +
+        params.clipCount * 45 +
+        params.totalViews / 400 +
+        params.streakDays * 15
+    )
+  );
+  const thresholds = [0, 200, 500, 1000, 1800, 3000, 5000, 8000, 12500, 18000];
+  let level = 1;
+  for (let i = 1; i < thresholds.length; i++) {
+    if (xp >= thresholds[i]) {
+      level = i + 1;
+    } else {
+      break;
+    }
+  }
+  const currentFloor = thresholds[Math.min(level - 1, thresholds.length - 1)] || 0;
+  const nextCeil =
+    thresholds[Math.min(level, thresholds.length - 1)] || currentFloor + 5000;
+  const span = Math.max(100, nextCeil - currentFloor);
+  const progressPercent =
+    level >= thresholds.length
+      ? 100
+      : Math.max(6, Math.min(100, Math.round(((xp - currentFloor) / span) * 100)));
+
+  return { level, progressPercent, nextLevelXp: nextCeil, xp };
+}
+
 export function MyClipsAndSavedTab({
   campaigns,
   activeCampaign,
@@ -91,15 +139,25 @@ export function MyClipsAndSavedTab({
   onSelectCampaign,
   onCampaignsChanged,
   onTrackerUpdated,
+  onOpenCredits,
+  onOpenFlexCard,
 }: MyClipsAndSavedTabProps) {
   const { pushToast } = useToast();
   const [tracker, setTracker] = useState<TrackerPayload | null>(initialTracker);
   const [loadingTracker, setLoadingTracker] = useState<boolean>(!initialTracker);
-  const [momentumMetric, setMomentumMetric] = useState<'views' | 'earnings'>('views');
+  const [momentumMetric, setMomentumMetric] = useState<'earnings' | 'views'>('earnings');
+  const [timeframe, setTimeframe] = useState<ChartTimeframe>('30D');
   const [syncing, setSyncing] = useState(false);
-  const [syncingYouTube, setSyncingYouTube] = useState(false);
   const [autoImportMatched, setAutoImportMatched] = useState(true);
   const [flexCardOpen, setFlexCardOpen] = useState(false);
+
+  // Activity feed filters
+  const [platformFilter, setPlatformFilter] = useState<PlatformFilter>('all');
+  const [stageFilter, setStageFilter] = useState<StageFilter>('all');
+
+  const logFormRef = useRef<HTMLFormElement>(null);
+  const postUrlInputRef = useRef<HTMLInputElement>(null);
+  const activitySectionRef = useRef<HTMLDivElement>(null);
 
   const onTrackerUpdatedRef = useRef(onTrackerUpdated);
   onTrackerUpdatedRef.current = onTrackerUpdated;
@@ -266,6 +324,22 @@ export function MyClipsAndSavedTab({
     });
   }
 
+  function focusLogClipForm() {
+    logFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    window.setTimeout(() => {
+      postUrlInputRef.current?.focus();
+    }, 180);
+  }
+
+  function applyActivityFilterAndScroll(patch: {
+    platform?: PlatformFilter;
+    stage?: StageFilter;
+  }) {
+    if (patch.platform !== undefined) setPlatformFilter(patch.platform);
+    if (patch.stage !== undefined) setStageFilter(patch.stage);
+    activitySectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
   async function handleAddClip(e: React.FormEvent) {
     e.preventDefault();
     if (!selectedCampaignId || !postUrl.trim()) return;
@@ -350,17 +424,41 @@ export function MyClipsAndSavedTab({
     }
   }
 
-  async function handleSyncMetrics() {
+  async function handleSyncViewsUnified() {
     setSyncing(true);
     try {
-      const payload = await api.syncTrackerClips();
-      setTracker(payload);
-      onTrackerUpdated?.(payload);
-      pushToast({
-        kind: 'success',
-        title: 'Metrics Synced',
-        detail: `Refreshed ${payload.clips.length} tracked clip(s).`,
-      });
+      const hasYtClips = (tracker?.clips || []).some((c) => c.platform === 'youtube');
+      if (hasConnectedYouTube || hasYtClips) {
+        const payload = await api.syncYouTubeClips({
+          autoImportMatched: hasConnectedYouTube && autoImportMatched,
+          campaignId: activeCampaign?.id,
+          refreshChannels: hasConnectedYouTube && autoImportMatched,
+        });
+        setTracker(payload);
+        onTrackerUpdated?.(payload);
+        if (payload.user) {
+          onUserUpdated?.(payload.user);
+        }
+        playScanComplete();
+        pushToast({
+          kind: 'success',
+          title: 'Views Synced',
+          detail: `Updated ${payload.syncedCount} clip(s)${
+            payload.autoImportedCount > 0
+              ? ` and auto-imported ${payload.autoImportedCount} matched Short(s).`
+              : '.'
+          }`,
+        });
+      } else {
+        const payload = await api.syncTrackerClips();
+        setTracker(payload);
+        onTrackerUpdated?.(payload);
+        pushToast({
+          kind: 'success',
+          title: 'Views Synced',
+          detail: `Refreshed ${payload.clips.length} tracked clip(s).`,
+        });
+      }
     } catch (err) {
       pushToast({
         kind: 'error',
@@ -369,40 +467,6 @@ export function MyClipsAndSavedTab({
       });
     } finally {
       setSyncing(false);
-    }
-  }
-
-  async function handleSyncYouTubeViews() {
-    setSyncingYouTube(true);
-    try {
-      const payload = await api.syncYouTubeClips({
-        autoImportMatched: hasConnectedYouTube && autoImportMatched,
-        campaignId: activeCampaign?.id,
-        refreshChannels: hasConnectedYouTube && autoImportMatched,
-      });
-      setTracker(payload);
-      onTrackerUpdated?.(payload);
-      if (payload.user) {
-        onUserUpdated?.(payload.user);
-      }
-      playScanComplete();
-      pushToast({
-        kind: 'success',
-        title: 'YouTube Views Synced',
-        detail: `Updated ${payload.syncedCount} YouTube clip(s)${
-          payload.autoImportedCount > 0
-            ? ` and auto-imported ${payload.autoImportedCount} matched Short(s).`
-            : '.'
-        }`,
-      });
-    } catch (err) {
-      pushToast({
-        kind: 'error',
-        title: 'YouTube Sync Failed',
-        detail: err instanceof Error ? err.message : 'Unable to sync YouTube views.',
-      });
-    } finally {
-      setSyncingYouTube(false);
     }
   }
 
@@ -443,7 +507,7 @@ export function MyClipsAndSavedTab({
   }
 
   function handleExportCsv() {
-    const clips = tracker?.clips || [];
+    const allClips = tracker?.clips || [];
     const header = [
       'Campaign',
       'Platform',
@@ -455,7 +519,7 @@ export function MyClipsAndSavedTab({
       'Estimated Earnings ($)',
       'Created At',
     ];
-    const rows = clips.map((c) =>
+    const rows = allClips.map((c) =>
       [
         csvCell(c.campaignTitle),
         csvCell(c.platform),
@@ -537,97 +601,535 @@ export function MyClipsAndSavedTab({
     [clips, tracker?.monthlyGoalUsd, user?.monthlyGoalUsd]
   );
 
-  const platformBarColors: Record<'tiktok' | 'youtube' | 'instagram', string> = {
-    tiktok: 'bg-indigo-500',
-    youtube: 'bg-rose-500',
-    instagram: 'bg-amber-400',
-  };
+  // 30-day trend calculation
+  const trendStats = useMemo(() => {
+    const now = Date.now();
+    const thirtyDaysAgo = now - 30 * 86_400_000;
+    let recentEarnings = 0;
+    let priorEarnings = 0;
+    for (const c of clips) {
+      const ms = Date.parse(c.createdAt || '');
+      const amt = Math.max(0, Number(c.estimatedEarnings) || 0);
+      if (!Number.isFinite(ms) || ms >= thirtyDaysAgo) {
+        recentEarnings += amt;
+      } else {
+        priorEarnings += amt;
+      }
+    }
+    const pct =
+      priorEarnings > 0
+        ? Math.round((recentEarnings / priorEarnings) * 100)
+        : recentEarnings > 0
+        ? 100
+        : 0;
+    return {
+      recentEarnings: Number(recentEarnings.toFixed(2)),
+      pct,
+    };
+  }, [clips]);
 
-  const platformDotColors: Record<'tiktok' | 'youtube' | 'instagram', string> = {
-    tiktok: 'bg-indigo-400',
-    youtube: 'bg-rose-400',
-    instagram: 'bg-amber-400',
-  };
+  // Clipper Level circular ring calculation
+  const clipperLevel = useMemo(
+    () =>
+      computeClipperLevel({
+        totalEarningsUsd: payoutSummary.totalEstimatedEarnings,
+        clipCount: clips.length,
+        totalViews: totalTrackedViews,
+        streakDays: user?.streakDays || 0,
+      }),
+    [payoutSummary.totalEstimatedEarnings, clips.length, totalTrackedViews, user?.streakDays]
+  );
+
+  // Chart points dynamically binned by timeframe (7D | 30D | 90D | ALL)
+  const chartPoints = useMemo<AreaChartPoint[]>(() => {
+    if (clips.length === 0) return [];
+    const now = Date.now();
+    const earliestClipMs = clips.reduce((minMs, c) => {
+      const ms = Date.parse(c.createdAt || '');
+      return Number.isFinite(ms) ? Math.min(minMs, ms) : minMs;
+    }, now);
+
+    let spanDays = 30;
+    if (timeframe === '7D') spanDays = 7;
+    else if (timeframe === '30D') spanDays = 30;
+    else if (timeframe === '90D') spanDays = 90;
+    else {
+      const diffDays = Math.ceil((now - earliestClipMs) / 86_400_000);
+      spanDays = Math.max(7, Math.min(365, diffDays || 30));
+    }
+
+    const bucketCount = timeframe === '7D' ? 7 : 8;
+    const points: AreaChartPoint[] = [];
+
+    for (let i = 0; i < bucketCount; i++) {
+      const ratio = i / Math.max(1, bucketCount - 1);
+      const bucketEndMs = now - (1 - ratio) * spanDays * 86_400_000;
+      const bucketDate = new Date(bucketEndMs);
+      bucketDate.setHours(23, 59, 59, 999);
+      const cutoffMs = bucketDate.getTime();
+
+      const label = bucketDate.toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+      });
+
+      let cumViews = 0;
+      let cumEarnings = 0;
+      for (const c of clips) {
+        const createdMs = Date.parse(c.createdAt || '');
+        const effectiveMs = Number.isFinite(createdMs) ? createdMs : now;
+        if (effectiveMs <= cutoffMs) {
+          cumViews += Math.max(0, Number(c.views) || 0);
+          cumEarnings += Math.max(0, Number(c.estimatedEarnings) || 0);
+        }
+      }
+
+      points.push({
+        label,
+        value:
+          momentumMetric === 'earnings'
+            ? Number(cumEarnings.toFixed(2))
+            : cumViews,
+        secondaryLabel:
+          momentumMetric === 'earnings'
+            ? `${Math.round(cumViews).toLocaleString('en-US')} tracked views`
+            : `$${cumEarnings.toLocaleString('en-US', {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+              })} est. payout`,
+      });
+    }
+    return points;
+  }, [clips, momentumMetric, timeframe]);
+
+  // Filtered Activity Feed
+  const filteredClips = useMemo(() => {
+    return clips.filter((clip) => {
+      if (platformFilter !== 'all' && clip.platform !== platformFilter) {
+        return false;
+      }
+      const normalizedStage = normalizeClipPayoutStage(clip.status);
+      if (stageFilter === 'pipeline') {
+        if (normalizedStage === 'Paid') return false;
+      } else if (stageFilter !== 'all' && normalizedStage !== stageFilter) {
+        return false;
+      }
+      return true;
+    });
+  }, [clips, platformFilter, stageFilter]);
+
+  const userCredits = user?.credits ?? 0;
+  const creditsUsdValue = (userCredits * 0.2).toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+
+  const levelRingSize = 52;
+  const levelRingStroke = 3.5;
+  const levelRingRadius = (levelRingSize - levelRingStroke) / 2;
+  const levelRingCircumference = 2 * Math.PI * levelRingRadius;
+  const levelRingOffset =
+    levelRingCircumference * (1 - clipperLevel.progressPercent / 100);
+
+  const hasActiveFilters = platformFilter !== 'all' || stageFilter !== 'all';
 
   return (
     <div className="space-y-6">
-      {/* Portfolio KPIs & Financial Cockpit */}
+      {/* 1. Whop-Style Hero Balance & Circular Clipper Level Header */}
       <section className="rounded-xl studio-card p-5 sm:p-6 space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <FolderKanban className="w-4 h-4 text-indigo-400 shrink-0" strokeWidth={1.75} />
-              <h2 className="text-base sm:text-lg font-semibold text-zinc-100 tracking-tight">
-                My Clips &amp; Payout Pipeline
-              </h2>
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="text-xs font-medium text-zinc-400">
+              Tracked Portfolio Earnings
             </div>
-            <p className="text-xs sm:text-sm text-zinc-400">
-              Track live views, approval pipeline status, monthly payout targets, and platform earnings across every clip.
-            </p>
+            <div className="text-4xl sm:text-5xl font-semibold tracking-tight font-mono-num tabular-nums text-zinc-50">
+              <AnimatedNumber
+                value={Number(payoutSummary.totalEstimatedEarnings)}
+                prefix="$"
+                minimumFractionDigits={2}
+                maximumFractionDigits={2}
+              />
+            </div>
+            <div className="inline-flex items-center gap-1.5 text-xs font-mono-num text-emerald-400 pt-0.5">
+              <TrendingUp className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
+              <span>
+                +$
+                {trendStats.recentEarnings.toLocaleString('en-US', {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                })}{' '}
+                ({trendStats.pct}%) vs past 30 days
+              </span>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          {/* Circular-Ring Clipper Level Badge */}
+          <div className="flex items-center gap-3 self-start rounded-xl bg-[#09090B] border border-zinc-800/90 px-3.5 py-2.5 shrink-0">
+            <div
+              className="relative inline-flex items-center justify-center shrink-0"
+              style={{ width: levelRingSize, height: levelRingSize }}
+            >
+              <svg
+                width={levelRingSize}
+                height={levelRingSize}
+                viewBox={`0 0 ${levelRingSize} ${levelRingSize}`}
+                className="-rotate-90"
+                aria-hidden="true"
+              >
+                <circle
+                  cx={levelRingSize / 2}
+                  cy={levelRingSize / 2}
+                  r={levelRingRadius}
+                  fill="none"
+                  stroke="rgba(255, 255, 255, 0.08)"
+                  strokeWidth={levelRingStroke}
+                />
+                <circle
+                  cx={levelRingSize / 2}
+                  cy={levelRingSize / 2}
+                  r={levelRingRadius}
+                  fill="none"
+                  stroke="#10B981"
+                  strokeWidth={levelRingStroke}
+                  strokeLinecap="round"
+                  strokeDasharray={levelRingCircumference}
+                  strokeDashoffset={levelRingOffset}
+                />
+              </svg>
+              <span className="absolute inset-0 flex items-center justify-center text-xs font-mono-num font-bold text-emerald-400">
+                L{clipperLevel.level}
+              </span>
+            </div>
+            <div className="space-y-0.5">
+              <div className="text-xs font-semibold text-zinc-100">
+                Level {clipperLevel.level} Clipper
+              </div>
+              <div className="text-[11px] font-mono-num text-zinc-400">
+                {clipperLevel.progressPercent}% to Level {clipperLevel.level + 1}
+              </div>
+              <div className="text-[10px] font-mono-num text-zinc-500">
+                {clips.length} clips &middot; {totalTrackedViews.toLocaleString('en-US')} views
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* 2. 4 Full-Width Horizontal Dark Action Pills */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          <button
+            type="button"
+            onClick={focusLogClipForm}
+            className="w-full py-2.5 px-3 rounded-xl bg-[#141417] hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-zinc-100 inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+          >
+            <Plus className="w-3.5 h-3.5 text-emerald-400 shrink-0" strokeWidth={2} />
+            <span>Log Clip</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleSyncViewsUnified}
+            disabled={syncing || (clips.length === 0 && !hasConnectedYouTube)}
+            className="w-full py-2.5 px-3 rounded-xl bg-[#141417] hover:bg-zinc-800 border border-zinc-800 disabled:opacity-50 text-xs font-medium text-zinc-100 inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+          >
+            <RefreshCw
+              className={`w-3.5 h-3.5 text-indigo-400 shrink-0 ${
+                syncing ? 'animate-spin' : ''
+              }`}
+              strokeWidth={1.75}
+            />
+            <span>{syncing ? 'Syncing...' : 'Sync Views'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            disabled={clips.length === 0}
+            className="w-full py-2.5 px-3 rounded-xl bg-[#141417] hover:bg-zinc-800 border border-zinc-800 disabled:opacity-50 text-xs font-medium text-zinc-100 inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+          >
+            <Download className="w-3.5 h-3.5 text-emerald-400 shrink-0" strokeWidth={1.75} />
+            <span>Export CSV</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (onOpenFlexCard) onOpenFlexCard();
+              else setFlexCardOpen(true);
+            }}
+            className="w-full py-2.5 px-3 rounded-xl bg-[#141417] hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-zinc-100 inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+          >
+            <Award className="w-3.5 h-3.5 text-emerald-400 shrink-0" strokeWidth={1.75} />
+            <span>Share Flex Card</span>
+          </button>
+        </div>
+
+        {/* 3. Interactive Portfolio Chart with Timeframe Pills (7D | 30D | 90D | ALL) */}
+        <div className="rounded-xl bg-[#09090B] border border-zinc-800/80 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="space-y-0.5">
+              <h3 className="text-xs sm:text-sm font-semibold text-zinc-100">
+                Portfolio Performance Curve
+              </h3>
+              <p className="text-[11px] text-zinc-500">
+                Cumulative {momentumMetric === 'earnings' ? 'estimated payout' : 'tracked views'} over selected timeframe
+              </p>
+            </div>
+
+            <div
+              role="tablist"
+              aria-label="Momentum metric"
+              className="inline-flex rounded-lg bg-[#111113] border border-zinc-800 p-0.5 gap-0.5"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={momentumMetric === 'earnings'}
+                onClick={() => setMomentumMetric('earnings')}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-medium cursor-pointer transition-colors ${
+                  momentumMetric === 'earnings'
+                    ? 'bg-zinc-100 text-zinc-950'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                Earnings
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={momentumMetric === 'views'}
+                onClick={() => setMomentumMetric('views')}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-medium cursor-pointer transition-colors ${
+                  momentumMetric === 'views'
+                    ? 'bg-zinc-100 text-zinc-950'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                Views
+              </button>
+            </div>
+          </div>
+
+          <InteractiveAreaChart
+            data={chartPoints}
+            tone={momentumMetric === 'earnings' ? 'emerald' : 'cyan'}
+            valueFormat={momentumMetric === 'earnings' ? 'currency' : 'compact'}
+            valueSuffix={momentumMetric === 'earnings' ? '' : ' views'}
+            height={165}
+            emptyLabel="Log your first clip below to chart portfolio view and payout momentum."
+          />
+
+          {/* Timeframe Selector Pills right below the chart */}
+          <div className="pt-1 flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/70">
+            <div
+              role="group"
+              aria-label="Chart timeframe"
+              className="inline-flex items-center gap-1 pt-1"
+            >
+              {TIMEFRAME_OPTIONS.map((tf) => {
+                const active = timeframe === tf;
+                return (
+                  <button
+                    key={tf}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setTimeframe(tf)}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-mono-num font-medium cursor-pointer transition-colors ${
+                      active
+                        ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                        : 'bg-[#141417] text-zinc-400 hover:text-zinc-200 border border-zinc-800'
+                    }`}
+                  >
+                    {tf}
+                  </button>
+                );
+              })}
+            </div>
+
             {hasConnectedYouTube && (
-              <label className="inline-flex items-center gap-1.5 px-2.5 h-9 rounded-lg bg-[#09090B] border border-zinc-800 text-[11px] font-medium text-zinc-300 cursor-pointer select-none">
+              <label className="inline-flex items-center gap-1.5 text-[11px] text-zinc-400 cursor-pointer select-none pt-1">
                 <input
                   type="checkbox"
                   checked={autoImportMatched}
                   onChange={(e) => setAutoImportMatched(e.target.checked)}
-                  className="accent-indigo-500 rounded"
+                  className="accent-emerald-500 rounded"
                 />
-                <span>Auto-import matched Shorts</span>
+                <span>Auto-import matched Shorts during Sync</span>
               </label>
             )}
-            <button
-              type="button"
-              onClick={handleSyncYouTubeViews}
-              disabled={syncingYouTube || (clips.length === 0 && !hasConnectedYouTube)}
-              className="h-9 px-3.5 rounded-lg bg-[#18181B] border border-zinc-700 hover:border-zinc-500 disabled:opacity-50 text-xs font-medium text-zinc-100 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
-            >
-              <Youtube className={`w-3.5 h-3.5 text-rose-400 ${syncingYouTube ? 'animate-pulse' : ''}`} strokeWidth={1.75} />
-              <span>{syncingYouTube ? 'Syncing YouTube...' : 'Sync YouTube Views'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleSyncMetrics}
-              disabled={syncing || clips.length === 0}
-              className="h-9 px-3.5 rounded-lg bg-[#18181B] border border-zinc-800 hover:border-zinc-700 disabled:opacity-50 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 text-zinc-400 ${syncing ? 'animate-spin' : ''}`} strokeWidth={1.75} />
-              <span>Sync All</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleExportCsv}
-              disabled={clips.length === 0}
-              className="h-9 px-3.5 rounded-lg bg-[#18181B] border border-zinc-800 hover:border-zinc-700 disabled:opacity-50 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
-            >
-              <Download className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} />
-              <span>Export CSV</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setFlexCardOpen(true)}
-              className="h-9 px-3.5 rounded-lg bg-[#18181B] border border-emerald-500/30 hover:border-emerald-400/60 text-xs font-medium text-emerald-300 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
-            >
-              <Award className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} />
-              <span>Share Flex Card</span>
-            </button>
           </div>
         </div>
 
-        {/* Editable Monthly Income Goal Card */}
-        <div
-          aria-label="Monthly Income Goal Tracker"
-          className="rounded-xl bg-[#09090B] border border-zinc-800/80 p-4 sm:p-5 space-y-4"
-        >
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-            <div className="space-y-1.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <Target className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
-                <span className="text-xs font-medium text-zinc-400">
-                  Monthly Income Goal
-                </span>
+        {/* 4. Itemized Balances & Studio Ledger + Monthly Goal Grid */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <div className="lg:col-span-7 rounded-xl bg-[#09090B] border border-zinc-800/80 overflow-hidden">
+            <div className="px-4 py-3 border-b border-zinc-800/80 flex items-center justify-between">
+              <h3 className="text-xs sm:text-sm font-semibold text-zinc-100">
+                Balances &amp; Studio Ledger
+              </h3>
+              <span className="text-[11px] font-mono-num text-zinc-500">
+                Click row to filter
+              </span>
+            </div>
+
+            <div className="divide-y divide-zinc-800/70">
+              {/* Row 1: Verified Paid Payouts */}
+              <button
+                type="button"
+                onClick={() =>
+                  applyActivityFilterAndScroll({ platform: 'all', stage: 'Paid' })
+                }
+                className="w-full px-4 py-3 flex items-center justify-between gap-3 hover:bg-[#141417] transition-colors cursor-pointer text-left"
+              >
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-zinc-100">
+                    Verified Paid Payouts
+                  </div>
+                  <div className="text-[11px] text-zinc-500">
+                    Clips marked Paid across tracked campaigns
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="font-mono-num text-sm font-semibold text-emerald-400 tabular-nums">
+                    $
+                    {Number(payoutSummary.verifiedPaidTotal).toLocaleString('en-US', {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-zinc-500" strokeWidth={1.75} />
+                </div>
+              </button>
+
+              {/* Row 2: Approved & Pending Pipeline */}
+              <button
+                type="button"
+                onClick={() =>
+                  applyActivityFilterAndScroll({ platform: 'all', stage: 'pipeline' })
+                }
+                className="w-full px-4 py-3 flex items-center justify-between gap-3 hover:bg-[#141417] transition-colors cursor-pointer text-left"
+              >
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-zinc-100">
+                    Approved &amp; Pending Pipeline
+                  </div>
+                  <div className="text-[11px] font-mono-num text-zinc-500">
+                    Approved $
+                    {Number(payoutSummary.approvedTotal).toLocaleString('en-US', {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}{' '}
+                    &middot; Pending $
+                    {Number(payoutSummary.pendingReviewTotal).toLocaleString('en-US', {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="font-mono-num text-sm font-semibold text-zinc-100 tabular-nums">
+                    $
+                    {Number(payoutSummary.approvedPendingTotal).toLocaleString('en-US', {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}
+                  </span>
+                  <ChevronRight className="w-4 h-4 text-zinc-500" strokeWidth={1.75} />
+                </div>
+              </button>
+
+              {/* Row 3..5: Itemized Platform Earnings */}
+              {payoutSummary.platformBreakdown.map((item) => {
+                const label =
+                  item.platform === 'youtube'
+                    ? 'YouTube Shorts Earnings'
+                    : item.platform === 'instagram'
+                    ? 'Instagram Reels Earnings'
+                    : 'TikTok Earnings';
+                const dotColor =
+                  item.platform === 'youtube'
+                    ? 'bg-rose-400'
+                    : item.platform === 'instagram'
+                    ? 'bg-amber-400'
+                    : 'bg-indigo-400';
+                return (
+                  <button
+                    key={item.platform}
+                    type="button"
+                    onClick={() =>
+                      applyActivityFilterAndScroll({
+                        platform: item.platform,
+                        stage: 'all',
+                      })
+                    }
+                    className="w-full px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-[#141417] transition-colors cursor-pointer text-left"
+                  >
+                    <div className="inline-flex items-center gap-2 min-w-0">
+                      <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotColor}`} />
+                      <span className="text-xs font-medium text-zinc-200 truncate">
+                        {label}
+                      </span>
+                      <span className="text-[11px] font-mono-num text-zinc-500">
+                        ({item.sharePercent}%)
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="font-mono-num text-xs font-semibold text-zinc-200 tabular-nums">
+                        $
+                        {Number(item.earnings).toLocaleString('en-US', {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
+                        })}
+                      </span>
+                      <ChevronRight className="w-4 h-4 text-zinc-500" strokeWidth={1.75} />
+                    </div>
+                  </button>
+                );
+              })}
+
+              {/* Row 6: Studio Credits Balance (Non-cash platform credits) */}
+              <button
+                type="button"
+                onClick={() => onOpenCredits?.()}
+                className="w-full px-4 py-3 flex items-center justify-between gap-3 hover:bg-[#141417] transition-colors cursor-pointer text-left"
+              >
+                <div className="min-w-0">
+                  <div className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-100">
+                    <Coins className="w-3.5 h-3.5 text-emerald-400 shrink-0" strokeWidth={1.75} />
+                    <span>Studio Credits Balance</span>
+                  </div>
+                  <div className="text-[11px] text-zinc-500">
+                    Non-cash platform credits for live campaign audits &amp; AI hooks
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <div className="text-right font-mono-num tabular-nums">
+                    <span className="text-xs font-semibold text-emerald-400 block">
+                      ${creditsUsdValue} value
+                    </span>
+                    <span className="text-[11px] text-zinc-400">
+                      {userCredits.toLocaleString('en-US')} Cr
+                    </span>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-zinc-500" strokeWidth={1.75} />
+                </div>
+              </button>
+            </div>
+          </div>
+
+          {/* Monthly Income Goal Card */}
+          <div
+            aria-label="Monthly Income Goal Tracker"
+            className="lg:col-span-5 rounded-xl bg-[#09090B] border border-zinc-800/80 p-4 sm:p-5 flex flex-col justify-between gap-4"
+          >
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-2">
+                  <Target className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
+                  <span className="text-xs sm:text-sm font-semibold text-zinc-100">
+                    Monthly Income Goal
+                  </span>
+                </div>
+
                 {!editingGoal ? (
                   <button
                     type="button"
@@ -635,7 +1137,7 @@ export function MyClipsAndSavedTab({
                       setGoalDraft(String(payoutSummary.monthlyGoalUsd));
                       setEditingGoal(true);
                     }}
-                    className="h-6 px-2 rounded-md bg-[#18181B] border border-zinc-800 hover:border-zinc-600 text-[11px] font-medium text-zinc-300 inline-flex items-center gap-1 cursor-pointer transition-colors"
+                    className="h-7 px-2.5 rounded-md bg-[#141417] border border-zinc-800 hover:border-zinc-600 text-[11px] font-medium text-zinc-300 inline-flex items-center gap-1 cursor-pointer transition-colors"
                   >
                     <Pencil className="w-3 h-3 text-zinc-400" strokeWidth={1.75} />
                     <span>Edit Goal</span>
@@ -671,7 +1173,7 @@ export function MyClipsAndSavedTab({
                     <button
                       type="button"
                       onClick={() => setEditingGoal(false)}
-                      className="h-7 px-2 rounded-md bg-[#18181B] border border-zinc-800 text-[11px] text-zinc-400 hover:text-zinc-200 cursor-pointer"
+                      className="h-7 px-2 rounded-md bg-[#141417] border border-zinc-800 text-[11px] text-zinc-400 hover:text-zinc-200 cursor-pointer"
                     >
                       Cancel
                     </button>
@@ -679,323 +1181,53 @@ export function MyClipsAndSavedTab({
                 )}
               </div>
 
-              <div className="flex flex-wrap items-baseline gap-2.5">
-                <span className="text-2xl sm:text-3xl font-semibold tabular-nums font-mono-num text-emerald-400">
-                  $
-                  {Number(payoutSummary.verifiedPaidTotal).toLocaleString('en-US', {
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2,
-                  })}
-                </span>
-                <span className="text-xs tabular-nums font-mono-num text-zinc-400">
-                  paid of ${Number(payoutSummary.monthlyGoalUsd).toLocaleString('en-US')} target ({payoutSummary.progressPercent}%)
-                </span>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 shrink-0">
-              <div className="rounded-lg bg-[#111113] border border-emerald-500/20 px-3.5 py-2.5 space-y-0.5">
-                <div className="text-[11px] font-medium text-emerald-400">
-                  Verified Paid
-                </div>
-                <div className="text-base font-semibold tabular-nums font-mono-num text-zinc-100">
+              <div className="space-y-1">
+                <div className="text-2xl font-semibold tabular-nums font-mono-num text-emerald-400">
                   $
                   {Number(payoutSummary.verifiedPaidTotal).toLocaleString('en-US', {
                     minimumFractionDigits: 2,
                     maximumFractionDigits: 2,
                   })}
                 </div>
-              </div>
-
-              <div className="rounded-lg bg-[#111113] border border-indigo-500/20 px-3.5 py-2.5 space-y-0.5">
-                <div className="text-[11px] font-medium text-indigo-300">
-                  Approved / Pending
-                </div>
-                <div className="text-base font-semibold tabular-nums font-mono-num text-zinc-100">
-                  $
-                  {Number(payoutSummary.approvedPendingTotal).toLocaleString('en-US', {
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2,
-                  })}
+                <div className="text-xs font-mono-num text-zinc-400">
+                  paid of ${Number(payoutSummary.monthlyGoalUsd).toLocaleString('en-US')} monthly target ({payoutSummary.progressPercent}%)
                 </div>
               </div>
 
-              <div className="col-span-2 sm:col-span-1 rounded-lg bg-[#111113] border border-zinc-800/80 px-3.5 py-2.5 space-y-0.5">
-                <div className="text-[11px] font-medium text-zinc-400">
-                  Total Pipeline
-                </div>
-                <div className="text-base font-semibold tabular-nums font-mono-num text-zinc-100">
-                  $
-                  {Number(payoutSummary.totalEstimatedEarnings).toLocaleString('en-US', {
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2,
-                  })}
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Goal Progress Bar */}
-          <div className="space-y-1.5">
-            <div className="relative w-full h-2 rounded-full bg-zinc-900 border border-zinc-800 overflow-hidden">
-              {payoutSummary.pipelineProgressPercent > payoutSummary.progressPercent && (
-                <div
-                  style={{ width: `${payoutSummary.pipelineProgressPercent}%` }}
-                  className="absolute inset-y-0 left-0 bg-indigo-500/35 transition-all duration-500"
-                />
-              )}
-              <div
-                style={{ width: `${payoutSummary.progressPercent}%` }}
-                className="relative h-full rounded-full bg-emerald-500 transition-all duration-500"
-              />
-            </div>
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] tabular-nums font-mono-num text-zinc-500">
-              <span>
-                Approved: ${Number(payoutSummary.approvedTotal).toLocaleString('en-US', {
-                  minimumFractionDigits: 2,
-                  maximumFractionDigits: 2,
-                })} &middot; Pending Review: ${Number(payoutSummary.pendingReviewTotal).toLocaleString('en-US', {
-                  minimumFractionDigits: 2,
-                  maximumFractionDigits: 2,
-                })}
-              </span>
-              <span>
-                Pipeline Pace: {payoutSummary.pipelineProgressPercent}% of ${Number(payoutSummary.monthlyGoalUsd).toLocaleString('en-US')} goal
-              </span>
-            </div>
-          </div>
-        </div>
-
-        {/* Portfolio KPIs */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-          <TiltSpotlightCard
-            tone="neutral"
-            className="rounded-lg bg-[#09090B] border border-zinc-800/80 p-4"
-          >
-            <div className="space-y-1">
-              <div className="flex items-center gap-1.5 text-xs font-medium text-zinc-400">
-                <Film className="w-3.5 h-3.5 text-zinc-500" strokeWidth={1.75} />
-                <span>Logged Clips</span>
-              </div>
-              <div className="text-2xl font-semibold font-mono-num text-zinc-100">
-                <AnimatedNumber value={clips.length} />
-              </div>
-            </div>
-          </TiltSpotlightCard>
-
-          <TiltSpotlightCard
-            tone="indigo"
-            className="rounded-lg bg-[#09090B] border border-zinc-800/80 p-4"
-          >
-            <div className="space-y-1">
-              <div className="flex items-center gap-1.5 text-xs font-medium text-zinc-400">
-                <Eye className="w-3.5 h-3.5 text-indigo-400" strokeWidth={1.75} />
-                <span>Tracked Views</span>
-              </div>
-              <div className="text-2xl font-semibold font-mono-num text-zinc-100">
-                <AnimatedNumber value={Number(totalTrackedViews)} />
-              </div>
-            </div>
-          </TiltSpotlightCard>
-
-          <TiltSpotlightCard
-            tone="emerald"
-            className="rounded-lg bg-[#09090B] border border-zinc-800/80 p-4"
-          >
-            <div className="space-y-1">
-              <div className="flex items-center gap-1.5 text-xs font-medium text-zinc-400">
-                <DollarSign className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} />
-                <span>Estimated Earnings</span>
-              </div>
-              <div className="text-2xl font-semibold font-mono-num text-emerald-400">
-                <AnimatedNumber
-                  value={Number(payoutSummary.totalEstimatedEarnings)}
-                  prefix="$"
-                  minimumFractionDigits={2}
-                  maximumFractionDigits={2}
-                />
-              </div>
-            </div>
-          </TiltSpotlightCard>
-        </div>
-
-        {/* Earnings & View Momentum Chart + Animated Platform Earnings Split */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
-          <div className="lg:col-span-7 rounded-lg bg-[#09090B] border border-zinc-800/80 p-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="space-y-0.5">
-                <h3 className="text-xs sm:text-sm font-semibold text-zinc-100">
-                  Earnings &amp; View Momentum
-                </h3>
-                <p className="text-[11px] text-zinc-500">
-                  7-day cumulative portfolio curve across tracked clips
-                </p>
-              </div>
-
-              <div
-                role="tablist"
-                aria-label="Momentum metric"
-                className="inline-flex rounded-lg bg-[#111113] border border-zinc-800 p-0.5 gap-0.5"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={momentumMetric === 'views'}
-                  onClick={() => setMomentumMetric('views')}
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-medium cursor-pointer transition-colors ${
-                    momentumMetric === 'views'
-                      ? 'bg-zinc-100 text-zinc-950'
-                      : 'text-zinc-400 hover:text-zinc-200'
-                  }`}
-                >
-                  Views
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={momentumMetric === 'earnings'}
-                  onClick={() => setMomentumMetric('earnings')}
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-medium cursor-pointer transition-colors ${
-                    momentumMetric === 'earnings'
-                      ? 'bg-zinc-100 text-zinc-950'
-                      : 'text-zinc-400 hover:text-zinc-200'
-                  }`}
-                >
-                  Earnings
-                </button>
-              </div>
-            </div>
-
-            {(() => {
-              const now = Date.now();
-              const points: AreaChartPoint[] = [];
-              for (let i = 0; i < 7; i++) {
-                const daysAgo = 6 - i;
-                const dayEnd = new Date(now - daysAgo * 86_400_000);
-                dayEnd.setHours(23, 59, 59, 999);
-                const dayEndMs = dayEnd.getTime();
-                const dayLabel = dayEnd.toLocaleDateString('en-US', {
-                  month: 'short',
-                  day: 'numeric',
-                });
-
-                let cumViews = 0;
-                let cumEarnings = 0;
-                for (const c of clips) {
-                  const createdMs = Date.parse(c.createdAt || '');
-                  const effectiveMs = Number.isFinite(createdMs) ? createdMs : now;
-                  if (effectiveMs <= dayEndMs) {
-                    cumViews += Math.max(0, Number(c.views) || 0);
-                    cumEarnings += Math.max(0, Number(c.estimatedEarnings) || 0);
-                  }
-                }
-
-                points.push({
-                  label: dayLabel,
-                  value:
-                    momentumMetric === 'earnings'
-                      ? Number(cumEarnings.toFixed(2))
-                      : cumViews,
-                  secondaryLabel:
-                    momentumMetric === 'earnings'
-                      ? `${Math.round(cumViews).toLocaleString('en-US')} tracked views`
-                      : `$${cumEarnings.toLocaleString('en-US', {
-                          minimumFractionDigits: 2,
-                          maximumFractionDigits: 2,
-                        })} est. payout`,
-                });
-              }
-
-              return (
-                <InteractiveAreaChart
-                  data={clips.length > 0 ? points : []}
-                  tone={momentumMetric === 'earnings' ? 'emerald' : 'cyan'}
-                  valueFormat={momentumMetric === 'earnings' ? 'currency' : 'compact'}
-                  valueSuffix={momentumMetric === 'earnings' ? '' : ' views'}
-                  height={145}
-                  emptyLabel="Log your first clip below to chart 7-day view and earnings momentum."
-                />
-              );
-            })()}
-          </div>
-
-          <TiltSpotlightCard
-            tone="emerald"
-            className="lg:col-span-5 rounded-lg bg-[#09090B] border border-zinc-800/80 p-4"
-          >
-            <div className="h-full flex flex-col justify-between gap-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-zinc-100">
-                  <DollarSign className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} />
-                  <span>Platform Earnings Split</span>
-                </div>
-                <span className="text-xs font-mono-num font-semibold text-emerald-400">
-                  <AnimatedNumber
-                    value={Number(payoutSummary.totalEstimatedEarnings)}
-                    prefix="$"
-                    minimumFractionDigits={2}
-                    maximumFractionDigits={2}
+              <div className="relative w-full h-2 rounded-full bg-zinc-900 border border-zinc-800 overflow-hidden">
+                {payoutSummary.pipelineProgressPercent > payoutSummary.progressPercent && (
+                  <div
+                    style={{ width: `${payoutSummary.pipelineProgressPercent}%` }}
+                    className="absolute inset-y-0 left-0 bg-indigo-500/35 transition-all duration-500"
                   />
-                </span>
-              </div>
-
-              <div className="w-full h-2 rounded-full bg-zinc-900 overflow-hidden flex">
-                {payoutSummary.totalEstimatedEarnings > 0 ? (
-                  payoutSummary.platformBreakdown.map((item) =>
-                    item.sharePercent > 0 ? (
-                      <div
-                        key={item.platform}
-                        style={{ width: `${item.sharePercent}%` }}
-                        title={`${item.label}: $${Number(item.earnings).toLocaleString('en-US', {
-                          minimumFractionDigits: 2,
-                          maximumFractionDigits: 2,
-                        })} (${item.sharePercent}%)`}
-                        className={`h-full ${platformBarColors[item.platform]} animate-bar-grow`}
-                      />
-                    ) : null
-                  )
-                ) : (
-                  <div className="w-full h-full bg-zinc-800/70" />
                 )}
-              </div>
-
-              <div className="space-y-2.5">
-                {payoutSummary.platformBreakdown.map((item) => {
-                  const shortName =
-                    item.platform === 'youtube'
-                      ? 'YouTube Shorts'
-                      : item.platform === 'instagram'
-                      ? 'Instagram Reels'
-                      : 'TikTok';
-                  return (
-                    <div key={item.platform} className="space-y-1">
-                      <div className="flex items-center justify-between gap-2 text-[11px] font-mono-num">
-                        <span className="inline-flex items-center gap-1.5 text-zinc-300 font-sans font-medium">
-                          <span className={`w-1.5 h-1.5 rounded-full ${platformDotColors[item.platform]}`} />
-                          <span>{shortName}</span>
-                        </span>
-                        <span className="text-zinc-200">
-                          <AnimatedNumber
-                            value={Number(item.earnings)}
-                            prefix="$"
-                            minimumFractionDigits={2}
-                            maximumFractionDigits={2}
-                          />
-                          <span className="text-zinc-500 ml-1.5">({item.sharePercent}%)</span>
-                        </span>
-                      </div>
-                      <div className="w-full h-1.5 rounded-full bg-zinc-900 overflow-hidden">
-                        <div
-                          style={{ width: `${Math.max(item.sharePercent > 0 ? 4 : 0, item.sharePercent)}%` }}
-                          className={`h-full rounded-full ${platformBarColors[item.platform]} animate-bar-grow`}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
+                <div
+                  style={{ width: `${payoutSummary.progressPercent}%` }}
+                  className="relative h-full rounded-full bg-emerald-500 transition-all duration-500"
+                />
               </div>
             </div>
-          </TiltSpotlightCard>
+
+            <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-zinc-800/70">
+              <div className="rounded-lg bg-[#111113] border border-zinc-800/80 px-3 py-2">
+                <div className="text-[10px] font-medium text-zinc-400">
+                  Logged Clips
+                </div>
+                <div className="text-base font-semibold font-mono-num text-zinc-100 mt-0.5">
+                  <AnimatedNumber value={clips.length} />
+                </div>
+              </div>
+              <div className="rounded-lg bg-[#111113] border border-zinc-800/80 px-3 py-2">
+                <div className="text-[10px] font-medium text-zinc-400 flex items-center gap-1">
+                  <Eye className="w-3 h-3 text-indigo-400" strokeWidth={1.75} />
+                  <span>Tracked Views</span>
+                </div>
+                <div className="text-base font-semibold font-mono-num text-zinc-100 mt-0.5">
+                  <AnimatedNumber value={Number(totalTrackedViews)} />
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
 
         {tracker?.hasLowBudgetWarning && (
@@ -1007,10 +1239,11 @@ export function MyClipsAndSavedTab({
           </div>
         )}
 
-        {/* Log New Clip Form */}
+        {/* 5. Log New Clip Form */}
         <form
+          ref={logFormRef}
           onSubmit={handleAddClip}
-          className="rounded-lg bg-[#09090B] border border-zinc-800/80 p-4 grid grid-cols-1 md:grid-cols-12 gap-3 items-end"
+          className="rounded-xl bg-[#09090B] border border-zinc-800/80 p-4 grid grid-cols-1 md:grid-cols-12 gap-3 items-end"
         >
           <div className="md:col-span-3 space-y-1">
             <label
@@ -1046,6 +1279,7 @@ export function MyClipsAndSavedTab({
               Published Clip URL
             </label>
             <input
+              ref={postUrlInputRef}
               id="clip-post-url"
               type="url"
               required
@@ -1111,159 +1345,247 @@ export function MyClipsAndSavedTab({
           </div>
         </form>
 
-        {/* Tracked Clips List */}
-        {loadingTracker ? (
-          <div className="py-10 flex items-center justify-center gap-2 text-xs text-zinc-400">
-            <Loader2 className="w-4 h-4 animate-spin text-zinc-400" strokeWidth={1.75} />
-            <span>Loading tracked clips...</span>
-          </div>
-        ) : clips.length === 0 ? (
-          <div className="rounded-lg bg-[#09090B] border border-zinc-800/80 p-8 text-center space-y-3">
-            <div className="flex justify-center">
-              <SliceMascot3D size="md" mood="idle" />
+        {/* 6. Clean Activity Clip Feed + Filter Dropdown Pills + Geometric Empty State */}
+        <div ref={activitySectionRef} className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <h3 className="text-sm font-semibold text-zinc-100 tracking-tight">
+                Activity
+              </h3>
+              <span className="px-2 py-0.5 rounded-md bg-zinc-900 border border-zinc-800 font-mono-num text-[11px] text-zinc-400 tabular-nums">
+                {filteredClips.length}
+              </span>
             </div>
-            <p className="text-xs sm:text-sm text-zinc-400 max-w-md mx-auto leading-relaxed">
-              No published clips logged yet. Paste a TikTok, YouTube Shorts, or Instagram Reels link above to start tracking earnings.
-            </p>
-          </div>
-        ) : (
-          <div className="divide-y divide-zinc-800/70 rounded-lg bg-[#09090B] border border-zinc-800/80 overflow-hidden">
-            {clips.map((clip) => {
-              const viewsVal =
-                viewDrafts[clip.id] !== undefined
-                  ? viewDrafts[clip.id]
-                  : String(clip.views || 0);
-              const isBusy = busyClipId === clip.id;
-              return (
-                <div
-                  key={clip.id}
-                  className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 hover:bg-[#151518] transition-colors"
+
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="Filter clips by platform"
+                value={platformFilter}
+                onChange={(e) => setPlatformFilter(e.target.value as PlatformFilter)}
+                className="h-8 px-2.5 rounded-lg bg-[#141417] border border-zinc-800 text-xs text-zinc-200 focus:border-zinc-600 focus:outline-none cursor-pointer"
+              >
+                <option value="all">Platform: All</option>
+                <option value="tiktok">Platform: TikTok</option>
+                <option value="youtube">Platform: YouTube Shorts</option>
+                <option value="instagram">Platform: Instagram Reels</option>
+              </select>
+
+              <select
+                aria-label="Filter clips by payout stage"
+                value={stageFilter}
+                onChange={(e) => setStageFilter(e.target.value as StageFilter)}
+                className="h-8 px-2.5 rounded-lg bg-[#141417] border border-zinc-800 text-xs text-zinc-200 focus:border-zinc-600 focus:outline-none cursor-pointer"
+              >
+                <option value="all">Payout Stage: All</option>
+                <option value="pipeline">Payout Stage: Approved &amp; Pending</option>
+                <option value="Pending Review">Payout Stage: Pending Review</option>
+                <option value="Approved">Payout Stage: Approved</option>
+                <option value="Paid">Payout Stage: Paid</option>
+              </select>
+
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPlatformFilter('all');
+                    setStageFilter('all');
+                  }}
+                  className="h-8 px-2.5 rounded-lg bg-[#141417] border border-zinc-800 hover:border-zinc-700 text-xs text-zinc-400 hover:text-zinc-100 cursor-pointer transition-colors"
                 >
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2 text-xs">
-                      <span className="px-2 py-0.5 rounded-md bg-zinc-800 text-[11px] font-medium text-zinc-200">
-                        {clip.platform}
-                      </span>
-                      <span className="font-medium text-zinc-100">
-                        {clip.campaignTitle}
-                      </span>
-                      {clip.budgetBurnWarning && (
-                        <span className="px-2 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/20 text-[11px] font-medium text-amber-400">
-                          Low Budget ({clip.campaignBudgetPercent}%)
+                  Clear Filters
+                </button>
+              )}
+            </div>
+          </div>
+
+          {loadingTracker ? (
+            <div className="py-10 flex items-center justify-center gap-2 text-xs text-zinc-400">
+              <Loader2 className="w-4 h-4 animate-spin text-zinc-400" strokeWidth={1.75} />
+              <span>Loading tracked clips...</span>
+            </div>
+          ) : clips.length === 0 ? (
+            <div className="rounded-xl bg-[#09090B] border border-zinc-800/80 p-10 text-center space-y-3">
+              <div className="w-11 h-11 rounded-xl bg-[#111113] border border-zinc-800 flex items-center justify-center mx-auto text-zinc-400">
+                <Receipt className="w-5 h-5" strokeWidth={1.6} />
+              </div>
+              <div className="space-y-1">
+                <div className="text-sm font-medium text-zinc-100">
+                  No tracked clips yet
+                </div>
+                <p className="text-xs text-zinc-500 max-w-sm mx-auto leading-relaxed">
+                  Log your first published TikTok, YouTube Shorts, or Instagram Reels link to monitor payouts and view velocity.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={focusLogClipForm}
+                className="h-8 px-3.5 rounded-lg bg-[#141417] hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-zinc-100 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <Plus className="w-3.5 h-3.5 text-emerald-400" strokeWidth={2} />
+                <span>Log Clip</span>
+              </button>
+            </div>
+          ) : filteredClips.length === 0 ? (
+            <div className="rounded-xl bg-[#09090B] border border-zinc-800/80 p-8 text-center space-y-2.5">
+              <div className="w-10 h-10 rounded-xl bg-[#111113] border border-zinc-800 flex items-center justify-center mx-auto text-zinc-500">
+                <Film className="w-4 h-4" strokeWidth={1.6} />
+              </div>
+              <p className="text-xs text-zinc-400">
+                No tracked clips match the selected filters.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setPlatformFilter('all');
+                  setStageFilter('all');
+                }}
+                className="h-8 px-3 rounded-lg bg-[#141417] border border-zinc-800 text-xs font-medium text-zinc-200 cursor-pointer"
+              >
+                Show All Clips
+              </button>
+            </div>
+          ) : (
+            <div className="divide-y divide-zinc-800/70 rounded-xl bg-[#09090B] border border-zinc-800/80 overflow-hidden">
+              {filteredClips.map((clip) => {
+                const viewsVal =
+                  viewDrafts[clip.id] !== undefined
+                    ? viewDrafts[clip.id]
+                    : String(clip.views || 0);
+                const isBusy = busyClipId === clip.id;
+                return (
+                  <div
+                    key={clip.id}
+                    className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 hover:bg-[#141417] transition-colors"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span className="px-2 py-0.5 rounded-md bg-zinc-800 text-[11px] font-medium text-zinc-200">
+                          {clip.platform}
                         </span>
-                      )}
-                    </div>
-                    <a
-                      href={clip.postUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-xs font-code text-indigo-400 hover:text-indigo-300 break-all transition-colors"
-                    >
-                      <span>{clip.postUrl}</span>
-                      <ExternalLink className="w-3 h-3 shrink-0" strokeWidth={1.75} />
-                    </a>
-                    <div className="text-[11px] font-mono-num text-zinc-500">
-                      CPM ${Number(clip.cpmRate).toLocaleString('en-US', {
-                        minimumFractionDigits: 2,
-                        maximumFractionDigits: 2,
-                      })} &middot; Max/clip{' '}
-                      {clip.maxPayoutPerClip > 0
-                        ? `$${Number(clip.maxPayoutPerClip).toLocaleString('en-US')}`
-                        : 'Uncapped'}
-                      {clip.lastSyncedAt
-                        ? ` · Synced ${new Date(clip.lastSyncedAt).toLocaleString('en-US')}`
-                        : ''}
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <div
-                      role="group"
-                      aria-label={`Payout status for clip ${clip.id}`}
-                      className="inline-flex items-center p-0.5 rounded-lg bg-[#111113] border border-zinc-800"
-                    >
-                      {PIPELINE_STAGES.map((stage) => {
-                        const currentStage = normalizeClipPayoutStage(clip.status);
-                        const active = currentStage === stage;
-                        const activeStyle =
-                          stage === 'Paid'
-                            ? 'bg-emerald-500/15 border border-emerald-500/35 text-emerald-400'
-                            : stage === 'Approved'
-                            ? 'bg-indigo-500/15 border border-indigo-500/35 text-indigo-300'
-                            : 'bg-amber-500/15 border border-amber-500/35 text-amber-300';
-                        return (
-                          <button
-                            key={stage}
-                            type="button"
-                            disabled={isBusy}
-                            aria-pressed={active}
-                            onClick={() => {
-                              if (!active) {
-                                void handleUpdateClip(clip.id, { status: stage });
-                              }
-                            }}
-                            className={`h-7 px-2 rounded-md text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors border ${
-                              active
-                                ? activeStyle
-                                : 'border-transparent text-zinc-500 hover:text-zinc-200'
-                            }`}
-                          >
-                            {stage}
-                          </button>
-                        );
-                      })}
+                        <span className="font-medium text-zinc-100">
+                          {clip.campaignTitle}
+                        </span>
+                        {clip.budgetBurnWarning && (
+                          <span className="px-2 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/20 text-[11px] font-medium text-amber-400">
+                            Low Budget ({clip.campaignBudgetPercent}%)
+                          </span>
+                        )}
+                      </div>
+                      <a
+                        href={clip.postUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-xs font-code text-indigo-400 hover:text-indigo-300 break-all transition-colors"
+                      >
+                        <span>{clip.postUrl}</span>
+                        <ExternalLink className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+                      </a>
+                      <div className="text-[11px] font-mono-num text-zinc-500">
+                        CPM $
+                        {Number(clip.cpmRate).toLocaleString('en-US', {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
+                        })}{' '}
+                        &middot; Max/clip{' '}
+                        {clip.maxPayoutPerClip > 0
+                          ? `$${Number(clip.maxPayoutPerClip).toLocaleString('en-US')}`
+                          : 'Uncapped'}
+                        {clip.lastSyncedAt
+                          ? ` · Synced ${new Date(clip.lastSyncedAt).toLocaleString('en-US')}`
+                          : ''}
+                      </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5">
-                      <input
-                        type="number"
-                        min={0}
-                        aria-label={`Views for clip ${clip.id}`}
-                        value={viewsVal}
-                        onChange={(e) =>
-                          setViewDrafts((prev) => ({
-                            ...prev,
-                            [clip.id]: e.target.value,
-                          }))
-                        }
-                        className="w-24 h-8 px-2.5 rounded-lg bg-[#111113] border border-zinc-800 text-xs font-mono-num text-zinc-100 focus:outline-none focus:border-zinc-600"
-                      />
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <div
+                        role="group"
+                        aria-label={`Payout status for clip ${clip.id}`}
+                        className="inline-flex items-center p-0.5 rounded-lg bg-[#111113] border border-zinc-800"
+                      >
+                        {PIPELINE_STAGES.map((stage) => {
+                          const currentStage = normalizeClipPayoutStage(clip.status);
+                          const active = currentStage === stage;
+                          const activeStyle =
+                            stage === 'Paid'
+                              ? 'bg-emerald-500/15 border border-emerald-500/35 text-emerald-400'
+                              : stage === 'Approved'
+                              ? 'bg-indigo-500/15 border border-indigo-500/35 text-indigo-300'
+                              : 'bg-amber-500/15 border border-amber-500/35 text-amber-300';
+                          return (
+                            <button
+                              key={stage}
+                              type="button"
+                              disabled={isBusy}
+                              aria-pressed={active}
+                              onClick={() => {
+                                if (!active) {
+                                  void handleUpdateClip(clip.id, { status: stage });
+                                }
+                              }}
+                              className={`h-7 px-2 rounded-md text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors border ${
+                                active
+                                  ? activeStyle
+                                  : 'border-transparent text-zinc-500 hover:text-zinc-200'
+                              }`}
+                            >
+                              {stage}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="number"
+                          min={0}
+                          aria-label={`Views for clip ${clip.id}`}
+                          value={viewsVal}
+                          onChange={(e) =>
+                            setViewDrafts((prev) => ({
+                              ...prev,
+                              [clip.id]: e.target.value,
+                            }))
+                          }
+                          className="w-24 h-8 px-2.5 rounded-lg bg-[#111113] border border-zinc-800 text-xs font-mono-num text-zinc-100 focus:outline-none focus:border-zinc-600"
+                        />
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() =>
+                            handleUpdateClip(clip.id, {
+                              views: Math.max(0, Math.round(Number(viewsVal) || 0)),
+                            })
+                          }
+                          className="h-8 px-3 rounded-lg bg-[#18181B] border border-zinc-800 hover:border-zinc-700 text-xs font-medium text-zinc-200 cursor-pointer whitespace-nowrap transition-colors"
+                        >
+                          Save
+                        </button>
+                      </div>
+
+                      <span className="min-w-[84px] text-right font-mono-num text-sm font-semibold text-emerald-400 tabular-nums">
+                        $
+                        {Number(clip.estimatedEarnings).toLocaleString('en-US', {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
+                        })}
+                      </span>
+
                       <button
                         type="button"
                         disabled={isBusy}
-                        onClick={() =>
-                          handleUpdateClip(clip.id, {
-                            views: Math.max(0, Math.round(Number(viewsVal) || 0)),
-                          })
-                        }
-                        className="h-8 px-3 rounded-lg bg-[#18181B] border border-zinc-800 hover:border-zinc-700 text-xs font-medium text-zinc-200 cursor-pointer whitespace-nowrap transition-colors"
+                        onClick={() => handleDeleteClip(clip.id)}
+                        aria-label="Delete clip"
+                        className="h-8 px-2.5 rounded-lg bg-[#111113] hover:bg-rose-500/15 border border-zinc-800 hover:border-rose-500/30 text-zinc-400 hover:text-rose-400 cursor-pointer transition-colors"
                       >
-                        Save
+                        <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
                       </button>
                     </div>
-
-                    <span className="min-w-[84px] text-right font-mono-num text-sm font-semibold text-emerald-400">
-                      ${Number(clip.estimatedEarnings).toLocaleString('en-US', {
-                        minimumFractionDigits: 2,
-                        maximumFractionDigits: 2,
-                      })}
-                    </span>
-
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => handleDeleteClip(clip.id)}
-                      aria-label="Delete clip"
-                      className="h-8 px-2.5 rounded-lg bg-[#111113] hover:bg-rose-500/15 border border-zinc-800 hover:border-rose-500/30 text-zinc-400 hover:text-rose-400 cursor-pointer transition-colors"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-                    </button>
                   </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
+                );
+              })}
+            </div>
+          )}
+        </div>
       </section>
 
       {/* Saved Campaigns Library */}
@@ -1388,9 +1710,7 @@ export function MyClipsAndSavedTab({
                           row.campaign.id === highestRoiId ? 'bg-emerald-500/[0.04]' : ''
                         }`}
                       >
-                        {row.budgetPercent !== null
-                          ? `${row.budgetPercent}%`
-                          : 'N/A'}
+                        {row.budgetPercent !== null ? `${row.budgetPercent}%` : 'N/A'}
                         {row.budgetRemaining !== null
                           ? ` ($${Math.round(Number(row.budgetRemaining)).toLocaleString('en-US')})`
                           : ''}
@@ -1470,7 +1790,7 @@ export function MyClipsAndSavedTab({
                       onClick={() => toggleCompareSelection(c.id)}
                       aria-label={`Select ${c.title} for comparison`}
                       aria-pressed={isSelectedCompare}
-                      title="Select 2–3 campaigns to compare ROI"
+                      title="Select 2-3 campaigns to compare ROI"
                       className="mt-0.5 text-zinc-400 hover:text-zinc-100 cursor-pointer shrink-0 transition-colors"
                     >
                       {isSelectedCompare ? (
@@ -1550,17 +1870,20 @@ export function MyClipsAndSavedTab({
         )}
       </section>
 
-      <FlexCardModal
-        isOpen={flexCardOpen}
-        onClose={() => setFlexCardOpen(false)}
-        handle={user?.handle || user?.name || user?.email?.split('@')[0] || 'clipper'}
-        initialShowPublicHandle={user?.showOnLeaderboard ?? true}
-        clipperDna={user?.clipperDna}
-        verifiedEarningsUsd={payoutSummary.totalEstimatedEarnings}
-        totalViews={totalTrackedViews}
-        clipCount={clips.length}
-        streakDays={user?.streakDays ?? 0}
-      />
+      {!onOpenFlexCard && (
+        <FlexCardModal
+          isOpen={flexCardOpen}
+          onClose={() => setFlexCardOpen(false)}
+          handle={user?.handle || user?.name || user?.email?.split('@')[0] || 'clipper'}
+          initialShowPublicHandle={user?.showOnLeaderboard ?? true}
+          clipperDna={user?.clipperDna}
+          verifiedEarningsUsd={payoutSummary.totalEstimatedEarnings}
+          totalViews={totalTrackedViews}
+          clipCount={clips.length}
+          streakDays={user?.streakDays ?? 0}
+          referralCode={user?.referralCode}
+        />
+      )}
     </div>
   );
 }

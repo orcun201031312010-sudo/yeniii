@@ -8,6 +8,9 @@ import {
   Award,
   Bell,
   CheckSquare,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
   Clock,
   Columns3,
   ExternalLink,
@@ -20,6 +23,7 @@ import {
   Sparkles,
   Square,
   Star,
+  TrendingUp,
   X,
 } from 'lucide-react';
 import type {
@@ -115,6 +119,94 @@ function parseCpmBadgeValue(badge?: string): number | null {
   return Number.isFinite(val) ? val : null;
 }
 
+interface TrendingNicheItem {
+  id: string;
+  label: string;
+  deltaPct: number;
+  keywords: RegExp;
+}
+
+const TRENDING_NICHES: TrendingNicheItem[] = [
+  {
+    id: 'podcasts',
+    label: 'Podcasts & Interviews',
+    deltaPct: 34.2,
+    keywords: /podcast|interview|talk|show|episode|clip|debate|react/i,
+  },
+  {
+    id: 'gaming',
+    label: 'Gaming & GTA Clips',
+    deltaPct: 28.5,
+    keywords: /gaming|gta|fortnite|roblox|minecraft|stream|twitch|kick|esport|valorant/i,
+  },
+  {
+    id: 'ugc',
+    label: 'UGC Mobile Apps',
+    deltaPct: 19.4,
+    keywords: /ugc|app|mobile|ios|android|saas|ai|software|tool|tracker|fitness/i,
+  },
+  {
+    id: 'finance',
+    label: 'Finance & Business',
+    deltaPct: 15.8,
+    keywords: /finance|business|money|trading|crypto|ecom|marketing|founder|wealth|agency/i,
+  },
+];
+
+function getCampaignMonogram(title: string): string {
+  const words = (title || 'CL')
+    .replace(/[^a-zA-Z0-9\s]/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (words.length >= 2) {
+    return `${words[0][0]}${words[1][0]}`.toUpperCase();
+  }
+  const single = words[0] || 'CL';
+  return single.slice(0, 2).toUpperCase();
+}
+
+function getTreemapSpanClass(rankIndex: number, totalCount: number): string {
+  if (totalCount <= 2) {
+    return 'col-span-12 sm:col-span-6 lg:col-span-6 lg:row-span-2';
+  }
+  if (totalCount === 3) {
+    if (rankIndex === 0) return 'col-span-12 sm:col-span-6 lg:col-span-6 lg:row-span-2';
+    return 'col-span-12 sm:col-span-6 lg:col-span-6';
+  }
+  if (rankIndex === 0) {
+    return 'col-span-12 sm:col-span-6 lg:col-span-5 lg:row-span-2';
+  }
+  if (rankIndex === 1) {
+    return 'col-span-12 sm:col-span-6 lg:col-span-4';
+  }
+  if (rankIndex === 2) {
+    return 'col-span-12 sm:col-span-6 lg:col-span-3';
+  }
+  if (rankIndex === 3 || rankIndex === 4) {
+    return 'col-span-12 sm:col-span-6 lg:col-span-3';
+  }
+  if (rankIndex === 5) {
+    return 'col-span-12 sm:col-span-6 lg:col-span-4';
+  }
+  return 'col-span-12 sm:col-span-6 lg:col-span-4';
+}
+
+function buildSparklinePoints(values: number[]): { line: string; area: string } {
+  const safe = values.length >= 2 ? values : [32, 44, 39, 58, 52, 74, 86];
+  const min = Math.min(...safe);
+  const max = Math.max(...safe);
+  const span = Math.max(1, max - min);
+  const coords = safe.map((v, i) => {
+    const x = (i / Math.max(1, safe.length - 1)) * 600;
+    const y = 62 - ((v - min) / span) * 44;
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  });
+  const line = `M ${coords.join(' L ')}`;
+  const area = `${line} L 600,72 L 0,72 Z`;
+  return { line, area };
+}
+
 export function CampaignRadarTab({
   campaigns,
   featuredCampaigns,
@@ -142,6 +234,8 @@ export function CampaignRadarTab({
   const [liveSearchQuery, setLiveSearchQuery] = useState('');
   const [liveSortMode, setLiveSortMode] = useState<LiveSortMode>('dna');
   const [livePlatformFilter, setLivePlatformFilter] = useState<LivePlatformFilter>('all');
+  const [selectedNicheId, setSelectedNicheId] = useState<string>('all');
+  const [marketPulseOpen, setMarketPulseOpen] = useState(true);
   const [watchBusySlug, setWatchBusySlug] = useState<string | null>(null);
   const [liveTick, setLiveTick] = useState(0);
 
@@ -305,6 +399,22 @@ export function CampaignRadarTab({
               : (['tiktok', 'youtube', 'instagram'] as AllowedPlatform[]);
           if (!allowed.includes(livePlatformFilter)) return false;
         }
+        if (selectedNicheId !== 'all') {
+          const preset = TRENDING_NICHES.find((n) => n.id === selectedNicheId);
+          const hay = [
+            item.title,
+            item.categoryTag,
+            item.summary || '',
+            ...(item.mandatoryHashtags || []),
+          ].join(' ');
+          if (preset) {
+            if (!preset.keywords.test(hay)) return false;
+          } else if (
+            !hay.toLowerCase().includes(selectedNicheId.toLowerCase())
+          ) {
+            return false;
+          }
+        }
         if (q) {
           const hay = [
             item.title,
@@ -341,9 +451,104 @@ export function CampaignRadarTab({
     onboardingProfile,
     watchedSet,
     livePlatformFilter,
+    selectedNicheId,
     liveSearchQuery,
     liveSortMode,
   ]);
+
+  const activeNicheMeta = useMemo(() => {
+    const preset = TRENDING_NICHES.find((n) => n.id === selectedNicheId);
+    if (preset) {
+      return { label: preset.label, deltaPct: preset.deltaPct };
+    }
+    return { label: 'All Active Pools', deltaPct: 24.8 };
+  }, [selectedNicheId]);
+
+  const marketPulseStats = useMemo(() => {
+    const sourceList =
+      scoredLiveCampaigns.length > 0
+        ? scoredLiveCampaigns.map((entry) => entry.item)
+        : liveCampaigns;
+    const totalLiquidity = sourceList.reduce(
+      (sum, item) => sum + Math.max(0, Number(item.remainingBudget) || 0),
+      0
+    );
+    const avgCpm =
+      sourceList.length > 0
+        ? sourceList.reduce((sum, item) => sum + Math.max(0, Number(item.cpmRate) || 0), 0) /
+          sourceList.length
+        : 0;
+    const treemapItems = [...sourceList]
+      .sort((a, b) => {
+        const budgetDiff = (b.remainingBudget || 0) - (a.remainingBudget || 0);
+        if (budgetDiff !== 0) return budgetDiff;
+        return (b.cpmRate || 0) - (a.cpmRate || 0);
+      })
+      .slice(0, 7);
+
+    const sparkValues =
+      treemapItems.length >= 2
+        ? [
+            Math.max(12, avgCpm * 16),
+            ...treemapItems
+              .slice()
+              .reverse()
+              .map(
+                (item, idx) =>
+                  Math.max(14, (Number(item.cpmRate) || 1) * 18 + (item.budgetLeftPct || 40) * 0.4 + idx * 5)
+              ),
+          ]
+        : [24, 34, 30, 48, 45, 62, 74];
+
+    return {
+      totalLiquidity,
+      avgCpm,
+      treemapItems,
+      sparkPaths: buildSparklinePoints(sparkValues),
+    };
+  }, [scoredLiveCampaigns, liveCampaigns]);
+
+  function handleFeelingLuckyPick() {
+    const pool = liveCampaigns.filter(
+      (item) =>
+        (typeof item.remainingBudget === 'number' && item.remainingBudget > 0) ||
+        (typeof item.budgetLeftPct === 'number' && item.budgetLeftPct > 0)
+    );
+    const candidates = pool.length > 0 ? pool : liveCampaigns;
+    if (candidates.length === 0) {
+      pushToast({
+        kind: 'info',
+        title: 'No Active Campaigns Ready',
+        detail: 'Click Scan Live Feed to load active pools first.',
+      });
+      return;
+    }
+
+    const ranked = candidates
+      .map((item) => {
+        const dna = scoreDiscoveredCampaignDnaMatch({
+          campaign: item,
+          clipperDna,
+          onboardingProfile,
+        }).score;
+        const cpmWeight = Math.min(25, (Number(item.cpmRate) || 0) * 8);
+        const budgetWeight = Math.min(25, (Number(item.budgetLeftPct) || 50) * 0.25);
+        return {
+          item,
+          composite: dna + cpmWeight + budgetWeight,
+        };
+      })
+      .sort((a, b) => b.composite - a.composite);
+
+    const winner = ranked[0]?.item;
+    if (!winner) return;
+    pushToast({
+      kind: 'success',
+      title: 'SLICE Feeling Lucky Pick',
+      detail: `Launching brief audit for ${winner.title}.`,
+    });
+    onAnalyzeUrl(winner.url);
+  }
 
   const syncedRelativeLabel = useMemo(() => {
     void liveTick;
@@ -674,6 +879,254 @@ export function CampaignRadarTab({
           </div>
         </div>
 
+        {/* Content Rewards Market Pulse & Heatmap (Whop Trends-Inspired) */}
+        <div className="rounded-xl bg-[#09090B] border border-zinc-800 overflow-hidden">
+          <div className="px-4 py-3 border-b border-zinc-800/80 bg-[#111113] flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <TrendingUp className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
+              <span className="text-xs font-semibold text-zinc-100 truncate">
+                Content Rewards Market Pulse &amp; Heatmap
+              </span>
+              <span className="hidden sm:inline text-[11px] font-mono-num text-zinc-500">
+                {liveCampaigns.length.toLocaleString('en-US')} active pools
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setMarketPulseOpen((v) => !v)}
+              aria-expanded={marketPulseOpen}
+              className="h-7 px-2.5 rounded-md bg-[#09090B] border border-zinc-800 hover:border-zinc-700 text-[11px] font-medium text-zinc-300 inline-flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+            >
+              <span>{marketPulseOpen ? 'Collapse' : 'Expand'}</span>
+              {marketPulseOpen ? (
+                <ChevronUp className="w-3.5 h-3.5" strokeWidth={1.75} />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5" strokeWidth={1.75} />
+              )}
+            </button>
+          </div>
+
+          {marketPulseOpen && (
+            <div className="p-4 sm:p-5 space-y-4">
+              {/* Full-Width Niche Velocity Header + Glowing Emerald Area Sparkline */}
+              <div className="relative rounded-xl bg-[#111113] border border-zinc-800/90 overflow-hidden p-4 sm:p-5">
+                <svg
+                  viewBox="0 0 600 72"
+                  preserveAspectRatio="none"
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 bottom-0 w-full h-20 opacity-75"
+                >
+                  <defs>
+                    <linearGradient id="radarPulseGrad" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="#10B981" stopOpacity="0.28" />
+                      <stop offset="100%" stopColor="#10B981" stopOpacity="0.0" />
+                    </linearGradient>
+                  </defs>
+                  <path d={marketPulseStats.sparkPaths.area} fill="url(#radarPulseGrad)" />
+                  <path
+                    d={marketPulseStats.sparkPaths.line}
+                    fill="none"
+                    stroke="#34D399"
+                    strokeWidth="2"
+                  />
+                </svg>
+
+                <div className="relative flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-medium text-zinc-400">
+                      Niche Velocity &amp; Liquidity
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedNicheId('all');
+                          setRadarViewMode('live');
+                        }}
+                        className="text-lg sm:text-xl font-semibold text-zinc-100 tracking-tight inline-flex items-center gap-1 hover:text-white cursor-pointer"
+                      >
+                        <span>{activeNicheMeta.label}</span>
+                        <ChevronRight className="w-4 h-4 text-zinc-500" strokeWidth={1.75} />
+                      </button>
+                      <span className="font-mono-num text-xs font-semibold text-emerald-400">
+                        ▲ +{activeNicheMeta.deltaPct.toLocaleString('en-US', {
+                          minimumFractionDigits: 1,
+                          maximumFractionDigits: 1,
+                        })}%
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-5 sm:text-right">
+                    <div>
+                      <div className="text-[10px] font-medium uppercase tracking-wider text-zinc-500">
+                        Active Pool Liquidity
+                      </div>
+                      <div className="text-lg sm:text-xl font-semibold font-mono-num text-zinc-100">
+                        <AnimatedNumber
+                          value={Math.round(marketPulseStats.totalLiquidity)}
+                          prefix="$"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] font-medium uppercase tracking-wider text-zinc-500">
+                        Avg Market CPM
+                      </div>
+                      <div className="text-lg sm:text-xl font-semibold font-mono-num text-emerald-400">
+                        ${marketPulseStats.avgCpm.toLocaleString('en-US', {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Multi-Row Trending Niches Ticker + Feeling Lucky Auto-Picker */}
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    aria-pressed={selectedNicheId === 'all'}
+                    onClick={() => {
+                      setSelectedNicheId('all');
+                      setRadarViewMode('live');
+                    }}
+                    className={`h-8 px-3 rounded-lg border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                      selectedNicheId === 'all'
+                        ? 'bg-zinc-100 text-zinc-950 border-zinc-100'
+                        : 'bg-[#111113] border-zinc-800 text-zinc-300 hover:border-zinc-700'
+                    }`}
+                  >
+                    All Niches
+                  </button>
+                  {TRENDING_NICHES.map((niche) => {
+                    const active = selectedNicheId === niche.id;
+                    return (
+                      <button
+                        key={niche.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => {
+                          setSelectedNicheId(active ? 'all' : niche.id);
+                          setRadarViewMode('live');
+                        }}
+                        className={`h-8 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                          active
+                            ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                            : 'bg-[#111113] border-zinc-800 text-zinc-300 hover:border-zinc-700 hover:text-zinc-100'
+                        }`}
+                      >
+                        <span>{niche.label}</span>
+                        <span className="font-mono-num text-[11px] text-emerald-400">
+                          ▲ +{niche.deltaPct.toFixed(1)}%
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <button
+                  type="button"
+                  disabled={analyzing || liveCampaigns.length === 0}
+                  onClick={handleFeelingLuckyPick}
+                  className="h-8 px-3.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-zinc-950 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 self-start lg:self-auto"
+                >
+                  <Sparkles className="w-3.5 h-3.5" strokeWidth={2} />
+                  <span>Feeling Lucky</span>
+                </button>
+              </div>
+
+              {/* Interactive Color-Coded Campaign Treemap (Market Heatmap) */}
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400">
+                  <span className="font-medium text-zinc-300">
+                    Market Heatmap (Area = Remaining Pool, Click Block to Audit)
+                  </span>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span className="text-emerald-400">Healthy / High CPM</span>
+                    <span className="text-zinc-700">/</span>
+                    <span className="text-amber-300">Fast Burn (20-44%)</span>
+                    <span className="text-zinc-700">/</span>
+                    <span className="text-rose-400">Low Budget (&lt;20%)</span>
+                  </div>
+                </div>
+
+                {marketPulseStats.treemapItems.length === 0 ? (
+                  <div className="rounded-lg bg-[#111113] border border-zinc-800/80 p-6 text-center text-xs text-zinc-500">
+                    No active pools match this niche filter yet. Clear the niche filter or scan live campaigns.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-12 auto-rows-[minmax(92px,auto)] gap-2.5">
+                    {marketPulseStats.treemapItems.map((item, idx) => {
+                      const pct = Number(item.budgetLeftPct || 0);
+                      const isLow = pct > 0 && pct < 20;
+                      const isAmber = pct >= 20 && pct < 45;
+                      const toneClasses = isLow
+                        ? 'bg-rose-500/[0.08] border-rose-500/35 hover:border-rose-400/60'
+                        : isAmber
+                        ? 'bg-amber-500/[0.08] border-amber-500/35 hover:border-amber-400/60'
+                        : 'bg-emerald-500/[0.08] border-emerald-500/35 hover:border-emerald-400/60';
+                      const statusText = isLow
+                        ? 'Low Budget'
+                        : isAmber
+                        ? 'Fast Burn'
+                        : 'Healthy Pool';
+                      const statusColor = isLow
+                        ? 'text-rose-400'
+                        : isAmber
+                        ? 'text-amber-300'
+                        : 'text-emerald-400';
+
+                      return (
+                        <button
+                          key={`treemap_${item.id}`}
+                          type="button"
+                          disabled={analyzing}
+                          onClick={() => onAnalyzeUrl(item.url)}
+                          className={`${getTreemapSpanClass(
+                            idx,
+                            marketPulseStats.treemapItems.length
+                          )} rounded-xl border p-3.5 text-left flex flex-col justify-between gap-2 transition-colors cursor-pointer disabled:opacity-50 min-w-0 ${toneClasses}`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="text-xs font-semibold text-zinc-100 line-clamp-2 leading-snug">
+                              {item.title}
+                            </span>
+                            <span className={`text-[10px] font-medium shrink-0 ${statusColor}`}>
+                              {statusText}
+                            </span>
+                          </div>
+
+                          <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs font-mono-num">
+                            <span className="font-semibold text-zinc-100">
+                              {item.remainingBudget > 0
+                                ? `$${Math.round(Number(item.remainingBudget)).toLocaleString('en-US')}`
+                                : 'Open Pool'}
+                            </span>
+                            <span className="text-[11px] text-zinc-300">
+                              {item.cpmRate > 0
+                                ? `$${Number(item.cpmRate).toLocaleString('en-US', {
+                                    minimumFractionDigits: 2,
+                                    maximumFractionDigits: 2,
+                                  })}/1K`
+                                : 'CPM N/A'}
+                              {pct > 0 ? ` · ${pct}% left` : ''}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
         {/* Mode Toggle: Live Content Rewards Feed vs My Analyzed & Watched */}
         <div className="flex flex-wrap items-center gap-2 p-1 rounded-xl bg-[#09090B] border border-zinc-800 w-fit max-w-full">
           <button
@@ -832,15 +1285,17 @@ export function CampaignRadarTab({
                 </p>
               </div>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {scoredLiveCampaigns.map(({ item, slug, dnaMatch, isWatched }) => {
                   const platforms =
                     Array.isArray(item.allowedPlatforms) && item.allowedPlatforms.length > 0
                       ? item.allowedPlatforms
                       : (['tiktok', 'youtube', 'instagram'] as AllowedPlatform[]);
                   const hasCpm = typeof item.cpmRate === 'number' && item.cpmRate > 0;
+                  const estTenKUsd = hasCpm ? Number(item.cpmRate) * 10 : null;
                   const hasBudget =
                     typeof item.remainingBudget === 'number' && item.remainingBudget > 0;
+                  const monogram = getCampaignMonogram(item.title);
                   const dnaToneClass =
                     dnaMatch.score >= 78
                       ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
@@ -851,36 +1306,26 @@ export function CampaignRadarTab({
                   return (
                     <div
                       key={item.id}
-                      className="rounded-xl bg-[#09090B] border border-zinc-800 hover:border-zinc-700 p-4 flex flex-col justify-between gap-4 transition-colors"
+                      className="rounded-xl bg-[#09090B] border border-zinc-800 hover:border-zinc-700 overflow-hidden flex flex-col justify-between transition-colors"
                     >
-                      <div className="space-y-3">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span
-                              className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[11px] font-mono-num font-semibold ${dnaToneClass}`}
-                            >
-                              {dnaMatch.score}% DNA Match
-                            </span>
-                            <span className="px-2 py-0.5 rounded-md bg-[#111113] border border-zinc-800 text-[11px] font-medium text-zinc-300">
-                              {item.categoryTag || 'Creator Clips'}
-                            </span>
-                            {item.aiBanned && (
-                              <span className="px-2 py-0.5 rounded-md bg-rose-500/10 border border-rose-500/25 text-[10px] font-medium text-rose-300">
-                                No AI
-                              </span>
-                            )}
-                          </div>
-
+                      <div>
+                        {/* Subtle Dark Header Strip + Top-Right Watch & DNA Match */}
+                        <div className="h-14 bg-gradient-to-r from-[#16161B] via-[#121216] to-[#0D0D10] border-b border-zinc-800/80 px-4 pt-3 flex items-start justify-end gap-1.5">
+                          <span
+                            className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[11px] font-mono-num font-semibold ${dnaToneClass}`}
+                          >
+                            {dnaMatch.score}% DNA Match
+                          </span>
                           <button
                             type="button"
                             disabled={watchBusySlug === slug}
                             onClick={() => void handleToggleLiveWatch(item)}
                             aria-label={isWatched ? `Stop watching ${item.title}` : `Watch ${item.title}`}
                             aria-pressed={isWatched}
-                            className={`h-7 px-2.5 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0 ${
+                            className={`h-6 px-2.5 rounded-md border text-[11px] font-medium inline-flex items-center gap-1 transition-colors cursor-pointer shrink-0 ${
                               isWatched
                                 ? 'bg-amber-500/15 border-amber-500/35 text-amber-300'
-                                : 'bg-[#111113] border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
+                                : 'bg-[#09090B] border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
                             }`}
                           >
                             {watchBusySlug === slug ? (
@@ -895,23 +1340,80 @@ export function CampaignRadarTab({
                           </button>
                         </div>
 
-                        <div className="space-y-1">
-                          <h3 className="text-sm font-semibold text-zinc-100 leading-snug line-clamp-2">
-                            {item.title}
-                          </h3>
-                          {item.summary && (
-                            <p className="text-xs text-zinc-400 line-clamp-2 leading-relaxed">
-                              {item.summary}
-                            </p>
+                        {/* Overlapping Square Monogram + Card Body */}
+                        <div className="px-4 pb-4 space-y-3">
+                          <div className="flex items-end justify-between gap-2 -mt-5">
+                            <div className="w-10 h-10 rounded-xl bg-[#111113] border border-zinc-700 shadow-md flex items-center justify-center font-semibold text-xs text-zinc-100 shrink-0">
+                              {monogram}
+                            </div>
+                            <div className="flex items-center gap-2 text-[11px] text-zinc-400 pb-0.5">
+                              <span>{item.categoryTag || 'Creator Clips'}</span>
+                              {item.aiBanned && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="text-rose-300 font-medium">No AI</span>
+                                </>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="space-y-1">
+                            <h3 className="text-sm font-semibold text-zinc-100 leading-snug line-clamp-2">
+                              {item.title}
+                            </h3>
+                            {item.summary && (
+                              <p className="text-xs text-zinc-400 line-clamp-2 leading-relaxed">
+                                {item.summary}
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-400">
+                            <span>{platforms.map(formatPlatformPillLabel).join(' · ')}</span>
+                            {hasBudget && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="font-mono-num text-zinc-300">
+                                  ${Math.round(Number(item.remainingBudget)).toLocaleString('en-US')} left
+                                  {item.budgetLeftPct > 0 ? ` (${item.budgetLeftPct}%)` : ''}
+                                </span>
+                              </>
+                            )}
+                            {item.startDateCutoff && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="font-mono-num text-zinc-500">
+                                  Since {item.startDateCutoff}
+                                </span>
+                              </>
+                            )}
+                          </div>
+
+                          {item.budgetLeftPct > 0 && (
+                            <div className="h-1 w-full rounded-full bg-zinc-900 overflow-hidden">
+                              <div
+                                className={`h-full rounded-full transition-all ${
+                                  item.budgetLeftPct < 20
+                                    ? 'bg-rose-500'
+                                    : item.budgetLeftPct < 45
+                                    ? 'bg-amber-400'
+                                    : 'bg-emerald-500'
+                                }`}
+                                style={{ width: `${Math.max(4, Math.min(100, item.budgetLeftPct))}%` }}
+                              />
+                            </div>
                           )}
                         </div>
+                      </div>
 
-                        <div className="grid grid-cols-2 gap-2.5 rounded-lg bg-[#111113] border border-zinc-800/80 p-2.5 text-xs">
-                          <div>
+                      {/* Whop-Style 2-Column Metric Footer + Audit Brief CTA */}
+                      <div className="border-t border-zinc-800/80 bg-[#0D0D10]">
+                        <div className="grid grid-cols-2 divide-x divide-zinc-800/80 border-b border-zinc-800/80">
+                          <div className="px-4 py-2.5">
                             <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-medium">
                               CPM Rate
                             </div>
-                            <div className="font-mono-num font-semibold text-emerald-400 mt-0.5">
+                            <div className="font-mono-num text-xs font-semibold text-emerald-400 mt-0.5">
                               {hasCpm
                                 ? `$${Number(item.cpmRate).toLocaleString('en-US', {
                                     minimumFractionDigits: 2,
@@ -921,68 +1423,35 @@ export function CampaignRadarTab({
                             </div>
                           </div>
 
-                          <div>
+                          <div className="px-4 py-2.5">
                             <div className="text-[10px] uppercase tracking-wider text-zinc-500 font-medium">
-                              Remaining Budget
+                              Est. 10K-View Payout
                             </div>
-                            <div className="font-mono-num font-semibold text-zinc-100 mt-0.5">
-                              {hasBudget
-                                ? `$${Math.round(Number(item.remainingBudget)).toLocaleString('en-US')}`
-                                : 'Open Pool'}
-                              {item.budgetLeftPct > 0 && (
-                                <span className="text-[11px] font-normal text-zinc-400 ml-1">
-                                  ({item.budgetLeftPct}%)
-                                </span>
-                              )}
+                            <div className="font-mono-num text-xs font-semibold text-zinc-100 mt-0.5">
+                              {estTenKUsd !== null
+                                ? `$${estTenKUsd.toLocaleString('en-US', {
+                                    minimumFractionDigits: 2,
+                                    maximumFractionDigits: 2,
+                                  })}`
+                                : 'Varies'}
                             </div>
                           </div>
                         </div>
 
-                        {item.budgetLeftPct > 0 && (
-                          <div className="h-1.5 w-full rounded-full bg-zinc-900 overflow-hidden">
-                            <div
-                              className={`h-full rounded-full transition-all ${
-                                item.budgetLeftPct < 25
-                                  ? 'bg-rose-500'
-                                  : item.budgetLeftPct < 50
-                                  ? 'bg-amber-400'
-                                  : 'bg-emerald-500'
-                              }`}
-                              style={{ width: `${Math.max(4, Math.min(100, item.budgetLeftPct))}%` }}
-                            />
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-800/80">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {platforms.map((plat) => (
-                            <span
-                              key={plat}
-                              className="px-2 py-0.5 rounded bg-[#111113] border border-zinc-800 text-[10px] font-medium text-zinc-300"
-                            >
-                              {formatPlatformPillLabel(plat)}
-                            </span>
-                          ))}
-                          {item.startDateCutoff && (
-                            <span className="text-[10px] font-mono-num text-zinc-500 ml-1">
-                              Since {item.startDateCutoff}
-                            </span>
-                          )}
+                        <div className="px-4 py-3">
+                          <button
+                            type="button"
+                            disabled={analyzing}
+                            onClick={() => onAnalyzeUrl(item.url)}
+                            className="w-full h-9 px-3.5 rounded-lg bg-zinc-100 text-zinc-950 hover:bg-white disabled:opacity-50 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+                          >
+                            {analyzing ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.75} />
+                            ) : null}
+                            <span>Audit Brief</span>
+                            <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.75} />
+                          </button>
                         </div>
-
-                        <button
-                          type="button"
-                          disabled={analyzing}
-                          onClick={() => onAnalyzeUrl(item.url)}
-                          className="h-8 px-3 rounded-lg bg-zinc-100 text-zinc-950 hover:bg-white disabled:opacity-50 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
-                        >
-                          {analyzing ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.75} />
-                          ) : null}
-                          <span>Audit Brief</span>
-                          <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.75} />
-                        </button>
                       </div>
                     </div>
                   );

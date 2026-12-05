@@ -1,10 +1,15 @@
 import { Router } from 'express';
+import type { ActivationStepId } from '../../shared/types';
 import {
   CREDIT_ACTION_SCHEDULE,
   appendActivity,
+  buildActivationChecklistSummary,
+  completeActivationStep,
   getDbSnapshot,
   grantCreditsToWallet,
   mutateDb,
+  normalizeActivationChecklist,
+  reconcileActivationChecklistFromHistory,
   resolveCreditWalletOwner,
   syncUserCreditWallet,
   toPublicUser,
@@ -54,6 +59,8 @@ creditsRouter.get('/', requireAuth, (req: AuthedRequest, res) => {
     ledger: [],
   };
   const claim = computeDailyClaimStatus(wallet.lastDailyClaimAt);
+  const activationChecklist = normalizeActivationChecklist(user.activationChecklist);
+  const activationSummary = buildActivationChecklistSummary(user);
 
   res.json({
     ok: true,
@@ -67,7 +74,109 @@ creditsRouter.get('/', requireAuth, (req: AuthedRequest, res) => {
     teamPoolOwnerEmail,
     canClaimDaily: claim.canClaimDaily,
     nextDailyClaimAt: claim.nextDailyClaimAt,
+    activationChecklist,
+    activationSummary,
   });
+});
+
+creditsRouter.get('/activation', requireAuth, async (req: AuthedRequest, res) => {
+  const result = await mutateDb((db) => {
+    const user = db.users.find((u) => u.id === req.user!.id);
+    if (!user) {
+      return null;
+    }
+    reconcileActivationChecklistFromHistory(db, user.id);
+    const checklist = normalizeActivationChecklist(user.activationChecklist);
+    const summary = buildActivationChecklistSummary(user);
+    const { owner } = resolveCreditWalletOwner(db, user);
+    const wallet = syncUserCreditWallet(db, owner);
+    return {
+      ok: true as const,
+      checklist,
+      summary,
+      credits: wallet,
+      user: toPublicUser(user, db),
+    };
+  });
+
+  if (!result) {
+    res.status(404).json({ ok: false, error: 'User account not found.' });
+    return;
+  }
+  res.json(result);
+});
+
+creditsRouter.post('/activation/dismiss', requireAuth, async (req: AuthedRequest, res) => {
+  const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
+    dismissed?: unknown;
+  };
+  const dismissed = typeof body.dismissed === 'boolean' ? body.dismissed : true;
+
+  const result = await mutateDb((db) => {
+    const user = db.users.find((u) => u.id === req.user!.id);
+    if (!user) return null;
+    const checklist = normalizeActivationChecklist(user.activationChecklist);
+    checklist.dismissed = dismissed;
+    checklist.updatedAt = new Date().toISOString();
+    user.activationChecklist = checklist;
+    return {
+      ok: true as const,
+      checklist,
+      summary: buildActivationChecklistSummary(user),
+      user: toPublicUser(user, db),
+    };
+  });
+
+  if (!result) {
+    res.status(404).json({ ok: false, error: 'User account not found.' });
+    return;
+  }
+  res.json(result);
+});
+
+creditsRouter.post('/activation/step', requireAuth, async (req: AuthedRequest, res) => {
+  const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
+    stepId?: unknown;
+  };
+  const stepId = typeof body.stepId === 'string' ? body.stepId.trim() : '';
+
+  if (stepId !== 'generate_hooks_or_srt') {
+    res.status(400).json({
+      ok: false,
+      error: 'Step verification must occur via its corresponding studio action.',
+    });
+    return;
+  }
+
+  const snap = getDbSnapshot();
+  const hasCampaign = snap.campaigns.some((c) => c.userId === req.user!.id);
+  if (!hasCampaign) {
+    res.status(400).json({
+      ok: false,
+      error: 'Analyze a campaign brief before exporting CapCut .SRT timelines.',
+    });
+    return;
+  }
+
+  const result = await mutateDb((db) => {
+    const user = db.users.find((u) => u.id === req.user!.id);
+    if (!user) return null;
+    const outcome = completeActivationStep(db, user.id, stepId as ActivationStepId);
+    return {
+      ok: true as const,
+      awarded: outcome.awarded,
+      creditsGranted: outcome.creditsGranted,
+      checklist: outcome.checklist,
+      summary: outcome.summary,
+      user: toPublicUser(user, db),
+    };
+  });
+
+  if (!result) {
+    res.status(404).json({ ok: false, error: 'User account not found.' });
+    return;
+  }
+  res.json(result);
 });
 
 const handleDailyClaim = async (req: AuthedRequest, res: any) => {
@@ -138,3 +247,4 @@ const handleDailyClaim = async (req: AuthedRequest, res: any) => {
 
 creditsRouter.post('/claim-daily', requireAuth, handleDailyClaim);
 creditsRouter.post('/daily-claim', requireAuth, handleDailyClaim);
+

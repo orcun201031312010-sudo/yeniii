@@ -22,21 +22,33 @@ import type {
 } from '../../shared/types';
 import { api } from '../lib/api';
 import { useToast } from './ui/ToastStack';
-import { playScanComplete } from '../utils/studioSound';
+import { playCreditChime } from '../utils/soundFx';
 
 interface CreditsPopoverProps {
   user: PublicUser;
   onUserUpdated?: (user: PublicUser) => void;
   onOpenPricing: () => void;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }
 
 export function CreditsPopover({
   user,
   onUserUpdated,
   onOpenPricing,
+  open: controlledOpen,
+  onOpenChange,
 }: CreditsPopoverProps) {
   const { pushToast } = useToast();
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const open = typeof controlledOpen === 'boolean' ? controlledOpen : internalOpen;
+  const setOpen = (next: boolean | ((prev: boolean) => boolean)) => {
+    const resolved = typeof next === 'function' ? next(open) : next;
+    if (typeof controlledOpen !== 'boolean') {
+      setInternalOpen(resolved);
+    }
+    onOpenChange?.(resolved);
+  };
   const [loading, setLoading] = useState(false);
   const [claiming, setClaiming] = useState(false);
   const [wallet, setWallet] = useState<CreditWallet | null>(user.creditWallet || null);
@@ -50,6 +62,10 @@ export function CreditsPopover({
 
   // Sync initial user balance
   const currentBalance = wallet?.balance ?? user.credits ?? 0;
+  const creditDollarValue = (currentBalance * 0.2).toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
   const isPaid = user.planTier === 'pro' || user.planTier === 'agency' || Boolean(user.agencyOwnerEmail);
 
   const fetchCredits = async () => {
@@ -120,7 +136,7 @@ export function CreditsPopover({
       if (res?.user && onUserUpdated) {
         onUserUpdated(res.user);
       }
-      playScanComplete();
+      playCreditChime();
       pushToast({
         kind: 'success',
         title: 'Daily Bonus Claimed (+5 Credits)',
@@ -172,9 +188,11 @@ export function CreditsPopover({
         </span>
 
         <span className="font-code font-semibold tracking-tight text-zinc-100 tabular-nums">
-          {currentBalance}
+          {currentBalance} Cr
         </span>
-        <span className="text-[11px] text-zinc-400 hidden xs:inline">Credits</span>
+        <span className="text-[11px] font-mono-num text-emerald-400/90 hidden sm:inline tabular-nums">
+          (${creditDollarValue})
+        </span>
 
         {/* Daily claim available notification pip */}
         {canClaimDaily && (
@@ -229,12 +247,17 @@ export function CreditsPopover({
                 <span className="text-[10px] uppercase font-semibold tracking-wider text-emerald-400/90 block">
                   Available Balance
                 </span>
-                <div className="flex items-baseline gap-1.5 mt-0.5">
-                  <span className="text-2xl font-bold font-code text-zinc-50 tracking-tight">
-                    {currentBalance}
+                <div className="flex items-baseline gap-2 mt-0.5">
+                  <span className="text-2xl font-bold font-code text-zinc-50 tracking-tight tabular-nums">
+                    {currentBalance} Cr
                   </span>
-                  <span className="text-xs text-zinc-400">credits</span>
+                  <span className="text-xs font-mono-num text-emerald-400 tabular-nums">
+                    ${creditDollarValue} value
+                  </span>
                 </div>
+                <span className="text-[10px] text-zinc-500 block mt-0.5">
+                  Non-cash studio credits for audits &amp; AI tools
+                </span>
               </div>
 
               <div className="text-right">

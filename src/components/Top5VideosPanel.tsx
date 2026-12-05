@@ -6,6 +6,7 @@ import {
   ExternalLink,
   Eye,
   Film,
+  Loader2,
   Play,
   ScanSearch,
   Search,
@@ -15,6 +16,7 @@ import {
   Zap,
 } from 'lucide-react';
 import type { Campaign, CandidateVideo } from '../../shared/types';
+import { api } from '../lib/api';
 import {
   computeVideoViewsPerDay,
   getAllowedUiPlatforms,
@@ -112,6 +114,27 @@ export function Top5VideosPanel({
   const [sortMode, setSortMode] = useState<SortMode>('highest_views');
   const [copiedVideoId, setCopiedVideoId] = useState<string | null>(null);
   const [burstVideoId, setBurstVideoId] = useState<string | null>(null);
+
+  const [clipCommandInput, setClipCommandInput] = useState('');
+  const [clipCommandLoading, setClipCommandLoading] = useState(false);
+  const [clipCommandReply, setClipCommandReply] = useState<string | null>(null);
+
+  async function handleExecuteClipCommand(e: React.FormEvent) {
+    e.preventDefault();
+    if (!clipCommandInput.trim() || clipCommandLoading) return;
+    setClipCommandLoading(true);
+    setClipCommandReply(null);
+    try {
+      const res = await api.executeClipCommand(campaign.id, clipCommandInput.trim());
+      setClipCommandReply(res.reply);
+      setClipCommandInput('');
+      window.location.reload();
+    } catch (err) {
+      setClipCommandReply(err instanceof Error ? err.message : 'Clip command failed.');
+    } finally {
+      setClipCommandLoading(false);
+    }
+  }
 
   const allowedUiPlatforms = useMemo(
     () => getAllowedUiPlatforms(campaign.allowedPlatforms),
@@ -237,6 +260,39 @@ export function Top5VideosPanel({
             .
           </p>
         </div>
+      </div>
+
+      {/* Top 5 AI Clip Finder Chat */}
+      <div className="bg-[#111113] border border-zinc-800 rounded-xl p-4">
+        <form onSubmit={handleExecuteClipCommand} className="flex flex-col sm:flex-row items-center gap-2">
+          <div className="relative flex-1 w-full">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500" />
+            <input
+              type="text"
+              value={clipCommandInput}
+              onChange={(e) => setClipCommandInput(e.target.value)}
+              placeholder="Ask AI Clip Finder (e.g., 'Find TikTok clips about founder journey with >50k views')..."
+              className="w-full bg-[#09090B] border border-zinc-800 rounded-lg pl-9 pr-4 py-2 text-xs text-zinc-100 placeholder-zinc-500 focus:border-zinc-600 focus:outline-none"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={clipCommandLoading || !clipCommandInput.trim()}
+            className="w-full sm:w-auto px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-medium text-white flex items-center justify-center gap-2 disabled:opacity-50 transition-colors shrink-0 cursor-pointer"
+          >
+            {clipCommandLoading ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Wand2 className="w-3.5 h-3.5" />
+            )}
+            Run AI Finder
+          </button>
+        </form>
+        {clipCommandReply && (
+          <div className="mt-2.5 px-3 py-2 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-xs text-emerald-300 font-mono-num">
+            {clipCommandReply}
+          </div>
+        )}
       </div>
 
       {/* Segmented Platform Filter + Sort Controls */}

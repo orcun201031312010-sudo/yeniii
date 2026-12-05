@@ -9,7 +9,7 @@ import {
   Sparkles,
   XCircle,
 } from 'lucide-react';
-import type { Campaign, RejectionShieldResult } from '../../shared/types';
+import type { Campaign, PublicUser, RejectionShieldResult } from '../../shared/types';
 import {
   buildReadyToPostCaption,
   getRejectionShieldPlatformSpec,
@@ -20,7 +20,7 @@ import { api } from '../lib/api';
 import { CelebrationBurst } from './ui/CelebrationBurst';
 import { SliceMascot3D } from './BrandMark';
 import { VerticalSafeZonePreview } from './VerticalSafeZonePreview';
-import { playShieldVerified } from '../utils/studioSound';
+import { playShieldLock } from '../utils/soundFx';
 import { trackEvent } from '../utils/telemetry';
 
 const SHIELD_PLATFORMS: ShieldPlatform[] = [
@@ -33,12 +33,14 @@ interface RejectionShieldTabProps {
   campaign: Campaign | null;
   isPro?: boolean;
   onOpenUpgrade?: () => void;
+  onUserUpdated?: (user: PublicUser) => void;
 }
 
 export function RejectionShieldTab({
   campaign,
   isPro = false,
   onOpenUpgrade,
+  onUserUpdated,
 }: RejectionShieldTabProps) {
   const [selectedPlatform, setSelectedPlatform] = useState<ShieldPlatform>('TikTok');
   const [draftCaption, setDraftCaption] = useState('');
@@ -107,6 +109,9 @@ export function RejectionShieldTab({
         durationAndFormatNotes,
         platform: selectedPlatform,
       });
+      if (res?.user?.id) {
+        onUserUpdated?.(res.user);
+      }
       setAuditByCampaign((prev) => ({
         ...prev,
         [auditKey]: res.audit,
@@ -120,7 +125,7 @@ export function RejectionShieldTab({
         },
       });
       if (res.audit.verdict === 'PASS') {
-        playShieldVerified();
+        playShieldLock();
         setPassBurst(true);
         window.setTimeout(() => setPassBurst(false), 1200);
       }

@@ -14,6 +14,9 @@ import {
   ArrowRight,
   Radar,
   Radio,
+  Trophy,
+  Award,
+  Inbox,
 } from 'lucide-react';
 
 interface CommandPaletteProps {
@@ -120,6 +123,26 @@ export function CommandPalette({
       },
     },
     {
+      id: 'tab_leaderboard',
+      label: 'Clipper Leaderboard',
+      category: 'Growth & Rewards',
+      icon: Trophy,
+      action: () => {
+        onNavigateTab('leaderboard');
+        onClose();
+      },
+    },
+    {
+      id: 'tab_flex',
+      label: 'Clipper Receipt / Flex Card',
+      category: 'Growth & Rewards',
+      icon: Award,
+      action: () => {
+        onNavigateTab('flex');
+        onClose();
+      },
+    },
+    {
       id: 'modal_upgrade',
       label: 'Pricing & Pro Upgrade',
       category: 'Monetization',
@@ -132,7 +155,7 @@ export function CommandPalette({
     {
       id: 'modal_referral',
       label: 'Referral Engine (Earn Free Pro)',
-      category: 'Growth',
+      category: 'Growth & Rewards',
       icon: CreditCard,
       action: () => {
         onOpenReferral();
@@ -141,11 +164,21 @@ export function CommandPalette({
     },
     {
       id: 'modal_account',
-      label: 'Account Settings & Channel Kits',
+      label: 'Account & Billing Settings',
       category: 'Account',
       icon: User,
       action: () => {
         onOpenAccount();
+        onClose();
+      },
+    },
+    {
+      id: 'tab_inbox',
+      label: 'Studio Inbox (Notifications & Pool Alerts)',
+      category: 'Account',
+      icon: Inbox,
+      action: () => {
+        onNavigateTab('inbox');
         onClose();
       },
     },

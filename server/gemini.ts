@@ -5,6 +5,7 @@ import type {
   Campaign,
   CampaignRules,
   CampaignSearchStrategy,
+  CandidateVideo,
   CaptionVariationItem,
   ChannelKit,
   ClipperDNA,
@@ -2815,6 +2816,80 @@ Generate full CapCut timestamps and caption variants directly in AI Hook Studio.
     };
   }
 }
+
+export async function evaluateClipsComplianceWithGemini(params: {
+  candidates: CandidateVideo[];
+  rules: CampaignRules;
+  campaignTitle: string;
+}): Promise<CandidateVideo[]> {
+  if (params.candidates.length === 0) return [];
+  const ai = getGeminiClient();
+  const prompt = `CAMPAIGN: ${params.campaignTitle}
+MANDATORY HASHTAGS: ${params.rules.mandatoryHashtags.join(', ') || 'None'}
+PROHIBITED: ${params.rules.prohibitedContent.map((p) => p.text).join('; ') || 'None'}
+CONTENT RULES: ${params.rules.contentRules.map((c) => c.text).join('; ') || 'None'}
+
+CANDIDATE CLIPS TO AUDIT:
+${params.candidates.map((c, i) => `${i + 1}. ID:${c.id} | Platform:${c.platform} | Author:${c.authorHandle} | Title/Caption: "${c.caption}" | Tags:${(c.tags || []).join(', ')}`).join('\n\n')}
+
+Evaluate each clip against campaign rules. Return strict JSON array matching this schema:
+[{ "id": string, "score": number (0-100), "violatesRule": boolean, "ruleMatchBadges": string[], "explanation": string }]`;
+
+  try {
+    const response = await callWithRetry(() =>
+      ai.models.generateContent({
+        model: 'gemini-3.5-flash-lite',
+        contents: prompt,
+        config: {
+          systemInstruction:
+            'You are the Clipfy AI Campaign Compliance Gate. Evaluate short-form clips strictly against campaign rules. Return valid JSON array only with zero emojis.',
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                id: { type: Type.STRING },
+                score: { type: Type.NUMBER },
+                violatesRule: { type: Type.BOOLEAN },
+                ruleMatchBadges: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                },
+                explanation: { type: Type.STRING },
+              },
+              required: [
+                'id',
+                'score',
+                'violatesRule',
+                'ruleMatchBadges',
+                'explanation',
+              ],
+            },
+          },
+        },
+      })
+    );
+    const parsed = JSON.parse((response.text ?? '[]').trim()) as {
+      id: string;
+      score: number;
+      violatesRule: boolean;
+      ruleMatchBadges: string[];
+      explanation: string;
+    }[];
+    const map = new Map(parsed.map((p) => [p.id, p]));
+    return params.candidates.filter((c) => {
+      const evalRes = map.get(c.id);
+      if (!evalRes) return true;
+      if (evalRes.violatesRule || evalRes.score < 60) return false;
+      c.matchExplanation = `${c.matchExplanation} | AI Compliance: ${evalRes.explanation}`;
+      return true;
+    });
+  } catch {
+    return params.candidates;
+  }
+}
+
 
 
 

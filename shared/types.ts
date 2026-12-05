@@ -110,6 +110,41 @@ export interface CreditActionScheduleItem {
   label: string;
 }
 
+export type ActivationStepId =
+  | 'audit_first_brief'
+  | 'connect_channel'
+  | 'verify_rejection_shield'
+  | 'generate_hooks_or_srt'
+  | 'log_first_clip';
+
+export interface ActivationStepStatus {
+  id: ActivationStepId;
+  label: string;
+  estimatedTime: string;
+  rewardCredits: number;
+  rewardUsdLabel: string;
+  completed: boolean;
+  completedAt: string | null;
+}
+
+export interface ActivationChecklistState {
+  completedSteps: Partial<Record<ActivationStepId, string>>;
+  awardedSteps: Partial<Record<ActivationStepId, string>>;
+  dismissed?: boolean;
+  updatedAt?: string;
+}
+
+export interface ActivationChecklistSummary {
+  steps: ActivationStepStatus[];
+  completedCount: number;
+  totalSteps: number;
+  earnedCredits: number;
+  maxCredits: number;
+  earnedUsd: number;
+  maxUsd: number;
+  dismissed: boolean;
+}
+
 export interface UserCreditsResponse {
   ok: boolean;
   credits: CreditWallet;
@@ -117,6 +152,8 @@ export interface UserCreditsResponse {
   teamPoolOwnerEmail?: string | null;
   canClaimDaily: boolean;
   nextDailyClaimAt: string | null;
+  activationChecklist?: ActivationChecklistState;
+  activationSummary?: ActivationChecklistSummary;
 }
 
 export interface AdminAuditLogEntry {
@@ -127,7 +164,8 @@ export interface AdminAuditLogEntry {
     | 'credit_adjustment'
     | 'cookie_update'
     | 'user_manage'
-    | 'role_change';
+    | 'role_change'
+    | 'maintenance_update';
   targetEmail?: string;
   detail: string;
   createdAt: string;
@@ -179,6 +217,32 @@ export interface GlobalAnnouncement {
   message: string;
   updatedAt: string;
   updatedBy?: string;
+}
+
+export type MaintenanceMode = 'off' | 'banner' | 'full';
+
+export interface MaintenanceNotifyEntry {
+  email: string;
+  createdAt: string;
+}
+
+export interface MaintenanceConfig {
+  mode: MaintenanceMode;
+  headline: string;
+  message: string;
+  etaIso: string | null;
+  notifyEmails: MaintenanceNotifyEntry[];
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export interface PublicMaintenanceStatus {
+  ok: boolean;
+  mode: MaintenanceMode;
+  headline: string;
+  message: string;
+  etaIso: string | null;
+  updatedAt?: string;
 }
 
 export type AllowedPlatform = 'tiktok' | 'youtube' | 'instagram';
@@ -271,6 +335,7 @@ export interface User {
   sliceChatUsageCount?: number;
   streakDays?: number;
   streakLastDate?: string;
+  activationChecklist?: ActivationChecklistState;
   lastActiveAt?: string;
   createdAt: string;
 }
@@ -356,6 +421,7 @@ export interface SystemConfig {
   telemetry?: SystemTelemetry;
   featuredCampaigns?: FeaturedCampaignItem[];
   announcement?: GlobalAnnouncement | null;
+  maintenanceConfig?: MaintenanceConfig;
   cookieAuthAlert?: CookieAuthAlert | null;
 }
 
@@ -689,6 +755,8 @@ export interface CookieHealthCheckResult {
 export interface WorkspaceMetaPayload {
   featuredCampaigns: FeaturedCampaignItem[];
   announcement: GlobalAnnouncement | null;
+  cookieAuthAlert?: CookieAuthAlert | null;
+  botStatus?: SystemConfig['botStatus'];
 }
 
 export interface RemixJob {
@@ -915,6 +983,7 @@ export interface AdminOverview {
   featuredCampaigns?: FeaturedCampaignItem[];
   publicAuditFeed?: AdminAuditFeedItem[];
   announcement?: GlobalAnnouncement | null;
+  maintenanceConfig?: MaintenanceConfig;
   totalCampaigns: number;
   totalRemixJobs: number;
   activities?: AdminActivityItem[];
@@ -1178,5 +1247,26 @@ export interface DiscoverCampaignsResponse {
   lastSyncedAt: string | null;
   nextRefreshAvailableAt?: string | null;
   source?: 'live' | 'cached_fallback' | 'featured_fallback';
+}
+
+export type PulseEventKind = 'audit' | 'shield' | 'payout' | 'upgrade' | 'hooks';
+
+export interface PulseEvent {
+  id: string;
+  kind: PulseEventKind;
+  actorLabel: string;
+  prefixText: string;
+  highlightText: string;
+  suffixText: string;
+  sourceLabel: string;
+  locationLabel: string;
+  timestamp: string;
+  relativeTimeLabel: string;
+}
+
+export interface PulseFeedResponse {
+  ok: boolean;
+  events: PulseEvent[];
+  generatedAt: string;
 }
 

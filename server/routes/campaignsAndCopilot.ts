@@ -32,6 +32,7 @@ import {
   CREDIT_ACTION_COSTS,
   type ClipfyDatabase,
   chargeCreditsAtomic,
+  completeActivationStep,
   getCampaignBudgetMetrics,
   getDbSnapshot,
   incrementCacheHitSaved,
@@ -51,8 +52,10 @@ import {
 import {
   analyzeFileWithGemini,
   auditSubmissionRejectionShield,
+  evaluateClipsComplianceWithGemini,
   generateCopilotReply,
   generateHookAndCapCutStudio,
+  getGeminiClient,
 } from '../gemini';
 import { type AuthedRequest, requireAuth } from '../middleware/auth';
 import { analyzeRateLimiter, createRateLimiter } from '../middleware/rateLimit';
@@ -353,11 +356,18 @@ campaignsRouter.get('/', (req: AuthedRequest, res) => {
 });
 
 // Declared BEFORE /:id so static paths are never matched as a campaign id
-campaignsRouter.get('/workspace-meta', (_req: AuthedRequest, res) => {
+campaignsRouter.get('/workspace-meta', (req: AuthedRequest, res) => {
   const db = getDbSnapshot();
+  const isStaff = Boolean(req.user?.is_admin || req.user?.isModerator);
   res.json({
     featuredCampaigns: db.systemConfig.featuredCampaigns || [],
     announcement: db.systemConfig.announcement || null,
+    ...(isStaff
+      ? {
+          cookieAuthAlert: db.systemConfig.cookieAuthAlert || null,
+          botStatus: db.systemConfig.botStatus,
+        }
+      : {}),
   });
 });
 
@@ -965,6 +975,7 @@ export async function executeCampaignPipeline(params: {
     if (owner) {
       owner.campaignsAnalyzedCount = (owner.campaignsAnalyzedCount ?? 0) + 1;
       recordUserClipperStreak(db, owner.id);
+      completeActivationStep(db, owner.id, 'audit_first_brief');
     }
 
     if (scraped.usedBotAutoJoin) {
@@ -1179,6 +1190,7 @@ export async function serveCachedCampaignToUser(params: {
     if (owner) {
       owner.campaignsAnalyzedCount = (owner.campaignsAnalyzedCount ?? 0) + 1;
       recordUserClipperStreak(db, owner.id);
+      completeActivationStep(db, owner.id, 'audit_first_brief');
     }
 
     incrementCacheHitSaved(db, 1);
@@ -1619,7 +1631,7 @@ campaignsRouter.post('/:id/add-video', async (req: AuthedRequest, res) => {
   }
 });
 
-campaignsRouter.post('/:id/preflight-check', (req: AuthedRequest, res) => {
+campaignsRouter.post('/:id/preflight-check', async (req: AuthedRequest, res) => {
   const db = getDbSnapshot();
   const campaign = db.campaigns.find(
     (c) =>
@@ -1649,7 +1661,20 @@ campaignsRouter.post('/:id/preflight-check', (req: AuthedRequest, res) => {
     usesOriginalFootageOnly: Boolean(body.usesOriginalFootageOnly),
   });
 
-  res.json({ result });
+  const updatedOwner = await mutateDb((mDb) => {
+    appendActivity(mDb, {
+      userId: req.user!.id,
+      type: 'video_scan',
+      title: `Preflight Shield Check (${campaign.title})`,
+      detail: `Checked ${result.items.length} brief rules.`,
+      creditsDelta: 0,
+    });
+    completeActivationStep(mDb, req.user!.id, 'verify_rejection_shield');
+    const owner = mDb.users.find((u) => u.id === req.user!.id);
+    return owner ? toPublicUser(owner, mDb) : undefined;
+  });
+
+  res.json({ result, ...(updatedOwner ? { user: updatedOwner } : {}) });
 });
 
 campaignsRouter.post(
@@ -1689,9 +1714,12 @@ campaignsRouter.post(
       Number.isFinite(Date.parse(cachedEntry.cachedAt)) &&
       nowMs - Date.parse(cachedEntry.cachedAt) < CACHE_TTL_MS
     ) {
-      await mutateDb((mDb) => {
+      const cachedOwner = await mutateDb((mDb) => {
         incrementCacheHitSaved(mDb, 1);
         touchUserActivity(mDb, req.user!.id);
+        completeActivationStep(mDb, req.user!.id, 'generate_hooks_or_srt');
+        const owner = mDb.users.find((u) => u.id === req.user!.id);
+        return owner ? toPublicUser(owner, mDb) : undefined;
       });
       res.json({
         studio: {
@@ -1701,6 +1729,7 @@ campaignsRouter.post(
         },
         cached: true,
         creditsCharged: 0,
+        ...(cachedOwner ? { user: cachedOwner } : {}),
         tailoredToDna: Boolean(clipperDna),
       });
       return;
@@ -1758,6 +1787,7 @@ campaignsRouter.post(
         detail: `Generated ${studio.hooks.length} hooks and ${studio.blueprints.length} CapCut blueprints via ${studio.modelUsed}.`,
         creditsDelta: -CREDIT_ACTION_COSTS.hook_studio,
       });
+      completeActivationStep(mDb, req.user!.id, 'generate_hooks_or_srt');
       const owner = mDb.users.find((u) => u.id === req.user!.id);
       return owner ? toPublicUser(owner, mDb) : undefined;
     });
@@ -1826,9 +1856,12 @@ hooksRouter.post('/', hookStudioRateLimiter, async (req: AuthedRequest, res) => 
       Number.isFinite(Date.parse(cachedEntry.cachedAt)) &&
       nowMs - Date.parse(cachedEntry.cachedAt) < CACHE_TTL_MS
     ) {
-      await mutateDb((mDb) => {
+      const cachedOwner = await mutateDb((mDb) => {
         incrementCacheHitSaved(mDb, 1);
         touchUserActivity(mDb, req.user!.id);
+        completeActivationStep(mDb, req.user!.id, 'generate_hooks_or_srt');
+        const owner = mDb.users.find((u) => u.id === req.user!.id);
+        return owner ? toPublicUser(owner, mDb) : undefined;
       });
       res.json({
         studio: {
@@ -1838,6 +1871,7 @@ hooksRouter.post('/', hookStudioRateLimiter, async (req: AuthedRequest, res) => 
         },
         cached: true,
         creditsCharged: 0,
+        ...(cachedOwner ? { user: cachedOwner } : {}),
         tailoredToDna: Boolean(clipperDna),
       });
       return;
@@ -1888,6 +1922,7 @@ hooksRouter.post('/', hookStudioRateLimiter, async (req: AuthedRequest, res) => 
       }
       mDb.systemConfig.telemetry.geminiCalls += 1;
       touchUserActivity(mDb, req.user!.id);
+      completeActivationStep(mDb, req.user!.id, 'generate_hooks_or_srt');
       const owner = mDb.users.find((u) => u.id === req.user!.id);
       return owner ? toPublicUser(owner, mDb) : undefined;
     });
@@ -2028,6 +2063,7 @@ campaignsRouter.post(
         detail: `${campaign.title} audited via ${audit.modelUsed}.`,
         creditsDelta: -CREDIT_ACTION_COSTS.rejection_shield,
       });
+      completeActivationStep(mDb, req.user!.id, 'verify_rejection_shield');
       const owner = mDb.users.find((u) => u.id === req.user!.id);
       return owner ? toPublicUser(owner, mDb) : undefined;
     });
@@ -2418,4 +2454,74 @@ analyzeBatchRouter.post('/', analyzeRateLimiter, async (req: AuthedRequest, res)
 
   res.json(responsePayload);
 });
+
+campaignsRouter.post('/clips/command', requireAuth, async (req: AuthedRequest, res) => {
+  const { campaignId, command } = req.body as {
+    campaignId?: string;
+    command?: string;
+  };
+  if (!campaignId || !command?.trim()) {
+    res.status(400).json({ error: 'campaignId and command are required.' });
+    return;
+  }
+  const db = getDbSnapshot();
+  const campaign = db.campaigns.find(
+    (c) => c.id === campaignId && (c.userId === req.user!.id || req.user!.is_admin)
+  );
+  if (!campaign) {
+    res.status(404).json({ error: 'Campaign not found.' });
+    return;
+  }
+
+  try {
+    const ai = getGeminiClient();
+    const parseResp = await ai.models.generateContent({
+      model: 'gemini-3.5-flash-lite',
+      contents: `COMMAND: "${command.trim()}"\nCAMPAIGN: "${campaign.title}"\nExtract search query as JSON: { "query": string }`,
+      config: { responseMimeType: 'application/json' },
+    });
+    const parsed = JSON.parse((parseResp.text ?? '{}').trim()) as {
+      query?: string;
+    };
+    const searchQuery = parsed.query || command.trim();
+
+    const discovery = await runCompetitorDiscovery({
+      campaignId: campaign.id,
+      searchQueries: [searchQuery, ...(campaign.rules?.mandatoryHashtags || [])],
+      allowedPlatforms: campaign.allowedPlatforms,
+      startDate: campaign.startDate,
+      strictMatchTerms: campaign.strictMatchTerms || [],
+      searchStrategy: campaign.searchStrategy,
+      rules: campaign.rules,
+      campaignContext: { title: campaign.title, summary: campaign.summary },
+      systemConfig: db.systemConfig,
+    });
+
+    const evaluated = await evaluateClipsComplianceWithGemini({
+      candidates: discovery.videos,
+      rules: campaign.rules,
+      campaignTitle: campaign.title,
+    });
+
+    const updatedVideos = evaluated.slice(0, 5);
+    await mutateDb((d) => {
+      const target = d.campaigns.find((c) => c.id === campaign.id);
+      if (target) {
+        target.videos = updatedVideos;
+        target.updatedAt = new Date().toISOString();
+      }
+    });
+
+    res.json({
+      success: true,
+      reply: `Executed command "${command}": found and verified ${updatedVideos.length} matching clips for ${searchQuery}.`,
+      videos: updatedVideos,
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Clip command execution failed.',
+    });
+  }
+});
+
 

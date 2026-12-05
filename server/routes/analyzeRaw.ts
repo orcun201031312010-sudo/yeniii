@@ -11,6 +11,7 @@ import {
 } from '../../shared/engine';
 import {
   appendActivity,
+  completeActivationStep,
   getCampaignBudgetMetrics,
   getDbSnapshot,
   mutateDb,
@@ -330,6 +331,7 @@ export function createAnalyzeRawRouter(
         if (owner) {
           owner.campaignsAnalyzedCount = (owner.campaignsAnalyzedCount ?? 0) + 1;
           recordUserClipperStreak(db, owner.id);
+          completeActivationStep(db, owner.id, 'audit_first_brief');
         }
 
         if (!db.systemConfig.telemetry) {

@@ -1,11 +1,12 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowRight,
   ClipboardPaste,
+  Coins,
   FileText,
   Flame,
-  FolderKanban,
   ImagePlus,
   Link2,
   Loader2,
@@ -14,26 +15,32 @@ import {
   Radio,
   RefreshCw,
   Search,
-  ShieldCheck,
   Sparkles,
   Upload,
-  Wand2,
   X,
 } from 'lucide-react';
 import type {
   Campaign,
   CandidateVideo,
+  CookieAuthAlert,
   FeaturedCampaignItem,
   GlobalAnnouncement,
+  PublicMaintenanceStatus,
   PublicUser,
+  SystemConfig,
   UserNotification,
   WinnerXRayResult,
 } from '../shared/types';
-import { computeVideoViewsPerDay, normalizeCampaignSlug } from '../shared/engine';
+import {
+  computeMonthlyPayoutSummary,
+  computeVideoViewsPerDay,
+  normalizeCampaignSlug,
+} from '../shared/engine';
 import { api, getAuthToken, setAuthToken, type TrackerPayload } from './lib/api';
 import { captureReferralCodeFromUrl } from './lib/growthPack';
 import { AdminAccessModal } from './components/AdminAccessModal';
 import { AdminPanelModal } from './components/AdminPanelModal';
+import { ActivationChecklistCard } from './components/ActivationChecklistCard';
 import { AuthScreen } from './components/AuthScreen';
 import { SliceOnboardingModal } from './components/SliceOnboardingModal';
 import { CampaignRadarTab } from './components/CampaignRadarTab';
@@ -42,6 +49,11 @@ import { ConnectedChannelsTab } from './components/ConnectedChannelsTab';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { HookCapCutStudioTab } from './components/HookCapCutStudioTab';
 import { LandingPage } from './components/LandingPage';
+import {
+  AdminMaintenanceBypassBar,
+  MaintenanceBanner,
+  MaintenanceScreen,
+} from './components/MaintenanceScreen';
 import { MyClipsAndSavedTab } from './components/MyClipsAndSavedTab';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { RejectionShieldTab } from './components/RejectionShieldTab';
@@ -49,43 +61,31 @@ import { SettingsModal } from './components/SettingsModal';
 import { Top5VideosPanel } from './components/Top5VideosPanel';
 import { WinnerXRayModal } from './components/WinnerXRayModal';
 import { WorkspaceNavbar } from './components/WorkspaceNavbar';
+import { WorkspaceSidebar, type SidebarTabId } from './components/WorkspaceSidebar';
 import { PricingModal } from './components/PricingModal';
 import { CheckoutModal } from './components/CheckoutModal';
-import { ReferralModal } from './components/ReferralModal';
-import { LeaderboardModal } from './components/LeaderboardModal';
-import { AccountSettingsModal } from './components/AccountSettingsModal';
+import { WorkspaceLeaderboardView } from './components/WorkspaceLeaderboardView';
+import { WorkspaceReferralsView } from './components/WorkspaceReferralsView';
+import { WorkspaceFlexView } from './components/WorkspaceFlexView';
+import { WorkspaceSettingsView } from './components/WorkspaceSettingsView';
+import { StudioInboxPanel } from './components/StudioInboxPanel';
 import { CommandPalette } from './components/CommandPalette';
 import { CookieConsent } from './components/CookieConsent';
 import { SupportWidget } from './components/SupportWidget';
 import { ToastProvider, useToast } from './components/ui/ToastStack';
 import { AnimatedNumber, TiltSpotlightCard } from './components/MotionPrimitives';
 import { PublicBriefView } from './components/PublicBriefView';
+import { PoolDrainToast } from './components/PoolDrainToast';
 import { SliceCopilotDock } from './components/SliceCopilotDock';
-import { playScanComplete } from './utils/studioSound';
+import { playPoolAlert, playShieldLock, playSliceTick } from './utils/soundFx';
 import { trackEvent } from './utils/telemetry';
 
-type WorkspaceTab =
-  | 'brief'
-  | 'studio'
-  | 'shield'
-  | 'radar'
-  | 'channels'
-  | 'my_clips';
-
-const WORKSPACE_TABS: {
-  id: WorkspaceTab;
-  label: string;
-  icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
-}[] = [
-  { id: 'brief', label: 'Brief & Top 5', icon: FileText },
-  { id: 'studio', label: 'AI Hook Studio', icon: Wand2 },
-  { id: 'shield', label: 'Rejection Shield', icon: ShieldCheck },
-  { id: 'radar', label: 'Campaign Radar', icon: Radar },
-  { id: 'channels', label: 'Connected Channels', icon: Radio },
-  { id: 'my_clips', label: 'My Clips', icon: FolderKanban },
-];
+type WorkspaceTab = SidebarTabId;
 
 const DISMISSED_BANNER_KEY = 'clipfy_dismissed_announcement_at';
+const SIDEBAR_COLLAPSED_KEY = 'clipfy_sidebar_collapsed';
+const DISMISSED_CONTEXT_BANNER_KEY = 'clipfy_dismissed_context_banner';
+const DISMISSED_POOL_DRAIN_KEY = 'clipfy_dismissed_pool_drain_slugs';
 
 function ClipfyWorkspace() {
   const { pushToast } = useToast();
@@ -146,11 +146,44 @@ function ClipfyWorkspace() {
   const [adminAccessOpen, setAdminAccessOpen] = useState(false);
   const [pricingModalOpen, setPricingModalOpen] = useState(false);
   const [checkoutModalOpen, setCheckoutModalOpen] = useState(false);
-  const [referralModalOpen, setReferralModalOpen] = useState(false);
-  const [leaderboardModalOpen, setLeaderboardModalOpen] = useState(false);
-  const [accountModalOpen, setAccountModalOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [supportWidgetOpen, setSupportWidgetOpen] = useState(false);
+  const [creditsPopoverOpen, setCreditsPopoverOpen] = useState(false);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return typeof window !== 'undefined'
+        ? window.localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1'
+        : false;
+    } catch {
+      return false;
+    }
+  });
+  const [cookieAuthAlert, setCookieAuthAlert] = useState<CookieAuthAlert | null>(null);
+  const [botStatus, setBotStatus] = useState<SystemConfig['botStatus'] | undefined>(undefined);
+  const [dismissedContextBannerKey, setDismissedContextBannerKey] = useState<string | null>(() => {
+    try {
+      return typeof window !== 'undefined'
+        ? window.sessionStorage.getItem(DISMISSED_CONTEXT_BANNER_KEY)
+        : null;
+    } catch {
+      return null;
+    }
+  });
+  const [dismissedDrainSlugs, setDismissedDrainSlugs] = useState<string[]>(() => {
+    try {
+      if (typeof window === 'undefined') return [];
+      const raw = window.sessionStorage.getItem(DISMISSED_POOL_DRAIN_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed)
+        ? parsed.filter((item): item is string => typeof item === 'string')
+        : [];
+    } catch {
+      return [];
+    }
+  });
+  const lastAlertedDrainIdRef = useRef<string | null>(null);
   const [checkoutCycle, setCheckoutCycle] = useState<'monthly' | 'yearly'>('monthly');
   const [checkoutPlan, setCheckoutPlan] = useState<'pro' | 'agency'>('pro');
 
@@ -170,6 +203,10 @@ function ClipfyWorkspace() {
   const [authModalMode, setAuthModalMode] = useState<'login' | 'register'>(
     'login'
   );
+  const [maintenanceStatus, setMaintenanceStatus] =
+    useState<PublicMaintenanceStatus | null>(null);
+  const [refreshingMaintenance, setRefreshingMaintenance] = useState(false);
+  const [maintenanceAuthOpen, setMaintenanceAuthOpen] = useState(false);
   const [pendingHeroUrl, setPendingHeroUrl] = useState<string | null>(null);
   const [briefToken, setBriefToken] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
@@ -177,15 +214,30 @@ function ClipfyWorkspace() {
     return raw && raw.trim() ? raw.trim() : null;
   });
 
+  const refreshMaintenanceStatus = useCallback(async (showSpinner = false) => {
+    if (showSpinner) setRefreshingMaintenance(true);
+    try {
+      const status = await api.getStatus();
+      if (status && typeof status.mode === 'string') {
+        setMaintenanceStatus(status);
+      }
+    } catch {
+      // keep previous known maintenance status if network check momentarily fails
+    } finally {
+      if (showSpinner) setRefreshingMaintenance(false);
+    }
+  }, []);
+
   const loadWorkspaceData = useCallback(async () => {
     try {
-      const [campRes, sessionRes, metaRes, notifRes, trackerRes] =
+      const [campRes, sessionRes, metaRes, notifRes, trackerRes, activationRes] =
         await Promise.all([
           api.listCampaigns(),
           api.getCrSessionStatus().catch(() => null),
           api.getWorkspaceMeta().catch(() => null),
           api.getNotifications().catch(() => null),
           api.listTrackerClips().catch(() => null),
+          api.getActivationChecklist().catch(() => null),
         ]);
       const nextCampaigns = Array.isArray(campRes?.campaigns)
         ? campRes.campaigns
@@ -205,6 +257,8 @@ function ClipfyWorkspace() {
             : []
         );
         setAnnouncement(metaRes.announcement ?? null);
+        setCookieAuthAlert(metaRes.cookieAuthAlert ?? null);
+        setBotStatus(metaRes.botStatus);
       }
       if (notifRes) {
         setNotifications(
@@ -214,6 +268,9 @@ function ClipfyWorkspace() {
       }
       if (trackerRes) {
         setTrackerPayload(trackerRes);
+      }
+      if (activationRes?.user?.id) {
+        setUser(activationRes.user);
       }
     } catch (err) {
       setWorkspaceError(
@@ -230,10 +287,19 @@ function ClipfyWorkspace() {
     const autostart = params.get('autostart') === '1';
 
     async function bootstrapSession() {
+      const statusPromise = api
+        .getStatus()
+        .then((status) => {
+          if (!cancelled && status && typeof status.mode === 'string') {
+            setMaintenanceStatus(status);
+          }
+        })
+        .catch(() => {});
+
       const existingToken = getAuthToken();
       if (existingToken) {
         try {
-          const res = await api.me();
+          const [res] = await Promise.all([api.me(), statusPromise]);
           if (!cancelled && res?.user?.id) {
             setUser(res.user);
             setAuthError(null);
@@ -282,15 +348,21 @@ function ClipfyWorkspace() {
           // Ignore autostart failure if already claimed
         }
       }
+      await statusPromise;
       if (!cancelled) setBooting(false);
     }
 
     void bootstrapSession();
 
+    const statusPoll = window.setInterval(() => {
+      void refreshMaintenanceStatus(false);
+    }, 25_000);
+
     return () => {
       cancelled = true;
+      window.clearInterval(statusPoll);
     };
-  }, []);
+  }, [refreshMaintenanceStatus]);
 
   const userId = user?.id ?? null;
 
@@ -365,7 +437,7 @@ function ClipfyWorkspace() {
           setUser(res.user);
         }
         if (res?.campaign?.id) {
-          playScanComplete();
+          playShieldLock();
           setCampaigns((prev) => {
             const exists = prev.some((c) => c.id === res.campaign.id);
             return exists
@@ -520,7 +592,7 @@ function ClipfyWorkspace() {
         setUser(res.user);
       }
       if (res?.campaign?.id) {
-        playScanComplete();
+        playShieldLock();
         setCampaigns((prev) => [
           res.campaign,
           ...prev.filter((c) => c.id !== res.campaign.id),
@@ -784,6 +856,27 @@ function ClipfyWorkspace() {
     });
   }, []);
 
+  function handleToggleSidebarCollapsed() {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(SIDEBAR_COLLAPSED_KEY, next ? '1' : '0');
+      } catch {
+        // Ignore storage error
+      }
+      return next;
+    });
+  }
+
+  function handleDismissContextBanner(bannerKey: string) {
+    setDismissedContextBannerKey(bannerKey);
+    try {
+      window.sessionStorage.setItem(DISMISSED_CONTEXT_BANNER_KEY, bannerKey);
+    } catch {
+      // Ignore storage error
+    }
+  }
+
   function handleSignOut() {
     setAuthToken(null);
     setAuthError(null);
@@ -807,7 +900,78 @@ function ClipfyWorkspace() {
     setUnreadNotifCount(0);
     setHasUnreadSupport(false);
     setTrackerPayload(null);
+    setMobileSidebarOpen(false);
+    setCreditsPopoverOpen(false);
+    setCookieAuthAlert(null);
+    setBotStatus(undefined);
+    lastAlertedDrainIdRef.current = null;
   }
+
+  function handleDismissPoolDrain(selected: Campaign) {
+    const slug = normalizeCampaignSlug(
+      selected.campaignSlug || selected.crCampaignId
+    );
+    if (!slug) return;
+    setDismissedDrainSlugs((prev) => {
+      if (prev.includes(slug)) return prev;
+      const next = [...prev, slug];
+      try {
+        window.sessionStorage.setItem(
+          DISMISSED_POOL_DRAIN_KEY,
+          JSON.stringify(next)
+        );
+      } catch {
+        // Ignore storage error
+      }
+      return next;
+    });
+  }
+
+  const poolDrainCampaign = useMemo(() => {
+    if (!user || viewingLanding || campaigns.length === 0) return null;
+    const watchedSlugs = (user.watchedCampaignSlugs || [])
+      .map((s) => normalizeCampaignSlug(s))
+      .filter(Boolean);
+    if (watchedSlugs.length === 0) return null;
+
+    const watchedSet = new Set(watchedSlugs);
+    const dismissedSet = new Set(dismissedDrainSlugs);
+
+    const eligible = campaigns
+      .map((c) => {
+        const slug = normalizeCampaignSlug(c.campaignSlug || c.crCampaignId);
+        if (!slug || !watchedSet.has(slug) || dismissedSet.has(slug)) {
+          return null;
+        }
+        const pct =
+          typeof c.budgetRemainingPercent === 'number'
+            ? c.budgetRemainingPercent
+            : null;
+        const isCritical =
+          (pct !== null && pct < 25) ||
+          (typeof c.budgetBurn?.estimatedHoursLeft === 'number' &&
+            c.budgetBurn.estimatedHoursLeft < 6);
+        if (!isCritical) return null;
+        return {
+          campaign: c,
+          pct: pct !== null ? pct : 0,
+        };
+      })
+      .filter((item): item is { campaign: Campaign; pct: number } => item !== null)
+      .sort((a, b) => a.pct - b.pct);
+
+    return eligible[0]?.campaign || null;
+  }, [user, viewingLanding, campaigns, dismissedDrainSlugs]);
+
+  useEffect(() => {
+    const drainId = poolDrainCampaign?.id || null;
+    if (drainId && lastAlertedDrainIdRef.current !== drainId) {
+      lastAlertedDrainIdRef.current = drainId;
+      playPoolAlert();
+    } else if (!drainId) {
+      lastAlertedDrainIdRef.current = null;
+    }
+  }, [poolDrainCampaign?.id]);
 
   if (booting) {
     return (
@@ -815,6 +979,43 @@ function ClipfyWorkspace() {
         <Loader2 className="w-4 h-4 animate-spin text-zinc-400" strokeWidth={1.75} />
         <span className="text-zinc-400">Loading Clipfy Studio...</span>
       </div>
+    );
+  }
+
+  if (maintenanceStatus?.mode === 'full' && !user?.is_admin) {
+    return (
+      <>
+        <OfflineIndicator />
+        <MaintenanceScreen
+          status={maintenanceStatus}
+          signedInUser={user}
+          onOpenAdminSignIn={() => setMaintenanceAuthOpen(true)}
+          onSignOutNonAdmin={() => void handleSignOut()}
+          onRefreshStatus={() => void refreshMaintenanceStatus(true)}
+          refreshingStatus={refreshingMaintenance}
+        />
+        {maintenanceAuthOpen && (
+          <AuthScreen
+            isModal
+            initialMode="login"
+            onClose={() => setMaintenanceAuthOpen(false)}
+            onAuthenticated={(u) => {
+              if (u?.id) {
+                setAuthError(null);
+                setMaintenanceAuthOpen(false);
+                setUser(u);
+                if (!u.is_admin) {
+                  pushToast({
+                    kind: 'info',
+                    title: 'Full Studio Lock Active',
+                    detail: 'Only authenticated Admin accounts can bypass maintenance lock.',
+                  });
+                }
+              }
+            }}
+          />
+        )}
+      </>
     );
   }
 
@@ -861,6 +1062,13 @@ function ClipfyWorkspace() {
         <LandingPage
           user={user}
           initialHeroUrl={pendingHeroUrl || campaignUrl}
+          maintenanceStatus={maintenanceStatus}
+          onOpenAdminConsole={() => {
+            if (user?.is_admin || user?.isModerator) {
+              setViewingLanding(false);
+              setAdminModalOpen(true);
+            }
+          }}
           onOpenAuth={(mode, pendingUrl) => {
             if (pendingUrl) {
               setPendingHeroUrl(pendingUrl);
@@ -957,13 +1165,98 @@ function ClipfyWorkspace() {
   });
   const radarCount = campaigns.length + unanalyzedFeatured.length;
 
+  const hasMissingThemePageBio = linkedThemePages.some((p) => !p.bioUrl?.trim());
+  const requiredBioUrls = activeCampaign?.rules?.requiredBioUrls || [];
+  const hasMissingCampaignBioOnConnectedChannel = Boolean(
+    requiredBioUrls.length > 0 &&
+      connectedChannelsCount > 0 &&
+      linkedThemePages.every((p) => !p.bioUrl?.trim()) &&
+      linkedYoutubeChannels.every(
+        (ch) =>
+          !requiredBioUrls.some((req) =>
+            (ch.description || '').toLowerCase().includes(req.url.toLowerCase())
+          )
+      )
+  );
+
+  const contextualBanner: {
+    id: string;
+    tone: 'rose' | 'amber';
+    title: string;
+    detail: string;
+    ctaLabel: string;
+    onAction: () => void;
+  } | null =
+    isStaffAdmin &&
+    (Boolean(cookieAuthAlert) || botStatus === 'expired' || botStatus === 'rejected')
+      ? {
+          id: 'cookie_expired',
+          tone: 'rose',
+          title: 'Content Rewards Cookie Expired — Update in Admin',
+          detail:
+            cookieAuthAlert?.message ||
+            'Bot session needs fresh Content Rewards cookies to fetch gated briefs.',
+          ctaLabel: 'Update in Admin',
+          onAction: () => setAdminModalOpen(true),
+        }
+      : (user.credits ?? 0) < 5
+      ? {
+          id: 'low_credits',
+          tone: 'amber',
+          title: 'Low Studio Credits (< $1.00 / 5 Cr) — Claim Daily Bonus or Upgrade',
+          detail:
+            'Top up non-cash Studio Credits via your daily check-in bonus or upgrade plan.',
+          ctaLabel: 'Open Credits',
+          onAction: () => setCreditsPopoverOpen(true),
+        }
+      : hasMissingThemePageBio || hasMissingCampaignBioOnConnectedChannel
+      ? {
+          id: 'bio_link_missing',
+          tone: 'amber',
+          title: 'Bio Link Missing on Connected Channel',
+          detail:
+            'Add your required campaign bio link on your connected theme page or channel to avoid payout rejections.',
+          ctaLabel: 'Fix in Channels',
+          onAction: () => setActiveTab('channels'),
+        }
+      : null;
+
+  const showContextualBanner = Boolean(
+    contextualBanner && dismissedContextBannerKey !== contextualBanner.id
+  );
+
+  const flexClips = trackerPayload?.clips || [];
+  const flexPayoutSummary = computeMonthlyPayoutSummary(
+    flexClips,
+    trackerPayload?.monthlyGoalUsd ?? user.monthlyGoalUsd
+  );
+  const flexTotalViews = flexClips.reduce(
+    (sum, clip) => sum + (Number(clip.views) || 0),
+    0
+  );
+  const isFullCanvasSecondaryTab =
+    activeTab === 'leaderboard' ||
+    activeTab === 'referrals' ||
+    activeTab === 'flex' ||
+    activeTab === 'settings' ||
+    activeTab === 'inbox';
+
   return (
-    <div className="relative min-h-screen bg-[#09090B] text-zinc-100 flex flex-col overflow-x-hidden">
+    <div className="relative min-h-screen bg-[#09090B] text-zinc-100 flex flex-col overflow-x-clip">
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-x-0 top-0 h-[420px] studio-spotlight"
       />
       <OfflineIndicator />
+      {maintenanceStatus?.mode === 'full' && user.is_admin && (
+        <AdminMaintenanceBypassBar
+          etaIso={maintenanceStatus.etaIso}
+          onOpenAdminConsole={() => setAdminModalOpen(true)}
+        />
+      )}
+      {maintenanceStatus?.mode === 'banner' && (
+        <MaintenanceBanner status={maintenanceStatus} />
+      )}
 
       {/* Understated Founder's Release Strip for Free users */}
       {!isPro && (
@@ -996,10 +1289,10 @@ function ClipfyWorkspace() {
       )}
 
       <WorkspaceNavbar
-user={user}
-onUserUpdated={(u) => {
-  if (u?.id) setUser(u);
-}}
+        user={user}
+        onUserUpdated={(u) => {
+          if (u?.id) setUser(u);
+        }}
         campaigns={campaigns}
         activeCampaign={activeCampaign}
         planStatusLabel={planStatusLabel}
@@ -1007,15 +1300,28 @@ onUserUpdated={(u) => {
         notifications={notifications}
         unreadNotifCount={unreadNotifCount}
         hasUnreadSupport={hasUnreadSupport}
+        announcement={announcement}
+        maintenanceStatus={maintenanceStatus}
         onGoHome={() => setViewingLanding(true)}
         onSelectCampaign={(selected) => {
+          playSliceTick();
           setActiveCampaignId(selected?.id || null);
           if (selected?.url) setCampaignUrl(selected.url);
           setWorkspaceError(null);
         }}
         onOpenCommandPalette={() => setCommandPaletteOpen(true)}
-        onOpenLeaderboard={() => setLeaderboardModalOpen(true)}
-        onOpenReferrals={() => setReferralModalOpen(true)}
+        onOpenLeaderboard={() => {
+          playSliceTick();
+          setActiveTab('leaderboard');
+        }}
+        onOpenReferrals={() => {
+          playSliceTick();
+          setActiveTab('referrals');
+        }}
+        onNavigateTab={(tabId) => {
+          playSliceTick();
+          setActiveTab(tabId);
+        }}
         onMarkNotificationsRead={(notificationId) => {
           void handleMarkNotificationsRead(notificationId);
         }}
@@ -1024,37 +1330,128 @@ onUserUpdated={(u) => {
           void analyzeCampaignUrl(url);
         }}
         onOpenAdmin={() => setAdminModalOpen(true)}
-        onOpenAccount={() => setAccountModalOpen(true)}
+        onOpenAccount={() => {
+          playSliceTick();
+          setActiveTab('settings');
+        }}
         onOpenPricing={() => setPricingModalOpen(true)}
         onOpenCookieSettings={() => setCookieModalOpen(true)}
         onSignOut={handleSignOut}
+        onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
+        creditsOpen={creditsPopoverOpen}
+        onCreditsOpenChange={setCreditsPopoverOpen}
       />
 
-      {/* Main Content */}
-      <main className="relative flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 space-y-5">
-        {/* Global Announcement Banner (if set by Admin) */}
-        {showAnnouncementBanner && announcement && (
-          <div
-            role="status"
-            className="animate-studio-enter rounded-xl bg-[#111113] border border-indigo-500/30 px-4 py-3 flex items-center justify-between gap-3 text-xs sm:text-sm text-zinc-200"
-          >
-            <div className="flex items-start sm:items-center gap-2.5 min-w-0">
-              <Megaphone className="w-4 h-4 text-indigo-400 shrink-0 mt-0.5 sm:mt-0" strokeWidth={1.75} />
-              <p className="break-words">{announcement.message}</p>
-            </div>
-            <button
-              type="button"
-              onClick={handleDismissAnnouncement}
-              aria-label="Dismiss announcement"
-              className="p-1 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 cursor-pointer shrink-0 transition-colors"
-            >
-              <X className="w-4 h-4" strokeWidth={1.75} />
-            </button>
-          </div>
-        )}
+      {/* Workspace Body: Left Studio Sidebar Rail + Main Canvas */}
+      <div className="relative flex flex-1 min-h-0">
+        <WorkspaceSidebar
+          user={user}
+          activeTab={activeTab}
+          collapsed={sidebarCollapsed}
+          mobileOpen={mobileSidebarOpen}
+          activeCampaignTopCount={activeTopCount}
+          radarCount={radarCount}
+          connectedChannelsCount={connectedChannelsCount}
+          trackedClipsCount={trackedClipsCount}
+          hasUnreadSupport={hasUnreadSupport}
+          onSelectTab={(tab) => {
+            playSliceTick();
+            setActiveTab(tab);
+          }}
+          onToggleCollapse={handleToggleSidebarCollapsed}
+          onCloseMobile={() => setMobileSidebarOpen(false)}
+          onOpenLeaderboard={() => {
+            playSliceTick();
+            setActiveTab('leaderboard');
+          }}
+          onOpenReferrals={() => {
+            playSliceTick();
+            setActiveTab('referrals');
+          }}
+          onOpenFlexCard={() => {
+            playSliceTick();
+            setActiveTab('flex');
+          }}
+          onOpenAdmin={() => setAdminModalOpen(true)}
+          onOpenAccount={() => {
+            playSliceTick();
+            setActiveTab('settings');
+          }}
+        />
 
-        {/* Featured Campaigns Strip */}
-        {featuredCampaigns.length > 0 && (
+        {/* Main Content */}
+        <main className="relative flex-1 min-w-0 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 pb-24 space-y-5">
+          {/* Contextual Top Studio Action Banner */}
+          {showContextualBanner && contextualBanner && (
+            <div
+              role="status"
+              className={`animate-studio-enter rounded-xl bg-[#111113] border px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs ${
+                contextualBanner.tone === 'rose'
+                  ? 'border-rose-500/35 text-rose-200'
+                  : 'border-amber-500/35 text-amber-100'
+              }`}
+            >
+              <div className="flex items-start sm:items-center gap-2.5 min-w-0">
+                {contextualBanner.id === 'low_credits' ? (
+                  <Coins className="w-4 h-4 text-amber-400 shrink-0 mt-0.5 sm:mt-0" strokeWidth={1.75} />
+                ) : contextualBanner.id === 'bio_link_missing' ? (
+                  <Radio className="w-4 h-4 text-amber-400 shrink-0 mt-0.5 sm:mt-0" strokeWidth={1.75} />
+                ) : (
+                  <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5 sm:mt-0" strokeWidth={1.75} />
+                )}
+                <div className="min-w-0 space-y-0.5">
+                  <div className="font-semibold text-zinc-100">{contextualBanner.title}</div>
+                  <p className="text-[11px] text-zinc-400 break-words">{contextualBanner.detail}</p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={contextualBanner.onAction}
+                  className={`h-7 px-3 rounded-lg text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                    contextualBanner.tone === 'rose'
+                      ? 'bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 border border-rose-500/30'
+                      : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border border-amber-500/30'
+                  }`}
+                >
+                  {contextualBanner.ctaLabel}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDismissContextBanner(contextualBanner.id)}
+                  aria-label="Dismiss studio alert"
+                  className="p-1 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 cursor-pointer transition-colors"
+                >
+                  <X className="w-3.5 h-3.5" strokeWidth={1.75} />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Global Announcement Banner (if set by Admin) */}
+          {showAnnouncementBanner && announcement && (
+            <div
+              role="status"
+              className="animate-studio-enter rounded-xl bg-[#111113] border border-indigo-500/30 px-4 py-3 flex items-center justify-between gap-3 text-xs sm:text-sm text-zinc-200"
+            >
+              <div className="flex items-start sm:items-center gap-2.5 min-w-0">
+                <Megaphone className="w-4 h-4 text-indigo-400 shrink-0 mt-0.5 sm:mt-0" strokeWidth={1.75} />
+                <p className="break-words">{announcement.message}</p>
+              </div>
+              <button
+                type="button"
+                onClick={handleDismissAnnouncement}
+                aria-label="Dismiss announcement"
+                className="p-1 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 cursor-pointer shrink-0 transition-colors"
+              >
+                <X className="w-4 h-4" strokeWidth={1.75} />
+              </button>
+            </div>
+          )}
+
+        {/* Featured Campaigns Strip & Campaign URL Bar (Studio Tools only) */}
+        {!isFullCanvasSecondaryTab && featuredCampaigns.length > 0 && (
           <section
             aria-label="Featured Campaigns"
             className="flex flex-wrap items-center gap-2"
@@ -1091,6 +1488,7 @@ onUserUpdated={(u) => {
         )}
 
         {/* Command-Style Campaign URL Bar */}
+        {!isFullCanvasSecondaryTab && (
         <section aria-label="Campaign URL Input" className="space-y-2.5">
           <form
             onSubmit={handleAnalyzeSubmit}
@@ -1287,62 +1685,10 @@ onUserUpdated={(u) => {
             </div>
           )}
         </section>
-
-        {/* Linear-Style Underline Tab Bar */}
-        <nav
-          aria-label="Workspace Tabs"
-          role="tablist"
-          className="flex items-center gap-6 border-b border-zinc-800/80 overflow-x-auto"
-        >
-          {WORKSPACE_TABS.map((tab) => {
-            const isActive = activeTab === tab.id;
-            const Icon = tab.icon;
-            const countBadge =
-              tab.id === 'brief' && activeCampaign
-                ? activeTopCount
-                : tab.id === 'radar' && radarCount > 0
-                ? radarCount
-                : tab.id === 'channels' && connectedChannelsCount > 0
-                ? connectedChannelsCount
-                : tab.id === 'my_clips' && trackedClipsCount > 0
-                ? trackedClipsCount
-                : null;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={isActive}
-                onClick={() => setActiveTab(tab.id)}
-                className={`relative pb-3 pt-1 text-xs sm:text-sm font-medium inline-flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap shrink-0 border-b-2 -mb-px ${
-                  isActive
-                    ? 'border-emerald-400 text-zinc-100'
-                    : 'border-transparent text-zinc-400 hover:text-zinc-200'
-                }`}
-              >
-                <Icon
-                  className={`w-4 h-4 shrink-0 ${isActive ? 'text-emerald-400' : ''}`}
-                  strokeWidth={1.75}
-                />
-                <span>{tab.label}</span>
-                {countBadge !== null && (
-                  <span
-                    className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono-num font-medium leading-none ${
-                      isActive
-                        ? 'bg-zinc-800 text-zinc-200'
-                        : 'bg-zinc-900 text-zinc-500'
-                    }`}
-                  >
-                    {countBadge}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </nav>
+        )}
 
         {/* Loading State or Active Tab View */}
-        {analyzing ? (
+        {!isFullCanvasSecondaryTab && analyzing ? (
           <div className="animate-studio-enter rounded-xl studio-card p-12 text-center space-y-3">
             <div className="w-10 h-10 rounded-lg bg-[#18181B] border border-zinc-800 flex items-center justify-center mx-auto">
               <Loader2 className="w-5 h-5 animate-spin text-indigo-400" strokeWidth={1.75} />
@@ -1633,6 +1979,9 @@ onUserUpdated={(u) => {
                   autoGenerateTrigger={studioAutoGenerateSeq}
                   isPro={isPro}
                   onOpenUpgrade={() => setPricingModalOpen(true)}
+                  onUserUpdated={(u) => {
+                    if (u?.id) setUser(u);
+                  }}
                 />
               )}
 
@@ -1641,6 +1990,9 @@ onUserUpdated={(u) => {
                   campaign={activeCampaign}
                   isPro={isPro}
                   onOpenUpgrade={() => setPricingModalOpen(true)}
+                  onUserUpdated={(u) => {
+                    if (u?.id) setUser(u);
+                  }}
                 />
               )}
 
@@ -1655,6 +2007,7 @@ onUserUpdated={(u) => {
                   isAdmin={Boolean(user.is_admin)}
                   analyzing={analyzing}
                   onOpenBrief={(selected) => {
+                    playSliceTick();
                     setActiveCampaignId(selected.id);
                     setCampaignUrl(selected.url);
                     setActiveTab('brief');
@@ -1695,6 +2048,7 @@ onUserUpdated={(u) => {
                     if (u?.id) setUser(u);
                   }}
                   onSelectCampaign={(selected) => {
+                    playSliceTick();
                     setActiveCampaignId(selected.id);
                     setCampaignUrl(selected.url);
                     setActiveTab('brief');
@@ -1709,12 +2063,101 @@ onUserUpdated={(u) => {
                     }
                   }}
                   onTrackerUpdated={handleTrackerUpdated}
+                  onOpenCredits={() => setCreditsPopoverOpen(true)}
+                  onOpenFlexCard={() => {
+                    playSliceTick();
+                    setActiveTab('flex');
+                  }}
+                />
+              )}
+
+              {activeTab === 'leaderboard' && (
+                <WorkspaceLeaderboardView
+                  user={user}
+                  tracker={trackerPayload}
+                  onUserUpdated={(u) => {
+                    if (u?.id) setUser(u);
+                  }}
+                  onOpenFlexCard={() => {
+                    playSliceTick();
+                    setActiveTab('flex');
+                  }}
+                  onLogNewClip={() => {
+                    playSliceTick();
+                    setActiveTab('my_clips');
+                  }}
+                />
+              )}
+
+              {activeTab === 'referrals' && (
+                <WorkspaceReferralsView
+                  user={user}
+                  onUserUpdated={(u) => {
+                    if (u?.id) setUser(u);
+                  }}
+                />
+              )}
+
+              {activeTab === 'flex' && (
+                <WorkspaceFlexView
+                  user={user}
+                  verifiedEarningsUsd={flexPayoutSummary.totalEstimatedEarnings}
+                  totalViews={flexTotalViews}
+                  clipCount={flexClips.length}
+                  onOpenMyClips={() => {
+                    playSliceTick();
+                    setActiveTab('my_clips');
+                  }}
+                />
+              )}
+
+              {activeTab === 'settings' && (
+                <WorkspaceSettingsView
+                  user={user}
+                  planStatusLabel={planStatusLabel}
+                  cookieReady={Boolean(
+                    hasActiveSession || user.personalCrStatus === 'connected'
+                  )}
+                  onUserUpdated={(u) => {
+                    if (u?.id) setUser(u);
+                  }}
+                  onOpenUpgrade={() => setPricingModalOpen(true)}
+                  onOpenReferrals={() => {
+                    playSliceTick();
+                    setActiveTab('referrals');
+                  }}
+                  onOpenCookieSettings={() => setCookieModalOpen(true)}
+                />
+              )}
+
+              {activeTab === 'inbox' && (
+                <StudioInboxPanel
+                  user={user}
+                  campaigns={campaigns}
+                  notifications={notifications}
+                  unreadNotifCount={unreadNotifCount}
+                  announcement={announcement}
+                  maintenanceStatus={maintenanceStatus}
+                  variant="full"
+                  onMarkNotificationsRead={(notificationId) => {
+                    void handleMarkNotificationsRead(notificationId);
+                  }}
+                  onAnalyzeCampaignUrl={(url) => {
+                    setCampaignUrl(url);
+                    setActiveTab('brief');
+                    void analyzeCampaignUrl(url);
+                  }}
+                  onNavigateTab={(tabId) => {
+                    playSliceTick();
+                    setActiveTab(tabId);
+                  }}
                 />
               )}
             </div>
           </ErrorBoundary>
         )}
-      </main>
+        </main>
+      </div>
 
       <SettingsModal
         open={cookieModalOpen}
@@ -1772,45 +2215,16 @@ onUserUpdated={(u) => {
           onCampaignsMutated={() => {
             void loadWorkspaceData();
           }}
-        />
-      )}
-
-      {user && (
-        <ReferralModal
-          user={user}
-          isOpen={referralModalOpen}
-          onClose={() => setReferralModalOpen(false)}
-          onUserUpdated={(u) => {
-            if (u?.id) setUser(u);
+          onMaintenanceUpdated={(nextConfig) => {
+            setMaintenanceStatus({
+              ok: true,
+              mode: nextConfig.mode,
+              headline: nextConfig.headline,
+              message: nextConfig.message,
+              etaIso: nextConfig.etaIso,
+              updatedAt: nextConfig.updatedAt,
+            });
           }}
-        />
-      )}
-
-      <LeaderboardModal
-        user={user}
-        isOpen={leaderboardModalOpen}
-        onClose={() => setLeaderboardModalOpen(false)}
-        onUserUpdated={(u) => {
-          if (u?.id) setUser(u);
-        }}
-        tracker={trackerPayload}
-        onLogNewClip={() => {
-          setLeaderboardModalOpen(false);
-          setViewingLanding(false);
-          setActiveTab('my_clips');
-        }}
-      />
-
-      {user && (
-        <AccountSettingsModal
-          open={accountModalOpen}
-          user={user}
-          onClose={() => setAccountModalOpen(false)}
-          onUserUpdated={(u: PublicUser) => {
-            if (u?.id) setUser(u);
-          }}
-          onOpenUpgrade={() => setPricingModalOpen(true)}
-          onOpenReferral={() => setReferralModalOpen(true)}
         />
       )}
 
@@ -1824,6 +2238,7 @@ onUserUpdated={(u) => {
         onClose={() => setCommandPaletteOpen(false)}
         onNavigateTab={(tabId) => {
           setViewingLanding(false);
+          playSliceTick();
           if (tabId === 'brief') setActiveTab('brief');
           else if (tabId === 'hook' || tabId === 'studio') setActiveTab('studio');
           else if (tabId === 'shield') setActiveTab('shield');
@@ -1831,11 +2246,21 @@ onUserUpdated={(u) => {
           else if (tabId === 'channels') setActiveTab('channels');
           else if (tabId === 'clips' || tabId === 'my_clips') {
             setActiveTab('my_clips');
-          }
+          } else if (tabId === 'leaderboard') setActiveTab('leaderboard');
+          else if (tabId === 'referrals') setActiveTab('referrals');
+          else if (tabId === 'flex') setActiveTab('flex');
+          else if (tabId === 'settings') setActiveTab('settings');
+          else if (tabId === 'inbox') setActiveTab('inbox');
         }}
         onOpenUpgrade={() => setPricingModalOpen(true)}
-        onOpenReferral={() => setReferralModalOpen(true)}
-        onOpenAccount={() => setAccountModalOpen(true)}
+        onOpenReferral={() => {
+          playSliceTick();
+          setActiveTab('referrals');
+        }}
+        onOpenAccount={() => {
+          playSliceTick();
+          setActiveTab('settings');
+        }}
         onOpenSupport={() => setSupportWidgetOpen(true)}
       />
       <SupportWidget
@@ -1863,6 +2288,27 @@ onUserUpdated={(u) => {
         onClose={() => setXrayOpen(false)}
         onSendToHookStudio={handleSendXRayToHookStudio}
         onOpenUpgrade={() => setPricingModalOpen(true)}
+      />
+
+      <ActivationChecklistCard
+        user={user}
+        sidebarCollapsed={sidebarCollapsed}
+        onNavigateTab={setActiveTab}
+        onUserUpdated={(u) => {
+          if (u?.id) setUser(u);
+        }}
+      />
+
+      <PoolDrainToast
+        campaign={poolDrainCampaign}
+        onAuditNow={(selected) => {
+          playSliceTick();
+          setActiveCampaignId(selected.id);
+          if (selected.url) setCampaignUrl(selected.url);
+          setActiveTab('brief');
+          handleDismissPoolDrain(selected);
+        }}
+        onDismiss={handleDismissPoolDrain}
       />
 
       <SliceCopilotDock

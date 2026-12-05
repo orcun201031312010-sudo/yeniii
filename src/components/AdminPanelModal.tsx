@@ -23,6 +23,8 @@ import {
   LayoutDashboard,
   LifeBuoy,
   Loader2,
+  Lock,
+  Mail,
   Megaphone,
   MessageSquare,
   Package,
@@ -46,6 +48,7 @@ import {
   TrendingUp,
   User,
   Users,
+  Wrench,
   X,
   Zap,
 } from 'lucide-react';
@@ -56,6 +59,8 @@ import type {
   AdminTelemetrySummary,
   CookieHealthCheckResult,
   FeaturedCampaignItem,
+  MaintenanceConfig,
+  MaintenanceMode,
   PlanTier,
   PromoCode,
   PublicUser,
@@ -75,6 +80,7 @@ type AdminTab =
   | 'campaigns'
   | 'showcase'
   | 'support'
+  | 'maintenance'
   | 'logs';
 
 interface AdminPanelModalProps {
@@ -83,6 +89,7 @@ interface AdminPanelModalProps {
   onClose: () => void;
   onCurrentUserUpdated: (user: PublicUser) => void;
   onCampaignsMutated?: () => void;
+  onMaintenanceUpdated?: (config: MaintenanceConfig) => void;
 }
 
 function formatNumber(n: number | undefined): string {
@@ -131,6 +138,7 @@ export function AdminPanelModal({
   onClose,
   onCurrentUserUpdated,
   onCampaignsMutated,
+  onMaintenanceUpdated,
 }: AdminPanelModalProps) {
   const { pushToast } = useToast();
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
@@ -246,6 +254,18 @@ export function AdminPanelModal({
   const [healthLoading, setHealthLoading] = useState(false);
   const [healthError, setHealthError] = useState<string | null>(null);
 
+  // Studio Maintenance state
+  const [maintenanceHeadlineDraft, setMaintenanceHeadlineDraft] = useState(
+    'SLICE is calibrating studio engines'
+  );
+  const [maintenanceMessageDraft, setMaintenanceMessageDraft] = useState(
+    'We are upgrading campaign scrapers and AI audit pipelines. All tracked clips and credits remain safe.'
+  );
+  const [maintenanceEtaDraft, setMaintenanceEtaDraft] = useState<string | null>(null);
+  const [savingMaintenance, setSavingMaintenance] = useState(false);
+  const [copiedNotifyEmails, setCopiedNotifyEmails] = useState(false);
+  const [confirmClearNotifyEmails, setConfirmClearNotifyEmails] = useState(false);
+
   const isFullAdmin = Boolean(currentUser.is_admin);
 
   const fetchSupportThreads = useCallback(async () => {
@@ -290,6 +310,11 @@ export function AdminPanelModal({
       setWhopYearlyUrlInput(data.systemStatus.whopYearlyCheckoutUrl || '');
       setWhopAgencyUrlInput(data.systemStatus.whopAgencyCheckoutUrl || '');
       setAnnouncementDraft(data.announcement?.message || '');
+      if (data.maintenanceConfig) {
+        setMaintenanceHeadlineDraft(data.maintenanceConfig.headline);
+        setMaintenanceMessageDraft(data.maintenanceConfig.message);
+        setMaintenanceEtaDraft(data.maintenanceConfig.etaIso ?? null);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load admin overview.');
     } finally {
@@ -1272,6 +1297,81 @@ export function AdminPanelModal({
     }
   }
 
+  async function handleSaveMaintenance(payload: {
+    mode?: MaintenanceMode;
+    headline?: string;
+    message?: string;
+    etaIso?: string | null;
+    clearNotifyEmails?: boolean;
+  }) {
+    if (!isFullAdmin) return;
+    setSavingMaintenance(true);
+    try {
+      const res = await api.adminUpdateMaintenance(payload);
+      const nextConfig = res.maintenanceConfig;
+      setOverview((prev) =>
+        prev ? { ...prev, maintenanceConfig: nextConfig } : prev
+      );
+      setMaintenanceHeadlineDraft(nextConfig.headline);
+      setMaintenanceMessageDraft(nextConfig.message);
+      setMaintenanceEtaDraft(nextConfig.etaIso ?? null);
+      setConfirmClearNotifyEmails(false);
+      onMaintenanceUpdated?.(nextConfig);
+
+      const modeLabel =
+        nextConfig.mode === 'full'
+          ? 'Full Studio Lock'
+          : nextConfig.mode === 'banner'
+          ? 'Soft Banner'
+          : 'Live (Off)';
+
+      pushToast({
+        kind: nextConfig.mode === 'full' ? 'info' : 'success',
+        title: payload.clearNotifyEmails
+          ? 'Waitlist Cleared'
+          : `Studio Mode: ${modeLabel}`,
+        detail: payload.clearNotifyEmails
+          ? 'Notification email queue cleared.'
+          : nextConfig.etaIso
+          ? `ETA set to ${formatDateTime(nextConfig.etaIso)}.`
+          : 'Maintenance settings persisted.',
+      });
+    } catch (err) {
+      pushToast({
+        kind: 'error',
+        title: 'Maintenance Update Failed',
+        detail:
+          err instanceof Error
+            ? err.message
+            : 'Unable to update studio maintenance state.',
+      });
+    } finally {
+      setSavingMaintenance(false);
+    }
+  }
+
+  async function handleCopyNotifyEmails() {
+    const entries = overview?.maintenanceConfig?.notifyEmails || [];
+    if (entries.length === 0) return;
+    const text = entries.map((e) => e.email).join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedNotifyEmails(true);
+      window.setTimeout(() => setCopiedNotifyEmails(false), 2000);
+      pushToast({
+        kind: 'success',
+        title: 'Emails Copied',
+        detail: `${entries.length} visitor email${entries.length === 1 ? '' : 's'} copied to clipboard.`,
+      });
+    } catch {
+      pushToast({
+        kind: 'error',
+        title: 'Copy Failed',
+        detail: 'Clipboard permission was denied.',
+      });
+    }
+  }
+
   const navItems: { id: AdminTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
     { id: 'analytics', label: 'User Analytics', icon: BarChart3 },
@@ -1281,8 +1381,14 @@ export function AdminPanelModal({
     { id: 'campaigns', label: 'Campaigns', icon: SlidersHorizontal },
     { id: 'showcase', label: 'Live Feed & Showcase', icon: Radio },
     { id: 'support', label: 'Live Support', icon: LifeBuoy },
+    ...(isFullAdmin
+      ? [{ id: 'maintenance' as const, label: 'Maintenance', icon: Wrench }]
+      : []),
     { id: 'logs', label: 'Audit & Ledger', icon: Activity },
   ];
+
+  const currentMaintenanceMode: MaintenanceMode =
+    overview?.maintenanceConfig?.mode || 'off';
 
   const activeBotsCount = (overview?.botPool || []).filter((b) => b.status === 'active').length;
 
@@ -1415,6 +1521,28 @@ export function AdminPanelModal({
                     )}
                   </div>
                   <div className="flex items-center gap-2 text-[11px] text-zinc-500">
+                    {overview?.maintenanceConfig && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('maintenance')}
+                        className={`h-7 px-2.5 rounded-md border text-[11px] font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                          currentMaintenanceMode === 'full'
+                            ? 'bg-amber-500/10 border-amber-500/30 text-amber-300 hover:bg-amber-500/20'
+                            : currentMaintenanceMode === 'banner'
+                            ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/20'
+                            : 'bg-zinc-900 border-zinc-800 text-zinc-300 hover:bg-zinc-800'
+                        }`}
+                      >
+                        <Wrench className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+                        <span>
+                          {currentMaintenanceMode === 'full'
+                            ? 'Full Studio Lock'
+                            : currentMaintenanceMode === 'banner'
+                            ? 'Soft Banner Active'
+                            : 'Studio Live'}
+                        </span>
+                      </button>
+                    )}
                     {systemHealth && (
                       <span className="font-mono-num">
                         {formatNumber(systemHealth.cacheHitsSaved)} cache hits saved
@@ -2302,22 +2430,43 @@ export function AdminPanelModal({
                                   </td>
                                   <td className="py-3 px-4 align-top space-y-1.5">
                                     {isFullAdmin ? (
-                                      <select
-                                        value={roleValue}
-                                        disabled={isBusy}
-                                        aria-label={`Role for ${u.email}`}
-                                        onChange={(e) =>
-                                          handleRoleChange(
-                                            u.id,
-                                            e.target.value as 'admin' | 'moderator' | 'creator'
-                                          )
-                                        }
-                                        className="px-2 py-1 rounded-md bg-[#09090B] border border-zinc-800 text-xs text-zinc-200 focus:border-zinc-500 focus:outline-none"
-                                      >
-                                        <option value="creator">Creator</option>
-                                        <option value="moderator">Moderator</option>
-                                        <option value="admin">Admin</option>
-                                      </select>
+                                      <div className="space-y-1">
+                                        <select
+                                          value={roleValue}
+                                          disabled={isBusy}
+                                          aria-label={`Role for ${u.email}`}
+                                          onChange={(e) =>
+                                            handleRoleChange(
+                                              u.id,
+                                              e.target.value as 'admin' | 'moderator' | 'creator'
+                                            )
+                                          }
+                                          className="px-2 py-1 rounded-md bg-[#09090B] border border-zinc-800 text-xs text-zinc-200 focus:border-zinc-500 focus:outline-none"
+                                        >
+                                          <option value="creator">Creator</option>
+                                          <option value="moderator">Moderator</option>
+                                          <option value="admin">Admin</option>
+                                        </select>
+                                        <div>
+                                          <button
+                                            type="button"
+                                            disabled={isBusy}
+                                            onClick={() =>
+                                              handleRoleChange(
+                                                u.id,
+                                                u.is_admin ? 'creator' : 'admin'
+                                              )
+                                            }
+                                            className={`px-2 py-0.5 rounded text-[10px] font-medium border transition-colors cursor-pointer ${
+                                              u.is_admin
+                                                ? 'border-red-500/30 text-red-400 hover:bg-red-500/10'
+                                                : 'border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/10'
+                                            }`}
+                                          >
+                                            {u.is_admin ? 'Revoke Admin' : 'Grant Admin'}
+                                          </button>
+                                        </div>
+                                      </div>
                                     ) : (
                                       <span className="capitalize text-zinc-200">{roleValue}</span>
                                     )}
@@ -4363,6 +4512,354 @@ export function AdminPanelModal({
                         </div>
                       </>
                     ) : null}
+                  </div>
+                )}
+
+                {/* MAINTENANCE CONTROL TAB */}
+                {activeTab === 'maintenance' && isFullAdmin && (
+                  <div className="space-y-5 animate-studio-enter">
+                    {/* 1-Click Mode Switcher */}
+                    <section className="rounded-xl studio-card p-5 space-y-4">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <Wrench className="w-4 h-4 text-emerald-400" strokeWidth={1.75} />
+                            <h3 className="text-sm font-semibold text-zinc-100">
+                              Studio Maintenance Control
+                            </h3>
+                          </div>
+                          <p className="mt-1 text-xs text-zinc-400">
+                            Switch studio availability in 1 click without redeploying. Authenticated Admin sessions always bypass Full Studio Lock.
+                          </p>
+                        </div>
+                        {overview.maintenanceConfig?.updatedAt && (
+                          <div className="text-[11px] font-mono-num text-zinc-500 text-right">
+                            <div>Updated {formatDateTime(overview.maintenanceConfig.updatedAt)}</div>
+                            {overview.maintenanceConfig.updatedBy && (
+                              <div>by {overview.maintenanceConfig.updatedBy}</div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                        <button
+                          type="button"
+                          disabled={savingMaintenance}
+                          onClick={() => void handleSaveMaintenance({ mode: 'off' })}
+                          className={`p-4 rounded-xl border text-left transition-colors cursor-pointer disabled:opacity-50 ${
+                            currentMaintenanceMode === 'off'
+                              ? 'bg-emerald-500/10 border-emerald-500/40 text-zinc-100'
+                              : 'bg-[#09090B] border-zinc-800 hover:border-zinc-700 text-zinc-300'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
+                              <CheckCircle2
+                                className={`w-3.5 h-3.5 ${
+                                  currentMaintenanceMode === 'off'
+                                    ? 'text-emerald-400'
+                                    : 'text-zinc-500'
+                                }`}
+                                strokeWidth={1.75}
+                              />
+                              <span>Live (Off)</span>
+                            </span>
+                            {currentMaintenanceMode === 'off' && (
+                              <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-medium">
+                                Active
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-1.5 text-[11px] text-zinc-400 leading-relaxed">
+                            All landing pages, brief scrapers, and workspace tools operate normally.
+                          </p>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={savingMaintenance}
+                          onClick={() => void handleSaveMaintenance({ mode: 'banner' })}
+                          className={`p-4 rounded-xl border text-left transition-colors cursor-pointer disabled:opacity-50 ${
+                            currentMaintenanceMode === 'banner'
+                              ? 'bg-emerald-500/10 border-emerald-500/40 text-zinc-100'
+                              : 'bg-[#09090B] border-zinc-800 hover:border-zinc-700 text-zinc-300'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
+                              <Megaphone
+                                className={`w-3.5 h-3.5 ${
+                                  currentMaintenanceMode === 'banner'
+                                    ? 'text-emerald-400'
+                                    : 'text-zinc-500'
+                                }`}
+                                strokeWidth={1.75}
+                              />
+                              <span>Soft Banner</span>
+                            </span>
+                            {currentMaintenanceMode === 'banner' && (
+                              <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-medium">
+                                Active
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-1.5 text-[11px] text-zinc-400 leading-relaxed">
+                            Shows a sleek non-blocking notice &amp; ETA strip across Landing and Workspace.
+                          </p>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={savingMaintenance}
+                          onClick={() => void handleSaveMaintenance({ mode: 'full' })}
+                          className={`p-4 rounded-xl border text-left transition-colors cursor-pointer disabled:opacity-50 ${
+                            currentMaintenanceMode === 'full'
+                              ? 'bg-amber-500/10 border-amber-500/40 text-zinc-100'
+                              : 'bg-[#09090B] border-zinc-800 hover:border-zinc-700 text-zinc-300'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
+                              <Lock
+                                className={`w-3.5 h-3.5 ${
+                                  currentMaintenanceMode === 'full'
+                                    ? 'text-amber-300'
+                                    : 'text-zinc-500'
+                                }`}
+                                strokeWidth={1.75}
+                              />
+                              <span>Full Studio Lock</span>
+                            </span>
+                            {currentMaintenanceMode === 'full' && (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[10px] font-medium">
+                                Active
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-1.5 text-[11px] text-zinc-400 leading-relaxed">
+                            Locks non-admin traffic to the 3D calibration screen while keeping auth, admin, and webhooks online.
+                          </p>
+                        </button>
+                      </div>
+                    </section>
+
+                    {/* Copy & ETA Presets */}
+                    <section className="rounded-xl studio-card p-5 space-y-4">
+                      <div>
+                        <h4 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                          Calibration Messaging &amp; Live ETA
+                        </h4>
+                        <p className="mt-1 text-xs text-zinc-500">
+                          Customize the headline, visitor message, and live countdown displayed during Soft Banner or Full Studio Lock.
+                        </p>
+                      </div>
+
+                      <div className="space-y-3">
+                        <div>
+                          <label
+                            htmlFor="maintenance-headline-input"
+                            className="block text-xs font-medium text-zinc-300 mb-1.5"
+                          >
+                            Headline (shown on Full Studio Lock)
+                          </label>
+                          <input
+                            id="maintenance-headline-input"
+                            type="text"
+                            maxLength={140}
+                            value={maintenanceHeadlineDraft}
+                            onChange={(e) => setMaintenanceHeadlineDraft(e.target.value)}
+                            placeholder="SLICE is calibrating studio engines"
+                            className="w-full h-9 px-3 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-emerald-500/60 focus:outline-none text-xs text-zinc-100 placeholder:text-zinc-600"
+                          />
+                        </div>
+
+                        <div>
+                          <label
+                            htmlFor="maintenance-message-input"
+                            className="block text-xs font-medium text-zinc-300 mb-1.5"
+                          >
+                            Visitor &amp; Banner Message
+                          </label>
+                          <textarea
+                            id="maintenance-message-input"
+                            rows={3}
+                            maxLength={500}
+                            value={maintenanceMessageDraft}
+                            onChange={(e) => setMaintenanceMessageDraft(e.target.value)}
+                            placeholder="We are upgrading campaign scrapers and AI audit pipelines. All tracked clips and credits remain safe."
+                            className="w-full p-3 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-emerald-500/60 focus:outline-none text-xs text-zinc-100 placeholder:text-zinc-600 resize-y"
+                          />
+                        </div>
+
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="inline-flex items-center gap-1.5 text-xs text-zinc-400 mr-1">
+                              <Clock className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} />
+                              <span>Quick ETA:</span>
+                            </span>
+                            {[
+                              { label: '+15m', minutes: 15 },
+                              { label: '+30m', minutes: 30 },
+                              { label: '+1h', minutes: 60 },
+                            ].map((preset) => (
+                              <button
+                                key={preset.label}
+                                type="button"
+                                disabled={savingMaintenance}
+                                onClick={() => {
+                                  const nextIso = new Date(
+                                    Date.now() + preset.minutes * 60 * 1000
+                                  ).toISOString();
+                                  setMaintenanceEtaDraft(nextIso);
+                                  void handleSaveMaintenance({
+                                    headline: maintenanceHeadlineDraft,
+                                    message: maintenanceMessageDraft,
+                                    etaIso: nextIso,
+                                  });
+                                }}
+                                className="h-8 px-2.5 rounded-lg bg-[#09090B] hover:bg-zinc-900 border border-zinc-800 hover:border-emerald-500/40 text-xs font-mono-num text-zinc-200 cursor-pointer disabled:opacity-50 transition-colors"
+                              >
+                                {preset.label}
+                              </button>
+                            ))}
+                            <button
+                              type="button"
+                              disabled={savingMaintenance || !maintenanceEtaDraft}
+                              onClick={() => {
+                                setMaintenanceEtaDraft(null);
+                                void handleSaveMaintenance({
+                                  headline: maintenanceHeadlineDraft,
+                                  message: maintenanceMessageDraft,
+                                  etaIso: null,
+                                });
+                              }}
+                              className="h-8 px-2.5 rounded-lg bg-[#09090B] hover:bg-zinc-900 border border-zinc-800 text-xs text-zinc-400 hover:text-zinc-200 cursor-pointer disabled:opacity-40 transition-colors"
+                            >
+                              Clear ETA
+                            </button>
+                          </div>
+
+                          <div className="flex items-center gap-3">
+                            <span className="text-[11px] font-mono-num text-zinc-500">
+                              {maintenanceEtaDraft
+                                ? `Active ETA: ${formatDateTime(maintenanceEtaDraft)}`
+                                : 'No ETA active'}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={savingMaintenance}
+                              onClick={() =>
+                                void handleSaveMaintenance({
+                                  headline: maintenanceHeadlineDraft,
+                                  message: maintenanceMessageDraft,
+                                  etaIso: maintenanceEtaDraft,
+                                })
+                              }
+                              className="h-8 px-3.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#09090B] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
+                            >
+                              {savingMaintenance ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={2} />
+                              ) : (
+                                <Check className="w-3.5 h-3.5" strokeWidth={2} />
+                              )}
+                              <span>Save Copy</span>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </section>
+
+                    {/* Collected Reopen Notification Emails */}
+                    <section className="rounded-xl studio-card p-5 space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex items-center gap-2">
+                          <Mail className="w-4 h-4 text-emerald-400" strokeWidth={1.75} />
+                          <div>
+                            <h4 className="text-xs font-semibold text-zinc-100">
+                              Reopen Notification Waitlist (
+                              {(overview.maintenanceConfig?.notifyEmails || []).length})
+                            </h4>
+                            <p className="text-[11px] text-zinc-500">
+                              Visitor emails captured from the maintenance lock screen.
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyNotifyEmails()}
+                            disabled={
+                              (overview.maintenanceConfig?.notifyEmails || []).length === 0
+                            }
+                            className="h-8 px-3 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 transition-colors"
+                          >
+                            {copiedNotifyEmails ? (
+                              <Check className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} />
+                            ) : (
+                              <Copy className="w-3.5 h-3.5 text-zinc-400" strokeWidth={1.75} />
+                            )}
+                            <span>{copiedNotifyEmails ? 'Copied' : 'Copy All'}</span>
+                          </button>
+
+                          {(overview.maintenanceConfig?.notifyEmails || []).length > 0 && (
+                            confirmClearNotifyEmails ? (
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={savingMaintenance}
+                                  onClick={() =>
+                                    void handleSaveMaintenance({ clearNotifyEmails: true })
+                                  }
+                                  className="h-8 px-2.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/30 text-xs font-medium text-rose-300 cursor-pointer disabled:opacity-50"
+                                >
+                                  Confirm Clear
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmClearNotifyEmails(false)}
+                                  className="h-8 px-2 rounded-lg bg-zinc-900 border border-zinc-800 text-xs text-zinc-400 hover:text-zinc-200 cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmClearNotifyEmails(true)}
+                                className="h-8 px-2.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-zinc-400 hover:text-rose-300 inline-flex items-center gap-1 cursor-pointer transition-colors"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                                <span>Clear</span>
+                              </button>
+                            )
+                          )}
+                        </div>
+                      </div>
+
+                      {(overview.maintenanceConfig?.notifyEmails || []).length === 0 ? (
+                        <div className="rounded-lg bg-[#09090B] border border-zinc-800/80 p-6 text-center text-xs text-zinc-500">
+                          No visitor notification requests recorded yet.
+                        </div>
+                      ) : (
+                        <div className="rounded-lg bg-[#09090B] border border-zinc-800 divide-y divide-zinc-800/70 max-h-64 overflow-y-auto">
+                          {(overview.maintenanceConfig?.notifyEmails || []).map((entry) => (
+                            <div
+                              key={entry.email}
+                              className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs"
+                            >
+                              <span className="font-code text-zinc-200 truncate">
+                                {entry.email}
+                              </span>
+                              <span className="font-mono-num text-[11px] text-zinc-500 shrink-0">
+                                {formatDateTime(entry.createdAt)}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </section>
                   </div>
                 )}
 

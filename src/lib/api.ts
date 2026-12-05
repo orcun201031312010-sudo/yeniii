@@ -1,4 +1,7 @@
 import type {
+  ActivationChecklistState,
+  ActivationChecklistSummary,
+  ActivationStepId,
   ActivityItem,
   AdminAuditFeedItem,
   AdminOverview,
@@ -7,6 +10,7 @@ import type {
   BatchScanResponse,
   Campaign,
   CampaignRules,
+  CandidateVideo,
   CaptionVariationItem,
   ChannelKit,
   ClipperDNA,
@@ -22,6 +26,8 @@ import type {
   HookAndBlueprintStudioResult,
   LeaderboardLeague,
   LeaderboardResponse,
+  MaintenanceConfig,
+  MaintenanceMode,
   PlanTier,
   PreflightCheckInput,
   PreflightResult,
@@ -29,11 +35,13 @@ import type {
   PromoValidationResult,
   PublicAuditFeedItem,
   PublicBotSessionEntry,
+  PublicMaintenanceStatus,
   PublicReviewsResponse,
   PublicUser,
   PublicVerifiedReview,
   PublishedClip,
   PublishedClipStatus,
+  PulseFeedResponse,
   RadarCampaign,
   RejectionShieldResult,
   RemixBlueprint,
@@ -354,6 +362,7 @@ export const api = {
       studio: HookAndBlueprintStudioResult;
       cached?: boolean;
       tailoredToDna?: boolean;
+      user?: PublicUser;
     }>(
       `/api/campaigns/${id}/hook-studio`,
       {
@@ -399,7 +408,7 @@ export const api = {
       platform?: 'TikTok' | 'YouTube Shorts' | 'Instagram Reels';
     }
   ) =>
-    apiRequest<{ audit: RejectionShieldResult }>(
+    apiRequest<{ audit: RejectionShieldResult; user?: PublicUser }>(
       `/api/campaigns/${id}/rejection-shield`,
       {
         method: 'POST',
@@ -1146,6 +1155,36 @@ export const api = {
     apiRequest<any>('/api/user/export'),
   getCredits: () =>
     apiRequest<UserCreditsResponse>('/api/credits'),
+  getActivationChecklist: () =>
+    apiRequest<{
+      ok: boolean;
+      checklist: ActivationChecklistState;
+      summary: ActivationChecklistSummary;
+      credits: CreditWallet;
+      user: PublicUser;
+    }>('/api/credits/activation'),
+  dismissActivationChecklist: (dismissed = true) =>
+    apiRequest<{
+      ok: boolean;
+      checklist: ActivationChecklistState;
+      summary: ActivationChecklistSummary;
+      user: PublicUser;
+    }>('/api/credits/activation/dismiss', {
+      method: 'POST',
+      body: JSON.stringify({ dismissed }),
+    }),
+  completeActivationStepClient: (stepId: ActivationStepId) =>
+    apiRequest<{
+      ok: boolean;
+      awarded: boolean;
+      creditsGranted: number;
+      checklist: ActivationChecklistState;
+      summary: ActivationChecklistSummary;
+      user: PublicUser;
+    }>('/api/credits/activation/step', {
+      method: 'POST',
+      body: JSON.stringify({ stepId }),
+    }),
   claimDailyCredits: () =>
     apiRequest<{
       ok: boolean;
@@ -1221,10 +1260,46 @@ export const api = {
       `/api/admin/support-threads/${id}`,
       { method: 'DELETE' }
     ),
+  getStatus: () => apiRequest<PublicMaintenanceStatus>('/api/status'),
+  subscribeMaintenanceNotify: (email: string) =>
+    apiRequest<{
+      ok: boolean;
+      email: string;
+      alreadyRegistered: boolean;
+      count: number;
+      message: string;
+    }>('/api/maintenance/notify', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    }),
+  adminGetMaintenance: () =>
+    apiRequest<{ ok: boolean; maintenanceConfig: MaintenanceConfig }>(
+      '/api/admin/maintenance'
+    ),
+  adminUpdateMaintenance: (payload: {
+    mode?: MaintenanceMode;
+    headline?: string;
+    message?: string;
+    etaIso?: string | null;
+    clearNotifyEmails?: boolean;
+  }) =>
+    apiRequest<{ ok: boolean; maintenanceConfig: MaintenanceConfig }>(
+      '/api/admin/maintenance',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+  getPulseFeed: () => apiRequest<PulseFeedResponse>('/api/pulse'),
   resetPassword: (payload: { email: string; newPassword: string }) =>
     apiRequest<{ success: boolean; message: string; user: PublicUser }>('/api/auth/reset-password', {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+  executeClipCommand: (campaignId: string, command: string) =>
+    apiRequest<{ success: boolean; reply: string; videos: CandidateVideo[] }>('/api/clips/command', {
+      method: 'POST',
+      body: JSON.stringify({ campaignId, command }),
     }),
 };
 

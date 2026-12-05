@@ -20,6 +20,7 @@ import type {
   CapCutBlueprintItem,
   ClipperDNA,
   HookAndBlueprintStudioResult,
+  PublicUser,
   YouTubeTimestampsResult,
 } from '../../shared/types';
 import {
@@ -42,6 +43,7 @@ interface HookCapCutStudioTabProps {
   autoGenerateTrigger?: number;
   isPro?: boolean;
   onOpenUpgrade?: () => void;
+  onUserUpdated?: (user: PublicUser) => void;
 }
 
 function isYouTubeUrl(rawUrl: string): boolean {
@@ -74,6 +76,7 @@ export function HookCapCutStudioTab({
   autoGenerateTrigger = 0,
   isPro = false,
   onOpenUpgrade,
+  onUserUpdated,
 }: HookCapCutStudioTabProps) {
   const { pushToast } = useToast();
   const [focusVideoUrl, setFocusVideoUrl] = useState<string>(() => {
@@ -176,6 +179,12 @@ export function HookCapCutStudioTab({
       title: 'CapCut .SRT Exported',
       detail: `Downloaded ${slug || 'clipfy-blueprint'}.srt for CapCut Text > Local Captions.`,
     });
+    api
+      .completeActivationStepClient('generate_hooks_or_srt')
+      .then((res) => {
+        if (res?.user?.id) onUserUpdated?.(res.user);
+      })
+      .catch(() => {});
   }
 
   function handleDownloadHookSrt(
@@ -209,6 +218,12 @@ export function HookCapCutStudioTab({
       title: 'Hook CapCut .SRT Exported',
       detail: `Downloaded hook-${idx + 1}-${slug || 'capcut'}.srt with 4s timed beat cues.`,
     });
+    api
+      .completeActivationStepClient('generate_hooks_or_srt')
+      .then((res) => {
+        if (res?.user?.id) onUserUpdated?.(res.user);
+      })
+      .catch(() => {});
   }
 
   async function runHookGeneration(
@@ -232,6 +247,9 @@ export function HookCapCutStudioTab({
         focusVideoUrl: resolvedFocusUrl || undefined,
         forceRefresh,
       });
+      if (res?.user?.id) {
+        onUserUpdated?.(res.user);
+      }
       setStudioByCampaign((prev) => ({
         ...prev,
         [campaign.id]: res.studio,
