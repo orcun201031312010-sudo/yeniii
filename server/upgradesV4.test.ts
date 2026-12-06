@@ -82,7 +82,7 @@ test('Upgrades V4 (2): runCompetitorDiscovery skips disallowed platforms & enfor
     maxWaitMs?: number;
   }) => {
     apifyCalls.push({ actorId: params.actorId, input: params.input });
-    if (params.actorId === 'apify~instagram-hashtag-scraper') {
+    if (params.actorId === 'apify~instagram-scraper') {
       return {
         items: [
           {
@@ -134,10 +134,10 @@ test('Upgrades V4 (2): runCompetitorDiscovery skips disallowed platforms & enfor
     apifyCalls.some((c) => c.actorId === 'clockworks~tiktok-scraper'),
     false
   );
-  const igCall = apifyCalls.find((c) => c.actorId === 'apify~instagram-hashtag-scraper');
+  const igCall = apifyCalls.find((c) => c.actorId === 'apify~instagram-scraper');
   assert.ok(igCall, 'Instagram Apify scraper should run when allowed');
-  assert.equal(igCall.input.resultsLimit, 12);
-  assert.equal(igCall.input.maxItems, 12);
+  assert.equal(igCall.input.resultsLimit, 45);
+  assert.equal(igCall.input.maxItems, 45);
 
   const ttStatA = resYtIg.platformStats.find((s) => s.platform === 'TikTok');
   assert.equal(ttStatA?.status, 'skipped');
@@ -157,9 +157,9 @@ test('Upgrades V4 (2): runCompetitorDiscovery skips disallowed platforms & enfor
 
   assert.equal(apifyCalls.length, 1);
   assert.equal(apifyCalls[0].actorId, 'clockworks~tiktok-scraper');
-  assert.equal(apifyCalls[0].input.resultsPerPage, 12);
-  assert.equal(apifyCalls[0].input.resultsLimit, 12);
-  assert.equal(apifyCalls[0].input.maxItems, 12);
+  assert.equal(apifyCalls[0].input.resultsPerPage, 45);
+  assert.equal(apifyCalls[0].input.resultsLimit, 45);
+  assert.equal(apifyCalls[0].input.maxItems, 45);
 
   const igStatB = resTikTokOnly.platformStats.find(
     (s) => s.platform === 'Instagram Reels'
@@ -276,7 +276,7 @@ test('Upgrades V4 (4): 6h global campaignCache hit, 30m refresh cooldown & admin
     } = await import('./routes/campaignsAndCopilot');
 
     const nowMs = Date.now();
-    const freshIso = new Date(nowMs - 10 * 60 * 1000).toISOString(); // 10 min ago
+    const freshIso = new Date(nowMs - 10 * 1000).toISOString(); // 10 sec ago
 
     const cachedCamp: Campaign = {
       id: 'camp-cached-seed',
@@ -354,7 +354,7 @@ test('Upgrades V4 (4): 6h global campaignCache hit, 30m refresh cooldown & admin
       findFreshCachedCampaignForSlug(
         fakeDb,
         'whop-clips-challenge',
-        nowMs + 7 * 60 * 60 * 1000
+        nowMs + 13 * 60 * 60 * 1000
       ),
       undefined
     );

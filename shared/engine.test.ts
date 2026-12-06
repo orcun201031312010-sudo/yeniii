@@ -984,8 +984,16 @@ test('dedupeNormalizedHandles, official brand exclusion helpers, clean caption a
   assert.ok(kit.caption.includes('Track every habit in 60 seconds'));
   assert.ok(kit.caption.includes('@apexhabitsapp'));
   assert.ok(!kit.caption.includes('(Instagram)'));
-  assert.ok(kit.caption.includes('#useapexhabits'));
-  assert.ok(kit.caption.includes('#apexhabits'));
+  // Hashtags from clips are NOT copied into Ready-to-Post Compliance Kit caption
+  assert.ok(!kit.caption.includes('#useapexhabits'));
+  assert.ok(!kit.caption.includes('#apexhabits'));
+
+  const campaignWithTags = {
+    ...apexCampaign,
+    rules: { ...apexCampaign.rules, mandatoryHashtags: ['#apexhabits'] },
+  };
+  const kitWithTags = buildReadyToPostCaption(campaignWithTags, 'TikTok');
+  assert.ok(kitWithTags.caption.includes('#apexhabits'));
 });
 
 test('selectPrimaryRequiredBioUrl and checkPrimaryBioUrlCompliance verify only the primary website URL', () => {

@@ -93,51 +93,34 @@ test('Discovery V5: Instagram parser extracts from nested latestPosts/topPosts, 
   }) => {
     apifyCalls.push({ actorId: params.actorId, input: params.input });
 
-    if (params.actorId === 'apify~instagram-hashtag-scraper') {
-      // Simulate Apify hashtag scraper returning a hashtag container with nested latestPosts
+    if (params.actorId === 'apify~instagram-scraper') {
       return {
         items: [
           {
-            id: 'tag_container_1',
-            name: 'crawfordlegacygroup',
-            topPosts: [
-              {
-                id: 'top_reel_1',
-                shortCode: 'DA123456789',
-                type: 'Video',
-                productType: 'clips',
-                caption: 'How Jonathan Crawford scaled #CrawfordLegacyGroup @cashonlyjon',
-                ownerUsername: 'clipper_alpha',
-                videoPlayCount: 85000,
-                likesCount: 3200,
-                commentsCount: 140,
-                takenAtTimestamp: 1717243200, // Unix epoch seconds
-                videoUrl: 'https://cdn.instagram.com/o1/v.mp4',
-              },
-            ],
-            latestPosts: [
-              {
-                id: 'latest_reel_2',
-                shortCode: 'DB987654321',
-                type: 'Video',
-                productType: 'clips',
-                caption: 'Watch @cashonlyjon breakdown wealth #CrawfordLegacyGroup',
-                ownerUsername: 'clipper_beta',
-                playCount: 45000,
-                likesCount: 1900,
-                commentsCount: 60,
-                timestamp: '2026-06-03T14:30:00.000Z',
-              },
-              {
-                // Image item with 0 views - must be filtered out
-                id: 'latest_pic_3',
-                shortCode: 'DC111222333',
-                type: 'Image',
-                caption: 'Photo banner',
-                ownerUsername: 'someone',
-                playCount: 0,
-              },
-            ],
+            id: 'top_reel_1',
+            shortCode: 'DA123456789',
+            type: 'Video',
+            productType: 'clips',
+            caption: 'How Jonathan Crawford scaled #CrawfordLegacyGroup @cashonlyjon',
+            ownerUsername: 'clipper_alpha',
+            videoPlayCount: 85000,
+            likesCount: 3200,
+            commentsCount: 140,
+            timestamp: '2026-06-03T14:30:00.000Z',
+            url: 'https://www.instagram.com/reel/DA123456789/',
+          },
+          {
+            id: 'latest_reel_2',
+            shortCode: 'DB987654321',
+            type: 'Video',
+            productType: 'clips',
+            caption: 'Watch @cashonlyjon breakdown wealth #CrawfordLegacyGroup',
+            ownerUsername: 'clipper_beta',
+            playCount: 45000,
+            likesCount: 1900,
+            commentsCount: 60,
+            timestamp: '2026-06-03T14:30:00.000Z',
+            url: 'https://www.instagram.com/reel/DB987654321/',
           },
         ],
       };
@@ -171,15 +154,13 @@ test('Discovery V5: Instagram parser extracts from nested latestPosts/topPosts, 
     apifyRunner: mockApifyRunner,
   });
 
-  // Verify scraper was called with resultsLimit: 12 and clean hashtag slugs
-  const igCall = apifyCalls.find((c) => c.actorId === 'apify~instagram-hashtag-scraper');
+  // Verify scraper was called with resultsLimit: 15 and directUrls
+  const igCall = apifyCalls.find((c) => c.actorId === 'apify~instagram-scraper');
   assert.ok(igCall);
-  assert.equal(igCall.input.resultsLimit, 12);
-  assert.deepEqual(igCall.input.hashtags, [
-    'crawfordlegacygroup',
-    'cashonlyjon',
-    'jonathancrawford',
-  ]);
+  assert.equal(igCall.input.resultsLimit, 15);
+  assert.ok(
+    (igCall.input.directUrls as string[]).some((u) => u.includes('crawfordlegacygroup'))
+  );
 
   // Verify nested posts were parsed
   assert.equal(res.videos.length, 2);
@@ -188,7 +169,7 @@ test('Discovery V5: Instagram parser extracts from nested latestPosts/topPosts, 
   assert.equal(v1.views, 85000);
   assert.equal(v1.authorHandle, '@clipper_alpha');
   assert.equal(v1.videoUrl, 'https://www.instagram.com/reel/DA123456789/');
-  assert.ok(v1.publishedAt.startsWith('2024-06-01')); // 1717243200 seconds converted to ISO
+  assert.ok(v1.publishedAt.startsWith('2026-06-03'));
 
   const v2 = res.videos[1];
   assert.equal(v2.views, 45000);
@@ -345,7 +326,7 @@ test('Search Query Architect: normalizeGeminiCampaignAnalysis builds clean searc
   );
 });
 
-test('2-Stage Cascading Discovery: triggers Stage 2 fallbackKeywords slugs when Stage 1 returns < 2 valid post-cutoff clips', async () => {
+test('Single-Call Discovery: executes strictly 1 Apify actor call per platform with resultsLimit: 15 and no retry loops', async () => {
   const { runCompetitorDiscovery } = await import('./services/discovery');
   const { encryptSecret } = await import('./vault');
 
@@ -356,85 +337,29 @@ test('2-Stage Cascading Discovery: triggers Stage 2 fallbackKeywords slugs when 
     input: Record<string, unknown>;
   }) => {
     apifyCalls.push({ actorId: params.actorId, input: params.input });
-
-    if (params.actorId === 'apify~instagram-hashtag-scraper') {
-      const tags = (params.input.hashtags as string[]) || [];
-      if (tags.includes('brandnewtag')) {
-        // Stage 1 yields 1 pre-cutoff clip (invalid) and 0 post-cutoff clips -> < 2 valid!
-        return {
-          items: [
-            {
-              shortCode: 'OLDREEL001',
-              type: 'Video',
-              productType: 'clips',
-              caption: 'Old test #brandnewtag',
-              ownerUsername: 'early_clipper',
-              videoPlayCount: 90000,
-              timestamp: '2026-01-01T00:00:00.000Z',
-            },
-          ],
-        };
-      }
-      if (tags.includes('jonathancrawford') || tags.includes('sukilee')) {
-        // Stage 2 yields 2 valid post-cutoff clips via fallbackKeywords slugs
-        return {
-          items: [
-            {
-              shortCode: 'STAGE2IG1',
-              type: 'Video',
-              productType: 'clips',
-              caption: 'Jonathan Crawford wealth advice',
-              ownerUsername: 'wealth_ig_1',
-              videoPlayCount: 51000,
-              timestamp: '2026-06-05T10:00:00.000Z',
-            },
-            {
-              shortCode: 'STAGE2IG2',
-              type: 'Video',
-              productType: 'clips',
-              caption: 'Suki Lee podcast breakdown',
-              ownerUsername: 'wealth_ig_2',
-              videoPlayCount: 38000,
-              timestamp: '2026-06-06T12:00:00.000Z',
-            },
-          ],
-        };
-      }
-    }
-
-    if (params.actorId === 'clockworks~tiktok-scraper') {
-      const tags = (params.input.hashtags as string[]) || [];
-      if (tags.includes('brandnewtag')) {
-        // Stage 1 returns 0 valid TikTok items -> triggers Stage 2
-        return { items: [] };
-      }
-      // Stage 2 returns valid creator clip matching fallbackKeywords
-      return {
-        items: [
-          {
-            webVideoUrl: 'https://www.tiktok.com/@creator_clip/video/7555111222333444555',
-            id: '7555111222333444555',
-            text: 'Jonathan Crawford on Suki Lee podcast',
-            authorMeta: { name: 'creator_clip' },
-            playCount: 74000,
-            diggCount: 3100,
-            commentCount: 95,
-            createTimeISO: '2026-06-06T15:00:00.000Z',
-          },
-        ],
-      };
-    }
-
-    return { items: [] };
+    return {
+      items: [
+        {
+          shortCode: 'SINGLECALL1',
+          type: 'Video',
+          productType: 'clips',
+          caption: 'Jonathan Crawford wealth advice #brandnewtag',
+          ownerUsername: 'wealth_ig_1',
+          videoPlayCount: 51000,
+          timestamp: '2026-06-05T10:00:00.000Z',
+          url: 'https://www.instagram.com/reel/SINGLECALL1/',
+        },
+      ],
+    };
   };
 
   const result = await runCompetitorDiscovery({
-    campaignId: 'camp-cascade-test',
+    campaignId: 'camp-single-call-test',
     searchQueries: ['#brandnewtag'],
-    strictMatchTerms: ['brandnewtag', 'Jonathan Crawford', 'Suki Lee'],
+    strictMatchTerms: ['brandnewtag', 'Jonathan Crawford'],
     searchStrategy: {
       primaryHashtags: ['brandnewtag'],
-      fallbackKeywords: ['Jonathan Crawford', 'Suki Lee'],
+      fallbackKeywords: ['Jonathan Crawford'],
       excludedNoiseTerms: ['university', 'enroll', 'bio', 'link', 'clipping', 'viral'],
     },
     rules: {
@@ -448,31 +373,20 @@ test('2-Stage Cascading Discovery: triggers Stage 2 fallbackKeywords slugs when 
       prohibitedContent: [],
       otherRequirements: [],
     },
-    allowedPlatforms: ['tiktok', 'instagram'],
+    allowedPlatforms: ['instagram'],
     startDate: '2026-06-01',
     systemConfig: {
       ...({} as any),
-      apifyApiTokenEncrypted: encryptSecret('test_apify_cascade_token'),
+      apifyApiTokenEncrypted: encryptSecret('test_apify_token'),
     },
     apifyRunner: mockApifyRunner,
   });
 
-  const igCalls = apifyCalls.filter((c) => c.actorId === 'apify~instagram-hashtag-scraper');
-  const ttCalls = apifyCalls.filter((c) => c.actorId === 'clockworks~tiktok-scraper');
-
-  assert.equal(igCalls.length, 2, 'Instagram should execute Stage 1 and Stage 2 fallback');
-  assert.deepEqual(igCalls[0].input.hashtags, ['brandnewtag']);
-  assert.deepEqual(igCalls[1].input.hashtags, ['jonathancrawford', 'sukilee']);
-  assert.equal(igCalls[1].input.resultsLimit, 12);
-
-  assert.equal(ttCalls.length, 2, 'TikTok should execute Stage 1 and Stage 2 fallback');
-  assert.deepEqual(ttCalls[0].input.hashtags, ['brandnewtag']);
-  assert.deepEqual(ttCalls[1].input.hashtags, ['jonathancrawford', 'sukilee']);
-  assert.equal(ttCalls[1].input.resultsLimit, 12);
-
-  assert.equal(result.videos.length, 3);
-  assert.ok(result.videos.some((v) => v.platform === 'TikTok' && v.views === 74000));
-  assert.ok(result.videos.some((v) => v.platform === 'Instagram Reels' && v.views === 51000));
+  const igCalls = apifyCalls.filter((c) => c.actorId === 'apify~instagram-scraper');
+  assert.equal(igCalls.length, 1, 'Instagram should execute strictly 1 Apify call (no 2nd-pass loops)');
+  assert.equal(igCalls[0].input.resultsLimit, 15);
+  assert.equal(igCalls[0].input.maxItems, 15);
+  assert.equal(result.videos.length, 1);
 });
 
 test('Relevance Guard: discards clips matching ONLY excludedNoiseTerms without primaryHashtags or fallbackKeywords', () => {

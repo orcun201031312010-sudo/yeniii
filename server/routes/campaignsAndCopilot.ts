@@ -16,10 +16,12 @@ import {
   computeCampaignChannelFit,
   computeEnhancedOpportunityScore,
   extractOfficialBrandSlugs,
+  hasStripWorthyTitleSuffix,
   inferRecurringHashtagsFromClips,
   isBlacklistedHashtag,
   isGenericBroadHashtag,
   isOfficialBrandCreatorHandle,
+  isBioTextRuleLine,
   mergeRules,
   normalizeAllowedPlatforms,
   normalizeCampaignSlug,
@@ -68,6 +70,7 @@ import {
 } from '../services/contentRewards';
 import {
   applyUniversalVideoGate,
+  fetchLivePostMetrics,
   fetchManualVideoMetadata,
   isApifyQuotaOrBillingError,
   runCompetitorDiscovery,
@@ -100,8 +103,8 @@ publicRouter.get('/reviews', (_req, res) => {
 
 publicRouter.get('/snapshots/:token', getPublicSnapshotHandler);
 
-const CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
-export const REFRESH_COOLDOWN_MS = 30 * 60 * 1000; // 30 minutes
+const CACHE_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
+export const REFRESH_COOLDOWN_MS = 60 * 1000; // 60 seconds
 const lastResearchAtByUser = new Map<string, number>();
 
 export function checkCampaignRefreshCooldown(
@@ -247,10 +250,36 @@ export function sanitizeCampaignForDisplay(
     summary: campaign.summary,
   });
 
-  const filterVideos = (list?: Campaign['videos']) =>
-    (list || []).filter(
-      (v) => v.isManualLink || !isOfficialBrandCreatorHandle(v, officialSlugs)
-    );
+  const campaignTotalViews =
+    typeof campaign.campaignTotalViews === 'number' &&
+    Number.isFinite(campaign.campaignTotalViews)
+      ? campaign.campaignTotalViews
+      : undefined;
+  const impliedTopClipViews =
+    typeof campaign.impliedTopClipViews === 'number' &&
+    Number.isFinite(campaign.impliedTopClipViews) &&
+    campaign.impliedTopClipViews > 0
+      ? campaign.impliedTopClipViews
+      : undefined;
+
+  const filterVideos = (list?: Campaign['videos']) => {
+    if (campaignTotalViews === 0) return [];
+    return (list || []).filter((v) => {
+      const views = Number(v.views || 0);
+      if (!Number.isFinite(views) || views <= 0) return false;
+      if (
+        campaignTotalViews !== undefined &&
+        campaignTotalViews > 0 &&
+        views > campaignTotalViews
+      ) {
+        return false;
+      }
+      if (impliedTopClipViews !== undefined && views > impliedTopClipViews * 1.5) {
+        return false;
+      }
+      return v.isManualLink || !isOfficialBrandCreatorHandle(v, officialSlugs);
+    });
+  };
 
   const rawTop =
     Array.isArray(campaign.topVideos) && campaign.topVideos.length > 0
@@ -262,6 +291,7 @@ export function sanitizeCampaignForDisplay(
   let cleanKpis = campaign.kpis;
   let cleanViewsToBeatTop5 = campaign.viewsToBeatTop5;
   if (
+    campaignTotalViews === 0 ||
     filteredTopVideos.length !== rawTop.length ||
     filteredVideos.length !== (campaign.videos || []).length
   ) {
@@ -298,19 +328,6 @@ export function sanitizeCampaignForDisplay(
       avgEngagement,
     };
     cleanViewsToBeatTop5 = viewsToBeat5th;
-  }
-
-  if (cleanRules && (cleanRules.mandatoryHashtags || []).length === 0) {
-    const inferredTags = inferRecurringHashtagsFromClips(
-      filteredTopVideos.length > 0 ? filteredTopVideos : filteredVideos,
-      2
-    );
-    if (inferredTags.length > 0) {
-      cleanRules = {
-        ...cleanRules,
-        mandatoryHashtags: inferredTags,
-      };
-    }
   }
 
   const cleanPlatformStats = (campaign.platformStats || []).map((s) => {
@@ -810,6 +827,23 @@ export async function executeCampaignPipeline(params: {
   }
 
   const campaignSlug = normalizeCampaignSlug(scraped.crCampaignId);
+  if (params.bypassCache) {
+    await mutateDb((mDb) => {
+      if (mDb.campaignCache) {
+        delete mDb.campaignCache[campaignSlug];
+      }
+      if (mDb.topVideosBySlug?.[campaignSlug]) {
+        const retainedManual = mDb.topVideosBySlug[campaignSlug].filter((v) =>
+          Boolean(v.isManualLink)
+        );
+        if (retainedManual.length > 0) {
+          mDb.topVideosBySlug[campaignSlug] = retainedManual;
+        } else {
+          delete mDb.topVideosBySlug[campaignSlug];
+        }
+      }
+    });
+  }
   const existingForSameSlug =
     params.existingCampaign &&
     normalizeCampaignSlug(params.existingCampaign.crCampaignId) === campaignSlug
@@ -827,7 +861,14 @@ export async function executeCampaignPipeline(params: {
     campaignSlug,
     searchQueries: scraped.searchQueries,
     strictMatchTerms: scraped.strictMatchTerms,
+    promotedEntities: scraped.promotedEntities,
+    entitySearchTerms: scraped.entitySearchTerms,
+    entityHashtags: scraped.entityHashtags,
+    broadCategories: scraped.broadCategories,
+    campaignTotalViews: scraped.economics.campaignTotalViews,
+    impliedTopClipViews: scraped.economics.impliedTopClipViews,
     searchStrategy: scraped.searchStrategy,
+    embeddedTopVideoUrls: scraped.embeddedTopVideoUrls,
     rules: finalRules,
     allowedPlatforms,
     startDate: scraped.startDate,
@@ -842,18 +883,6 @@ export async function executeCampaignPipeline(params: {
   });
 
   const extraDiagnostics: string[] = [];
-  if (finalRules.mandatoryHashtags.length === 0 && discovery.videos.length >= 2) {
-    const inferredTags = inferRecurringHashtagsFromClips(discovery.videos, 2);
-    if (inferredTags.length > 0) {
-      finalRules = {
-        ...finalRules,
-        mandatoryHashtags: inferredTags,
-      };
-      extraDiagnostics.push(
-        `Inferred recurring hashtags from Top 5 clips: ${inferredTags.join(', ')}`
-      );
-    }
-  }
 
   const hasBlockedPlatform = discovery.platformStats.some(
     (p) => p.status === 'blocked'
@@ -900,19 +929,29 @@ export async function executeCampaignPipeline(params: {
     ],
     rules: finalRules,
     allowedPlatforms,
+    promotedEntities: scraped.promotedEntities,
+    entitySearchTerms: scraped.entitySearchTerms,
+    entityHashtags: scraped.entityHashtags,
+    broadCategories: scraped.broadCategories,
     subjectEntities: scraped.subjectEntities,
     searchQueries: scraped.searchQueries,
     strictMatchTerms: scraped.strictMatchTerms,
     searchStrategy: scraped.searchStrategy,
+    embeddedTopVideoUrls: scraped.embeddedTopVideoUrls,
     platformDiagnostics: discovery.platformDiagnostics,
     materials: scraped.materials,
     platformStats: discovery.platformStats,
     videos: isolatedVideos,
     topVideos: isolatedVideos,
     kpis: discovery.kpis,
+    totalBudget: scraped.economics.totalBudget,
+    spentBudget: scraped.economics.spentBudget,
     budgetRemaining: scraped.economics.budgetRemaining,
     budgetRemainingPercent: scraped.economics.budgetRemainingPercent,
+    campaignTotalViews: scraped.economics.campaignTotalViews,
+    impliedTopClipViews: scraped.economics.impliedTopClipViews,
     cpmRate: scraped.economics.cpmRate,
+    platformCpms: scraped.economics.platformCpms,
     maxPayoutPerClip: scraped.economics.maxPayoutPerClip,
     viewsToBeatTop5,
     opportunityScore,
@@ -961,10 +1000,26 @@ export async function executeCampaignPipeline(params: {
         otherCamp.platformStats = discovery.platformStats;
         otherCamp.kpis = discovery.kpis;
         otherCamp.rules = finalRules;
+        otherCamp.allowedPlatforms = allowedPlatforms;
+        otherCamp.promotedEntities = scraped.promotedEntities;
+        otherCamp.entitySearchTerms = scraped.entitySearchTerms;
+        otherCamp.entityHashtags = scraped.entityHashtags;
+        otherCamp.broadCategories = scraped.broadCategories;
         otherCamp.subjectEntities = scraped.subjectEntities;
         otherCamp.searchQueries = scraped.searchQueries;
         otherCamp.strictMatchTerms = scraped.strictMatchTerms;
         otherCamp.searchStrategy = scraped.searchStrategy;
+        otherCamp.totalBudget = scraped.economics.totalBudget;
+        otherCamp.spentBudget = scraped.economics.spentBudget;
+        otherCamp.budgetRemaining = scraped.economics.budgetRemaining;
+        otherCamp.budgetRemainingPercent = scraped.economics.budgetRemainingPercent;
+        otherCamp.campaignTotalViews = scraped.economics.campaignTotalViews;
+        otherCamp.impliedTopClipViews = scraped.economics.impliedTopClipViews;
+        otherCamp.cpmRate = scraped.economics.cpmRate;
+        otherCamp.platformCpms = scraped.economics.platformCpms;
+        otherCamp.embeddedTopVideoUrls = scraped.embeddedTopVideoUrls;
+        otherCamp.maxPayoutPerClip = scraped.economics.maxPayoutPerClip;
+        otherCamp.viewsToBeatTop5 = viewsToBeatTop5;
         otherCamp.servedFromCache = false;
         otherCamp.cachedAt = nowIso;
         otherCamp.updatedAt = nowIso;
@@ -1032,7 +1087,40 @@ function isCacheCandidateValid(c: Campaign, nowMs: number): boolean {
   if ((c.rules?.mandatoryHashtags || []).some((t) => isBlacklistedHashtag(t))) {
     return false;
   }
+  if ((c.rules?.requiredPhrases || []).some((p) => isBioTextRuleLine(p.text))) {
+    return false;
+  }
   if (isGenericSiteShellCopy(c.summary, c.crCampaignId, c.title)) {
+    return false;
+  }
+  const clipsToCheck =
+    Array.isArray(c.topVideos) && c.topVideos.length > 0
+      ? c.topVideos
+      : c.videos || [];
+  if (c.campaignTotalViews === 0 && clipsToCheck.length > 0) {
+    return false;
+  }
+  if (
+    clipsToCheck.some((v) => {
+      const views = Number(v.views || 0);
+      if (!Number.isFinite(views) || views <= 0) return true;
+      if (
+        typeof c.campaignTotalViews === 'number' &&
+        c.campaignTotalViews > 0 &&
+        views > c.campaignTotalViews
+      ) {
+        return true;
+      }
+      if (
+        typeof c.impliedTopClipViews === 'number' &&
+        c.impliedTopClipViews > 0 &&
+        views > c.impliedTopClipViews * 1.5
+      ) {
+        return true;
+      }
+      return false;
+    })
+  ) {
     return false;
   }
   if (
@@ -1042,6 +1130,16 @@ function isCacheCandidateValid(c: Campaign, nowMs: number): boolean {
         (s.status === 'blocked' ||
           (s.errorMessage && isApifyQuotaOrBillingError(s.errorMessage)))
     )
+  ) {
+    return false;
+  }
+  // Invalidate old 0-clip caches produced before title-suffix stripping & entitySearchTerms extraction
+  if (
+    clipsToCheck.length === 0 &&
+    typeof c.campaignTotalViews === 'number' &&
+    c.campaignTotalViews > 0 &&
+    hasStripWorthyTitleSuffix(c.title || '') &&
+    (!Array.isArray(c.entitySearchTerms) || c.entitySearchTerms.length === 0)
   ) {
     return false;
   }
@@ -1123,6 +1221,12 @@ export async function serveCachedCampaignToUser(params: {
       candidates: isolatedRaw,
       startDate: freshCached.startDate,
       strictMatchTerms: resolveStrictMatchTerms(freshCached),
+      promotedEntities: freshCached.promotedEntities,
+      entitySearchTerms: freshCached.entitySearchTerms,
+      entityHashtags: freshCached.entityHashtags,
+      broadCategories: freshCached.broadCategories,
+      campaignTotalViews: freshCached.campaignTotalViews,
+      impliedTopClipViews: freshCached.impliedTopClipViews,
       searchStrategy: freshCached.searchStrategy,
       rules: cleanRules,
       campaignContext: {
@@ -1165,6 +1269,7 @@ export async function serveCachedCampaignToUser(params: {
       videos: isolatedVideos,
       topVideos: isolatedVideos,
       kpis: top5Result.kpis,
+      viewsToBeatTop5: top5Result.kpis.viewsToBeat5th,
       servedFromCache: true,
       diagnostics: [
         `Served from <6h global campaign cache (0 Gemini/Apify credits spent)`,
@@ -1338,6 +1443,24 @@ campaignsRouter.post('/analyze', analyzeRateLimiter, async (req: AuthedRequest, 
     chargedAmount = CREDIT_ACTION_COSTS.live_analyze;
     lastResearchAtByUser.set(req.user!.id, nowMs);
 
+    if (forceRefresh) {
+      await mutateDb((mDb) => {
+        if (mDb.campaignCache) {
+          delete mDb.campaignCache[campaignSlug];
+        }
+        if (mDb.topVideosBySlug?.[campaignSlug]) {
+          const retainedManual = mDb.topVideosBySlug[campaignSlug].filter((v) =>
+            Boolean(v.isManualLink)
+          );
+          if (retainedManual.length > 0) {
+            mDb.topVideosBySlug[campaignSlug] = retainedManual;
+          } else {
+            delete mDb.topVideosBySlug[campaignSlug];
+          }
+        }
+      });
+    }
+
     const campaign = await executeCampaignPipeline({
       userId: req.user!.id,
       campaignId,
@@ -1421,6 +1544,22 @@ campaignsRouter.post('/:id/rerun', analyzeRateLimiter, async (req: AuthedRequest
   }
 
   try {
+    await mutateDb((mDb) => {
+      if (mDb.campaignCache) {
+        delete mDb.campaignCache[campaignSlug];
+      }
+      if (mDb.topVideosBySlug?.[campaignSlug]) {
+        const retainedManual = mDb.topVideosBySlug[campaignSlug].filter((v) =>
+          Boolean(v.isManualLink)
+        );
+        if (retainedManual.length > 0) {
+          mDb.topVideosBySlug[campaignSlug] = retainedManual;
+        } else {
+          delete mDb.topVideosBySlug[campaignSlug];
+        }
+      }
+    });
+
     const campaign = await executeCampaignPipeline({
       userId: existing.userId,
       campaignId: existing.id,
@@ -1480,6 +1619,12 @@ campaignsRouter.post('/:id/reverify', async (req: AuthedRequest, res) => {
         candidates: raw,
         startDate: c.startDate,
         strictMatchTerms: resolveStrictMatchTerms(c),
+        promotedEntities: c.promotedEntities,
+        entitySearchTerms: c.entitySearchTerms,
+        entityHashtags: c.entityHashtags,
+        broadCategories: c.broadCategories,
+        campaignTotalViews: c.campaignTotalViews,
+        impliedTopClipViews: c.impliedTopClipViews,
         searchStrategy: c.searchStrategy,
         rules: c.rules,
         campaignContext: {
@@ -1570,6 +1715,21 @@ campaignsRouter.post('/:id/add-video', async (req: AuthedRequest, res) => {
       parsedUrl.toString(),
       String(req.params.id)
     );
+    if (manualRaw.views <= 0) {
+      try {
+        const snap = getDbSnapshot();
+        const metrics = await fetchLivePostMetrics(
+          parsedUrl.toString(),
+          snap.systemConfig
+        );
+        if (metrics.views > 0) {
+          manualRaw.views = metrics.views;
+          manualRaw.likes = Math.max(manualRaw.likes, metrics.likes);
+        }
+      } catch {
+        // Keep 0 views if live metrics lookup fails; universal gate will reject 0-view clips
+      }
+    }
 
     const updated = await mutateDb((db) => {
       const c = db.campaigns.find(
@@ -1596,6 +1756,12 @@ campaignsRouter.post('/:id/add-video', async (req: AuthedRequest, res) => {
         candidates: [manualRaw, ...existingRaw],
         startDate: c.startDate,
         strictMatchTerms: resolveStrictMatchTerms(c),
+        promotedEntities: c.promotedEntities,
+        entitySearchTerms: c.entitySearchTerms,
+        entityHashtags: c.entityHashtags,
+        broadCategories: c.broadCategories,
+        campaignTotalViews: c.campaignTotalViews,
+        impliedTopClipViews: c.impliedTopClipViews,
         searchStrategy: c.searchStrategy,
         rules: c.rules,
         campaignContext: {
@@ -2491,6 +2657,12 @@ campaignsRouter.post('/clips/command', requireAuth, async (req: AuthedRequest, r
       allowedPlatforms: campaign.allowedPlatforms,
       startDate: campaign.startDate,
       strictMatchTerms: campaign.strictMatchTerms || [],
+      promotedEntities: campaign.promotedEntities,
+      entitySearchTerms: campaign.entitySearchTerms,
+      entityHashtags: campaign.entityHashtags,
+      broadCategories: campaign.broadCategories,
+      campaignTotalViews: campaign.campaignTotalViews,
+      impliedTopClipViews: campaign.impliedTopClipViews,
       searchStrategy: campaign.searchStrategy,
       rules: campaign.rules,
       campaignContext: { title: campaign.title, summary: campaign.summary },

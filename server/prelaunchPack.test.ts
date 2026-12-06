@@ -156,6 +156,8 @@ test('POST /api/analyze-raw and GET /api/admin/health enforce auth, validate inp
       cpmRateNumber: 2.25,
       allowedPlatforms: ['tiktok', 'youtube'] as Array<'tiktok' | 'youtube' | 'instagram'>,
       subjectEntities: ['Apex Focus'],
+      entitySearchTerms: ['Apex Focus'],
+      entityHashtags: ['apexfocus'],
       searchQueries: ['Apex Focus app review'],
       strictMatchTerms: ['Apex Focus', '#apexfocus'],
       mandatoryHashtags: ['#apexfocus'],

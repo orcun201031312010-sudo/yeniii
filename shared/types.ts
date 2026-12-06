@@ -454,6 +454,11 @@ export interface BioUrlEntry {
   docUrl?: string;
 }
 
+export interface CampaignBioRule {
+  requiredBioText?: string;
+  requiredBioUrl?: string;
+}
+
 export interface CampaignRules {
   aiBanned: boolean;
   aiBanReasons: string[];
@@ -461,6 +466,10 @@ export interface CampaignRules {
   requiredPhrases: RuleEntry[];
   requiredHandles?: string[];
   requiredBioUrls: BioUrlEntry[];
+  bioRule?: CampaignBioRule;
+  pinnedCommentRule?: string;
+  groupLinks?: string[];
+  exampleCaptions?: string[];
   contentRules: RuleEntry[];
   prohibitedContent: RuleEntry[];
   otherRequirements: RuleEntry[];
@@ -487,6 +496,7 @@ export interface CandidateVideo {
   campaignId: string;
   platform: 'TikTok' | 'YouTube Shorts' | 'Instagram Reels';
   authorHandle: string;
+  authorBio?: string;
   videoUrl: string;
   directMp4Url?: string;
   thumbnailUrl?: string;
@@ -518,6 +528,11 @@ export interface CampaignSearchStrategy {
   primaryHashtags: string[];
   fallbackKeywords: string[];
   excludedNoiseTerms: string[];
+  hashtagQueries?: string[];
+  captionPhraseQueries?: string[];
+  clipperHandleQueries?: string[];
+  primaryTags?: string[];
+  creatorInstagramHandle?: string;
 }
 
 export interface Campaign {
@@ -544,10 +559,19 @@ export interface Campaign {
   topVideos?: CandidateVideo[];
   kpis: CampaignKPIs;
   opportunityScore?: number;
+  totalBudget?: number;
+  spentBudget?: number;
   budgetRemaining?: number;
   budgetRemainingPercent?: number;
   cpmRate?: number;
+  platformCpms?: {
+    tiktok?: number;
+    instagram?: number;
+    youtube?: number;
+  };
   maxPayoutPerClip?: number;
+  campaignTotalViews?: number;
+  impliedTopClipViews?: number;
   viewsToBeatTop5?: number;
   adminPinnedNote?: string;
   adminOverrideHashtags?: string[];
@@ -556,9 +580,14 @@ export interface Campaign {
   servedFromCache?: boolean;
   isPinned?: boolean;
   subjectEntities?: string[];
+  promotedEntities?: string[];
+  entitySearchTerms?: string[];
+  entityHashtags?: string[];
+  broadCategories?: string[];
   searchQueries?: string[];
   strictMatchTerms?: string[];
   searchStrategy?: CampaignSearchStrategy;
+  embeddedTopVideoUrls?: string[];
   platformDiagnostics?: {
     tiktok?: string;
     youtube?: string;

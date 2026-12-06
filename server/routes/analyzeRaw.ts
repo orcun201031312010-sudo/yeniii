@@ -2,7 +2,6 @@ import { Router } from 'express';
 import type { Campaign, PlatformStats } from '../../shared/types';
 import {
   calculateCampaignOpportunityScore,
-  inferRecurringHashtagsFromClips,
   mergeRules,
   normalizeAllowedPlatforms,
   normalizeCampaignSlug,
@@ -168,17 +167,66 @@ export function createAnalyzeRawRouter(
       const snapshot = getDbSnapshot();
       const allowedPlatforms = normalizeAllowedPlatforms(extracted.allowedPlatforms);
 
+      const fallbackRules = (
+        extracted as unknown as { rules?: Partial<Campaign['rules']> }
+      ).rules;
+      const safeRequiredBioUrls =
+        extracted.requiredBioUrls || fallbackRules?.requiredBioUrls || [];
+
       let finalRules = mergeRules(
         {
-          aiBanned: extracted.aiBanned,
-          aiBanReasons: extracted.aiBanReasons,
-          mandatoryHashtags: extracted.mandatoryHashtags,
-          requiredPhrases: extracted.requiredPhrases,
-          requiredHandles: extracted.requiredHandles,
-          requiredBioUrls: extracted.requiredBioUrls,
-          contentRules: extracted.cleanRules,
-          prohibitedContent: extracted.prohibited,
-          otherRequirements: [],
+          aiBanned: extracted.aiBanned ?? fallbackRules?.aiBanned ?? false,
+          aiBanReasons: extracted.aiBanReasons || fallbackRules?.aiBanReasons || [],
+          mandatoryHashtags:
+            extracted.mandatoryHashtags || fallbackRules?.mandatoryHashtags || [],
+          requiredPhrases:
+            extracted.requiredPhrases || fallbackRules?.requiredPhrases || [],
+          requiredHandles:
+            extracted.requiredHandles || fallbackRules?.requiredHandles || [],
+          requiredBioUrls: safeRequiredBioUrls,
+          ...(extracted.bioRuleText ||
+          fallbackRules?.bioRule?.requiredBioText ||
+          safeRequiredBioUrls[0]?.url
+            ? {
+                bioRule: {
+                  ...(extracted.bioRuleText || fallbackRules?.bioRule?.requiredBioText
+                    ? {
+                        requiredBioText:
+                          extracted.bioRuleText ||
+                          fallbackRules?.bioRule?.requiredBioText,
+                      }
+                    : {}),
+                  ...(safeRequiredBioUrls[0]?.url
+                    ? { requiredBioUrl: safeRequiredBioUrls[0].url }
+                    : {}),
+                },
+              }
+            : {}),
+          ...(extracted.pinnedCommentRule || fallbackRules?.pinnedCommentRule
+            ? {
+                pinnedCommentRule:
+                  extracted.pinnedCommentRule || fallbackRules?.pinnedCommentRule,
+              }
+            : {}),
+          ...(extracted.groupLinks?.length || fallbackRules?.groupLinks?.length
+            ? {
+                groupLinks:
+                  extracted.groupLinks || fallbackRules?.groupLinks || [],
+              }
+            : {}),
+          ...(extracted.exampleCaptions?.length ||
+          fallbackRules?.exampleCaptions?.length
+            ? {
+                exampleCaptions:
+                  extracted.exampleCaptions ||
+                  fallbackRules?.exampleCaptions ||
+                  [],
+              }
+            : {}),
+          contentRules: extracted.cleanRules || fallbackRules?.contentRules || [],
+          prohibitedContent:
+            extracted.prohibited || fallbackRules?.prohibitedContent || [],
+          otherRequirements: fallbackRules?.otherRequirements || [],
         },
         {}
       );
@@ -232,6 +280,10 @@ export function createAnalyzeRawRouter(
             campaignSlug,
             searchQueries: extracted.searchQueries,
             strictMatchTerms: extracted.strictMatchTerms,
+            promotedEntities: extracted.promotedEntities,
+            entitySearchTerms: extracted.entitySearchTerms,
+            entityHashtags: extracted.entityHashtags,
+            broadCategories: extracted.broadCategories,
             searchStrategy: extracted.searchStrategy,
             rules: finalRules,
             allowedPlatforms,
@@ -247,13 +299,6 @@ export function createAnalyzeRawRouter(
           kpis = discovery.kpis;
           queriesUsed = discovery.queriesUsed;
           platformDiagnostics = discovery.platformDiagnostics;
-
-          if (finalRules.mandatoryHashtags.length === 0 && videos.length >= 2) {
-            const inferred = inferRecurringHashtagsFromClips(videos, 2);
-            if (inferred.length > 0) {
-              finalRules = { ...finalRules, mandatoryHashtags: inferred };
-            }
-          }
         } catch {
           // Keep structured rules even if external competitor discovery fails
         }
@@ -303,6 +348,10 @@ export function createAnalyzeRawRouter(
         ],
         rules: finalRules,
         allowedPlatforms,
+        promotedEntities: extracted.promotedEntities,
+        entitySearchTerms: extracted.entitySearchTerms,
+        entityHashtags: extracted.entityHashtags,
+        broadCategories: extracted.broadCategories,
         subjectEntities: extracted.subjectEntities,
         searchQueries: extracted.searchQueries,
         strictMatchTerms: extracted.strictMatchTerms,

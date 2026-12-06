@@ -19,9 +19,9 @@ import type { Campaign, CandidateVideo } from '../../shared/types';
 import { api } from '../lib/api';
 import {
   computeVideoViewsPerDay,
+  formatCampaignDisplayEntityTerms,
   getAllowedUiPlatforms,
   resolveVideoThumbnailUrl,
-  stripAgencyNoiseFromTitle,
 } from '../../shared/engine';
 import { CelebrationBurst } from './ui/CelebrationBurst';
 
@@ -166,13 +166,16 @@ export function Top5VideosPanel({
       : campaign.videos || [];
 
   const eligibleVideos = useMemo(
-    () =>
-      sourceList.filter(
+    () => {
+      if (campaign.campaignTotalViews === 0) return [];
+      return sourceList.filter(
         (v) =>
           v.verificationTier !== 'rejected' &&
+          Number(v.views || 0) > 0 &&
           allowedUiPlatforms.includes(v.platform)
-      ),
-    [sourceList, allowedUiPlatforms]
+      );
+    },
+    [sourceList, allowedUiPlatforms, campaign.campaignTotalViews]
   );
 
   const platformCounts: Record<PlatformFilter, number> = {
@@ -223,10 +226,7 @@ export function Top5VideosPanel({
       !RAW_BILLING_ERROR_RE.test(s.errorMessage)
   );
 
-  const displaySubject =
-    stripAgencyNoiseFromTitle(campaign.title || '') ||
-    campaign.title ||
-    'this campaign';
+  const displaySubject = formatCampaignDisplayEntityTerms(campaign);
 
   function handleCopyVideoLink(video: CandidateVideo) {
     navigator.clipboard?.writeText(video.videoUrl).catch(() => {});

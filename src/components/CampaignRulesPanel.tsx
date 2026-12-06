@@ -305,6 +305,7 @@ export function CampaignRulesPanel({
 
   const isBioUrlRequired =
     (rules.requiredBioUrls && rules.requiredBioUrls.length > 0) ||
+    Boolean(rules.bioRule?.requiredBioUrl) ||
     /\b(bio\s+url|bio\s+link|link\s+in\s+bio|profile\s+link)\b/i.test(
       combinedRuleCorpus
     );
@@ -326,9 +327,8 @@ export function CampaignRulesPanel({
   );
 
   const effectiveHashtags = useMemo(() => {
-    if (rules.mandatoryHashtags.length > 0) return rules.mandatoryHashtags;
-    return inferRecurringHashtagsFromClips(topOrAllVideos, 2);
-  }, [rules.mandatoryHashtags, topOrAllVideos]);
+    return rules.mandatoryHashtags || [];
+  }, [rules.mandatoryHashtags]);
 
   const checklistItems = useMemo(() => {
     const items: { id: string; label: string }[] = [];
@@ -344,10 +344,28 @@ export function CampaignRulesPanel({
         label: 'Include required exact caption phrase(s)',
       });
     }
-    if (rules.requiredBioUrls.length > 0) {
+    if (rules.bioRule?.requiredBioText) {
+      items.push({
+        id: 'bio_text',
+        label: `Set profile bio text: "${rules.bioRule.requiredBioText}"`,
+      });
+    }
+    if (rules.requiredBioUrls.length > 0 || rules.bioRule?.requiredBioUrl) {
       items.push({
         id: 'biolink',
-        label: `Set profile bio link (${rules.requiredBioUrls[0].url})`,
+        label: `Set profile bio link (${rules.bioRule?.requiredBioUrl || rules.requiredBioUrls[0].url})`,
+      });
+    }
+    if (rules.pinnedCommentRule) {
+      items.push({
+        id: 'pinned_comment',
+        label: `Pin comment: ${rules.pinnedCommentRule}`,
+      });
+    }
+    if (rules.groupLinks && rules.groupLinks.length > 0) {
+      items.push({
+        id: 'group_links',
+        label: `Join required group: ${rules.groupLinks[0]}`,
       });
     }
     if (allHandles.length > 0) {
@@ -1043,6 +1061,19 @@ export function CampaignRulesPanel({
                 )}
               </span>
             </div>
+            {campaign.platformCpms && (campaign.platformCpms.tiktok !== undefined || campaign.platformCpms.instagram !== undefined || campaign.platformCpms.youtube !== undefined) && (
+              <div className="mt-2 pt-2 border-t border-zinc-800/60 flex items-center gap-2 text-[11px] font-mono text-zinc-400">
+                {campaign.platformCpms.tiktok !== undefined && (
+                  <span>TikTok ${campaign.platformCpms.tiktok.toFixed(2)}</span>
+                )}
+                {campaign.platformCpms.instagram !== undefined && (
+                  <span>IG ${campaign.platformCpms.instagram.toFixed(2)}</span>
+                )}
+                {campaign.platformCpms.youtube !== undefined && (
+                  <span>YT ${campaign.platformCpms.youtube.toFixed(2)}</span>
+                )}
+              </div>
+            )}
           </TiltSpotlightCard>
 
           <TiltSpotlightCard
@@ -1398,6 +1429,8 @@ export function CampaignRulesPanel({
           rules.requiredPhrases.length > 0 ||
           allHandles.length > 0 ||
           rules.requiredBioUrls.length > 0 ||
+          Boolean(rules.bioRule?.requiredBioText) ||
+          Boolean(rules.pinnedCommentRule) ||
           extractedRequirementRules.length > 0 ||
           prohibitedRules.length > 0;
         const hasExtractedDescription = Boolean(
@@ -1481,7 +1514,27 @@ export function CampaignRulesPanel({
               <span className="text-xs font-medium text-zinc-400">
                 {kitPlatform} Caption
               </span>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {readyToPostKit.bioText && (
+                  <button
+                    type="button"
+                    onClick={() => copyValue('kit-bio-text', readyToPostKit.bioText)}
+                    className="relative h-8 px-3 rounded-lg bg-[#18181B] border border-zinc-800 hover:border-zinc-700 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                  >
+                    <CelebrationBurst active={burstId === 'kit-bio-text'} />
+                    {copiedId === 'kit-bio-text' ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} />
+                        <span className="text-emerald-400">Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5 text-zinc-400" strokeWidth={1.75} />
+                        <span>Copy Bio Text</span>
+                      </>
+                    )}
+                  </button>
+                )}
                 {readyToPostKit.bioUrl && (
                   <button
                     type="button"
@@ -1530,6 +1583,17 @@ export function CampaignRulesPanel({
             <pre className="whitespace-pre-wrap break-words rounded-lg bg-[#09090B] border border-zinc-800/80 p-3 text-xs font-code text-zinc-200 leading-relaxed">
               {readyToPostKit.caption}
             </pre>
+
+            {readyToPostKit.bioText && (
+              <div className="rounded-lg bg-[#09090B] border border-zinc-800/80 p-3 space-y-1">
+                <span className="text-[11px] font-medium text-zinc-400">
+                  Required Profile Bio Text
+                </span>
+                <p className="text-xs font-code text-zinc-200 break-words">
+                  {readyToPostKit.bioText}
+                </p>
+              </div>
+            )}
           </div>
 
           {/* Persistent Pre-Post Checklist */}
@@ -1864,12 +1928,44 @@ export function CampaignRulesPanel({
             <span>Extracted Rules ({extractedRequirementRules.length})</span>
           </div>
 
-          {extractedRequirementRules.length === 0 ? (
+          {extractedRequirementRules.length === 0 &&
+          !rules.bioRule?.requiredBioText &&
+          !rules.pinnedCommentRule &&
+          (!rules.groupLinks || rules.groupLinks.length === 0) &&
+          (!rules.exampleCaptions || rules.exampleCaptions.length === 0) ? (
             <p className="text-xs text-zinc-500">
               No explicit bullet rules extracted from this campaign page or linked docs.
             </p>
           ) : (
             <ul className="divide-y divide-zinc-800/70 text-xs text-zinc-300">
+              {rules.bioRule?.requiredBioText && (
+                <li className="py-2 first:pt-0 last:pb-0 leading-relaxed break-words">
+                  <span className="text-zinc-400 font-medium">Required bio text: </span>
+                  <span>{rules.bioRule.requiredBioText}</span>
+                </li>
+              )}
+              {rules.pinnedCommentRule && (
+                <li className="py-2 first:pt-0 last:pb-0 leading-relaxed break-words">
+                  <span className="text-zinc-400 font-medium">Pinned comment rule: </span>
+                  <span>{rules.pinnedCommentRule}</span>
+                </li>
+              )}
+              {(rules.groupLinks || []).map((link, idx) => (
+                <li
+                  key={`group-link-${idx}`}
+                  className="py-2 first:pt-0 last:pb-0 leading-relaxed break-words"
+                >
+                  <span className="text-zinc-400 font-medium">Required group link: </span>
+                  <a
+                    href={link}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-indigo-400 hover:text-indigo-300 underline"
+                  >
+                    {link}
+                  </a>
+                </li>
+              ))}
               {extractedRequirementRules.map((rule, idx) => (
                 <li
                   key={`${rule.text}-${idx}`}
@@ -1878,6 +1974,14 @@ export function CampaignRulesPanel({
                   {rule.text}
                 </li>
               ))}
+              {rules.exampleCaptions && rules.exampleCaptions.length > 0 && (
+                <li className="py-2 first:pt-0 last:pb-0 leading-relaxed break-words">
+                  <span className="text-zinc-400 font-medium">
+                    Example captions (optional inspiration, not exact mandatory copy):{' '}
+                  </span>
+                  <span>{rules.exampleCaptions.join(' | ')}</span>
+                </li>
+              )}
             </ul>
           )}
         </div>

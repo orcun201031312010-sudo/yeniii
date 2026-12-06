@@ -13,13 +13,18 @@ import type {
 import {
   calculateCampaignOpportunityScore,
   decodeHtmlAndEscapes,
+  canonicalizeVideoUrl,
   extractAllowedPlatforms,
   extractCampaignEconomicsFromHtml,
   extractMaterialsFromHtml,
+  extractRulesDeterministically,
   inspectCrJwtExpiry,
+  isDirectSocialVideoUrl,
+  mergeRules,
   normalizeCampaignSlug,
   normalizeContentRewardsUrl,
   parseCampaignStartDate,
+  parseCompactMetricNumber,
   parseCookieInput,
   sanitizeHashtagList,
 } from '../../shared/engine';
@@ -866,6 +871,10 @@ interface NextJsExtractedEconomics {
   maxPayoutPerClip?: number;
   budgetRemaining?: number;
   budgetRemainingPercent?: number;
+  totalBudget?: number;
+  spentBudget?: number;
+  campaignTotalViews?: number;
+  impliedTopClipViews?: number;
 }
 
 interface IsolatedCampaignPayload {
@@ -874,6 +883,7 @@ interface IsolatedCampaignPayload {
   rulesText?: string;
   hashtags: string[];
   extractedUrls: string[];
+  payoutCardPlatforms?: string[];
   structuredPlatforms?: unknown[];
   platformBadgeHints?: string[];
   nextjsPayloadText?: string;
@@ -881,6 +891,8 @@ interface IsolatedCampaignPayload {
   nextBuildId?: string;
   isolatedHtml: string;
   matchedTargetNode: boolean;
+  matchedNodeObj?: Record<string, unknown>;
+  parsedJsonObjects?: Record<string, unknown>[];
   startDate?: string;
   startDateIsApprox: boolean;
   endDate?: string;
@@ -1103,7 +1115,9 @@ function extractNodeEconomicsAndDates(
   const totalBudget = parseJsonNumberField(
     node.totalBudget ?? node.budget ?? node.poolSize ?? node.allocatedBudget
   );
-  const spentBudget = parseJsonNumberField(node.spentBudget ?? node.paidOut);
+  const spentBudget = parseJsonNumberField(
+    node.spentBudget ?? node.paidOut ?? node.totalPaid
+  );
   let budgetRemaining = parseJsonNumberField(
     node.budgetRemaining ?? node.remainingBudget ?? node.remaining_budget ?? node.availableBudget
   );
@@ -1133,6 +1147,44 @@ function extractNodeEconomicsAndDates(
     );
   }
 
+  const rawTotalViews =
+    node.campaignTotalViews ??
+    node.totalViews ??
+    node.totalViewCount ??
+    node.viewsCount ??
+    node.totalCampaignViews;
+  let campaignTotalViews: number | undefined;
+  if (typeof rawTotalViews === 'number' && Number.isFinite(rawTotalViews) && rawTotalViews >= 0) {
+    campaignTotalViews = Math.round(rawTotalViews);
+  } else if (typeof rawTotalViews === 'string') {
+    const m = rawTotalViews.trim().match(/^(\d+(?:,\d{3})*(?:\.\d+)?)\s*([KMB])?$/i);
+    if (m) {
+      const parsed = parseCompactMetricNumber(m[1], m[2]);
+      if (parsed !== null) campaignTotalViews = parsed;
+    }
+  }
+
+  let impliedTopClipViews: number | undefined;
+  let topPayout = parseJsonNumberField(
+    node.topClipperPayout ?? node.rank1Payout ?? node.topCreatorPayout
+  );
+  if (topPayout === undefined && Array.isArray(node.leaderboard) && node.leaderboard.length > 0) {
+    const firstEntry = node.leaderboard[0];
+    if (firstEntry && typeof firstEntry === 'object') {
+      const entryObj = firstEntry as Record<string, unknown>;
+      topPayout = parseJsonNumberField(
+        entryObj.payout ?? entryObj.earnings ?? entryObj.amount ?? entryObj.reward
+      );
+      const entryViews = parseJsonNumberField(entryObj.views ?? entryObj.viewCount);
+      if (entryViews !== undefined && entryViews > 0) {
+        impliedTopClipViews = Math.round(entryViews);
+      }
+    }
+  }
+  if (impliedTopClipViews === undefined && topPayout !== undefined && topPayout > 0 && cpmRate && cpmRate > 0) {
+    impliedTopClipViews = Math.round((topPayout / cpmRate) * 1000);
+  }
+
   const startDate =
     parseIsoDateField(node.startDate) ||
     parseIsoDateField(node.launchedAt) ||
@@ -1152,10 +1204,96 @@ function extractNodeEconomicsAndDates(
       ...(maxPayoutPerClip !== undefined ? { maxPayoutPerClip } : {}),
       ...(budgetRemaining !== undefined ? { budgetRemaining } : {}),
       ...(budgetRemainingPercent !== undefined ? { budgetRemainingPercent } : {}),
+      ...(totalBudget !== undefined && totalBudget > 0 ? { totalBudget: Math.round(totalBudget) } : {}),
+      ...(spentBudget !== undefined && spentBudget >= 0 ? { spentBudget: Math.round(spentBudget) } : {}),
+      ...(campaignTotalViews !== undefined ? { campaignTotalViews } : {}),
+      ...(impliedTopClipViews !== undefined && impliedTopClipViews > 0 ? { impliedTopClipViews } : {}),
     },
     startDate,
     endDate,
   };
+}
+
+export function extractPayoutCardPlatforms(
+  isolatedHtml: string,
+  matchedNode: Record<string, unknown> | null = null
+): string[] {
+  const detected = new Set<string>();
+
+  if (matchedNode) {
+    const rateMaps = [
+      matchedNode.platformRates,
+      matchedNode.cpmRates,
+      matchedNode.payoutRates,
+      matchedNode.ratesByPlatform,
+      matchedNode.rewardsByPlatform,
+      matchedNode.payoutCards,
+    ];
+    for (const source of rateMaps) {
+      if (!source) continue;
+      if (Array.isArray(source)) {
+        for (const item of source) {
+          if (typeof item === 'string' && item.trim()) {
+            detected.add(item.trim());
+          } else if (item && typeof item === 'object') {
+            const obj = item as Record<string, unknown>;
+            const enabled = obj.enabled !== false && obj.active !== false;
+            const rate = parseJsonNumberField(obj.rate ?? obj.cpm ?? obj.cpmRate ?? obj.payout);
+            if (!enabled || (rate !== undefined && rate <= 0)) continue;
+            const label = obj.platform ?? obj.name ?? obj.slug ?? obj.type ?? obj.id;
+            if (typeof label === 'string' && label.trim()) {
+              detected.add(label.trim());
+            }
+          }
+        }
+      } else if (typeof source === 'object') {
+        for (const [key, val] of Object.entries(source as Record<string, unknown>)) {
+          if (typeof val === 'number') {
+            if (val > 0) detected.add(key);
+          } else if (typeof val === 'boolean') {
+            if (val) detected.add(key);
+          } else if (val && typeof val === 'object') {
+            const obj = val as Record<string, unknown>;
+            const enabled = obj.enabled !== false && obj.active !== false;
+            const rate = parseJsonNumberField(obj.rate ?? obj.cpm ?? obj.cpmRate);
+            if (enabled && (rate === undefined || rate > 0)) {
+              detected.add(key);
+            }
+          }
+        }
+      }
+      if (detected.size > 0) break;
+    }
+  }
+
+  if (detected.size === 0 && isolatedHtml) {
+    // Strip scripts/styles and look strictly at payout rate card snippets where platform labels sit beside $CPM/1K rates
+    const textWithAttrs = decodeHtmlAndEscapes(
+      isolatedHtml
+        .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+        .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+        .replace(
+          /<(?:svg|img|span|div|button|a)[^>]+(?:aria-label|data-platform|title|alt)=["']([^"']{2,40})["'][^>]*>/gi,
+          ' $1 '
+        )
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/\s+/g, ' ')
+    );
+
+    // Match explicit rate cards like "TikTok $1.00 / 1K", "$1.00 / 1K views Instagram", "YouTube Shorts CPM $2.00"
+    const rateCardPatterns = [
+      /\b(tiktok|instagram(?:\s+reels)?|ig\s*reels?|youtube(?:\s+shorts)?|yt\s*shorts?)\b[^.!?\n]{0,45}\$\s*\d+(?:\.\d{1,2})?\s*(?:\/\s*1k|\s*per\s*1,?000|\s*cpm)/gi,
+      /\$\s*\d+(?:\.\d{1,2})?\s*(?:\/\s*1k|\s*per\s*1,?000|\s*cpm)[^.!?\n]{0,45}\b(tiktok|instagram(?:\s+reels)?|ig\s*reels?|youtube(?:\s+shorts)?|yt\s*shorts?)\b/gi,
+    ];
+    for (const rx of rateCardPatterns) {
+      let match: RegExpExecArray | null;
+      while ((match = rx.exec(textWithAttrs)) !== null) {
+        if (match[1]) detected.add(match[1].trim());
+      }
+    }
+  }
+
+  return Array.from(detected);
 }
 
 export function isolateTargetCampaignContent(
@@ -1362,6 +1500,8 @@ export function isolateTargetCampaignContent(
     }
   }
 
+  const payoutCardPlatforms = extractPayoutCardPlatforms(isolatedHtml, matchedNode);
+
   const parsedDate = parseCampaignStartDate(
     matchedNode ? `${JSON.stringify(matchedNode)}\n${isolatedHtml}` : isolatedHtml
   );
@@ -1372,6 +1512,7 @@ export function isolateTargetCampaignContent(
     rulesText: jsonRulesText,
     hashtags: jsonHashtags,
     extractedUrls,
+    ...(payoutCardPlatforms.length > 0 ? { payoutCardPlatforms } : {}),
     ...(structuredPlatforms ? { structuredPlatforms } : {}),
     ...(platformBadgeHints.length > 0 ? { platformBadgeHints } : {}),
     nextjsPayloadText,
@@ -1379,10 +1520,122 @@ export function isolateTargetCampaignContent(
     nextBuildId,
     isolatedHtml,
     matchedTargetNode: Boolean(matchedNode),
+    matchedNodeObj: matchedNode || undefined,
+    parsedJsonObjects,
     startDate: jsonStartDate || parsedDate.startDate,
     startDateIsApprox: jsonStartDate ? false : parsedDate.startDateIsApprox,
     endDate: jsonEndDate,
   };
+}
+
+export function extractDocExampleUrls(docTexts: string[]): string[] {
+  const exampleUrls: string[] = [];
+  for (const doc of docTexts) {
+    if (!doc) continue;
+    const exampleSectionMatch = doc.match(
+      /(?:example(?:\s+videos?|\s+clips?|\s+posts?|\s+submissions?)?|reference\s+(?:videos?|clips?|links?)|sample\s+videos?)[:\n]([\s\S]*?)(?=\n\s*(?:[A-Z0-9#*-]{2,}|Rules|Requirements|Guidelines|DO\s+NOT|Payout|Budget|$))/i
+    );
+    const corpus = exampleSectionMatch ? exampleSectionMatch[1] : '';
+    if (corpus) {
+      const urls = corpus.match(/https?:\/\/[^\s"'<>\\)]+/gi) || [];
+      for (const u of urls) {
+        if (isDirectSocialVideoUrl(u)) {
+          exampleUrls.push(canonicalizeVideoUrl(u));
+        }
+      }
+    }
+  }
+  return exampleUrls;
+}
+
+export function extractContentRewardsEmbeddedTopVideoUrls(
+  html: string,
+  jsonNodes: unknown[] = [],
+  docExampleUrls: string[] = []
+): string[] {
+  const result = new Set<string>();
+  const docExampleSet = new Set(docExampleUrls.map((u) => canonicalizeVideoUrl(u).toLowerCase()));
+
+  const addIfValid = (candidate: string) => {
+    if (!candidate || typeof candidate !== 'string') return;
+    const trimmed = candidate.trim();
+    if (!isDirectSocialVideoUrl(trimmed)) return;
+    const canon = canonicalizeVideoUrl(trimmed);
+    if (docExampleSet.has(canon.toLowerCase())) return;
+    result.add(canon);
+  };
+
+  const scanJsonForVideoUrls = (node: unknown, depth = 0) => {
+    if (node == null || depth > 12) return;
+    if (typeof node === 'string') {
+      const urls = node.match(/https?:\/\/[^\s"'<>\\)]+/gi) || [];
+      for (const u of urls) {
+        if (isDirectSocialVideoUrl(u)) {
+          addIfValid(u);
+        }
+      }
+      return;
+    }
+    if (Array.isArray(node)) {
+      for (const item of node) {
+        scanJsonForVideoUrls(item, depth + 1);
+      }
+      return;
+    }
+    if (typeof node === 'object') {
+      const obj = node as Record<string, unknown>;
+      for (const [key, val] of Object.entries(obj)) {
+        if (
+          /^(?:topVideos|topClips|leaderboard|submissions|recentSubmissions|winningClips|winningVideos|clips|videos|posts|entries)$/i.test(
+            key
+          )
+        ) {
+          if (Array.isArray(val)) {
+            for (const item of val) {
+              if (typeof item === 'string') {
+                addIfValid(item);
+              } else if (item && typeof item === 'object') {
+                const rec = item as Record<string, unknown>;
+                const potentialUrl =
+                  rec.videoUrl ??
+                  rec.url ??
+                  rec.postUrl ??
+                  rec.link ??
+                  rec.clipUrl ??
+                  rec.socialUrl ??
+                  rec.sourceUrl;
+                if (typeof potentialUrl === 'string') {
+                  addIfValid(potentialUrl);
+                }
+                scanJsonForVideoUrls(item, depth + 1);
+              }
+            }
+          }
+        }
+        scanJsonForVideoUrls(val, depth + 1);
+      }
+    }
+  };
+
+  for (const node of jsonNodes) {
+    scanJsonForVideoUrls(node);
+  }
+
+  const hrefMatches = html.matchAll(/href=["'](https?:\/\/[^"']+)["']/gi);
+  for (const match of hrefMatches) {
+    if (isDirectSocialVideoUrl(match[1])) {
+      addIfValid(match[1]);
+    }
+  }
+
+  const rawUrlMatches = html.matchAll(
+    /https?:\/\/(?:www\.|m\.)?(?:tiktok\.com\/@[a-zA-Z0-9_.]+\/video\/\d+|instagram\.com\/(?:reel|reels|p)\/[a-zA-Z0-9_-]+|youtube\.com\/shorts\/[a-zA-Z0-9_-]+|youtu\.be\/[a-zA-Z0-9_-]+)[^\s"'<>\\)]*/gi
+  );
+  for (const m of rawUrlMatches) {
+    addIfValid(m[0]);
+  }
+
+  return Array.from(result);
 }
 
 function extractTitleAndMetaFromHtml(
@@ -1766,16 +2019,30 @@ export interface CampaignScrapeResult {
   materials: ProvidedMaterial[];
   rules: CampaignRules;
   allowedPlatforms: AllowedPlatform[];
+  promotedEntities: string[];
+  entitySearchTerms: string[];
+  entityHashtags: string[];
+  broadCategories: string[];
   subjectEntities: string[];
   searchQueries: string[];
   strictMatchTerms: string[];
   searchStrategy?: CampaignSearchStrategy;
+  embeddedTopVideoUrls: string[];
   cpmRateText: string;
   economics: {
     cpmRate: number;
+    platformCpms?: {
+      tiktok?: number;
+      instagram?: number;
+      youtube?: number;
+    };
     maxPayoutPerClip: number;
     budgetRemaining: number;
     budgetRemainingPercent: number;
+    totalBudget?: number;
+    spentBudget?: number;
+    campaignTotalViews?: number;
+    impliedTopClipViews?: number;
   };
   botStatusUpdates: BotStatusUpdate[];
   geminiCallCount: number;
@@ -2707,6 +2974,26 @@ export async function fetchAndParseCampaign(params: {
 
   const meta = extractTitleAndMetaFromHtml(html, crCampaignId, isolated);
   const htmlEconomics = extractCampaignEconomicsFromHtml(isolated.isolatedHtml);
+  const totalBudget =
+    isolated.nextjsEconomics?.totalBudget !== undefined &&
+    isolated.nextjsEconomics.totalBudget > 0
+      ? isolated.nextjsEconomics.totalBudget
+      : htmlEconomics.totalBudget;
+  const spentBudget =
+    isolated.nextjsEconomics?.spentBudget !== undefined &&
+    isolated.nextjsEconomics.spentBudget >= 0
+      ? isolated.nextjsEconomics.spentBudget
+      : htmlEconomics.spentBudget;
+  const campaignTotalViews =
+    isolated.nextjsEconomics?.campaignTotalViews !== undefined &&
+    isolated.nextjsEconomics.campaignTotalViews >= 0
+      ? isolated.nextjsEconomics.campaignTotalViews
+      : htmlEconomics.campaignTotalViews;
+  const impliedTopClipViews =
+    isolated.nextjsEconomics?.impliedTopClipViews !== undefined &&
+    isolated.nextjsEconomics.impliedTopClipViews > 0
+      ? isolated.nextjsEconomics.impliedTopClipViews
+      : htmlEconomics.impliedTopClipViews;
   const economics = {
     cpmRate:
       isolated.nextjsEconomics?.cpmRate !== undefined && isolated.nextjsEconomics.cpmRate > 0
@@ -2727,6 +3014,10 @@ export async function fetchAndParseCampaign(params: {
       isolated.nextjsEconomics.budgetRemainingPercent >= 0
         ? isolated.nextjsEconomics.budgetRemainingPercent
         : htmlEconomics.budgetRemainingPercent,
+    ...(totalBudget !== undefined ? { totalBudget } : {}),
+    ...(spentBudget !== undefined ? { spentBudget } : {}),
+    ...(campaignTotalViews !== undefined ? { campaignTotalViews } : {}),
+    ...(impliedTopClipViews !== undefined ? { impliedTopClipViews } : {}),
   };
 
   const pageText = [
@@ -2846,16 +3137,76 @@ export async function fetchAndParseCampaign(params: {
     ...isolated.hashtags,
   ]);
 
-  const rules: CampaignRules = {
+  const deterministicCorpus = [
+    isolated.summary || '',
+    isolated.rulesText || '',
+    stripHtmlToText(isolated.isolatedHtml),
+    ...fetchedDocsForGemini.map((d) => d.text),
+  ]
+    .filter(Boolean)
+    .join('\n');
+  const deterministicRules = extractRulesDeterministically(
+    deterministicCorpus,
+    'Campaign brief'
+  );
+
+  const geminiRulesPartial: Partial<CampaignRules> = {
     aiBanned: aiAnalysis.aiBanned,
     aiBanReasons: aiAnalysis.aiBanReasons,
     mandatoryHashtags: mergedHashtags,
     requiredPhrases: aiAnalysis.requiredPhrases,
     requiredHandles: aiAnalysis.requiredHandles,
     requiredBioUrls: aiAnalysis.requiredBioUrls,
+    ...(aiAnalysis.bioRuleText || aiAnalysis.requiredBioUrls[0]?.url
+      ? {
+          bioRule: {
+            ...(aiAnalysis.bioRuleText ? { requiredBioText: aiAnalysis.bioRuleText } : {}),
+            ...(aiAnalysis.requiredBioUrls[0]?.url
+              ? { requiredBioUrl: aiAnalysis.requiredBioUrls[0].url }
+              : {}),
+          },
+        }
+      : {}),
+    ...(aiAnalysis.pinnedCommentRule
+      ? { pinnedCommentRule: aiAnalysis.pinnedCommentRule }
+      : {}),
+    ...(aiAnalysis.groupLinks?.length ? { groupLinks: aiAnalysis.groupLinks } : {}),
+    ...(aiAnalysis.exampleCaptions?.length
+      ? { exampleCaptions: aiAnalysis.exampleCaptions }
+      : {}),
     contentRules: aiAnalysis.cleanRules,
     prohibitedContent: aiAnalysis.prohibited,
     otherRequirements: [],
+  };
+
+  const mergedWithDeterministics = mergeRules(
+    {
+      ...deterministicRules,
+      // Prefer Gemini's cleaner rules/hashtags over raw HTML heuristics while inheriting bioRule/exampleCaptions/pinnedCommentRule/groupLinks
+      contentRules: [],
+      prohibitedContent: [],
+      otherRequirements: [],
+      mandatoryHashtags: [],
+    },
+    geminiRulesPartial
+  );
+  const rules: CampaignRules = {
+    ...mergedWithDeterministics,
+    aiBanned: aiAnalysis.aiBanned || Boolean(deterministicRules.aiBanned),
+    aiBanReasons: Array.from(
+      new Set([
+        ...aiAnalysis.aiBanReasons,
+        ...(deterministicRules.aiBanReasons || []),
+      ])
+    ),
+    contentRules:
+      aiAnalysis.cleanRules.length > 0
+        ? aiAnalysis.cleanRules
+        : deterministicRules.contentRules || [],
+    prohibitedContent:
+      aiAnalysis.prohibited.length > 0
+        ? aiAnalysis.prohibited
+        : deterministicRules.prohibitedContent || [],
   };
 
   const finalTitle = aiAnalysis.campaignTitle || meta.title;
@@ -2883,6 +3234,9 @@ export async function fetchAndParseCampaign(params: {
     rules.requiredPhrases.length > 0 ||
     (rules.requiredHandles?.length ?? 0) > 0 ||
     rules.requiredBioUrls.length > 0 ||
+    Boolean(rules.bioRule?.requiredBioText) ||
+    Boolean(rules.pinnedCommentRule) ||
+    (rules.groupLinks?.length ?? 0) > 0 ||
     rules.contentRules.length > 0 ||
     rules.prohibitedContent.length > 0 ||
     rules.otherRequirements.length > 0;
@@ -2898,6 +3252,7 @@ export async function fetchAndParseCampaign(params: {
   }
 
   const allowedPlatforms = extractAllowedPlatforms({
+    payoutCardPlatforms: isolated.payoutCardPlatforms,
     structuredPlatforms: isolated.structuredPlatforms,
     platformBadgeHints: isolated.platformBadgeHints,
     rulesTexts: [
@@ -2911,6 +3266,21 @@ export async function fetchAndParseCampaign(params: {
   });
 
   diagnostics.push(`Allowed platforms: ${allowedPlatforms.join(', ')}`);
+
+  const docExampleUrls = extractDocExampleUrls(fetchedDocsForGemini.map((d) => d.text));
+  const embeddedTopVideoUrls = extractContentRewardsEmbeddedTopVideoUrls(
+    html,
+    [
+      ...(isolated.matchedNodeObj ? [isolated.matchedNodeObj] : []),
+      ...(isolated.parsedJsonObjects || []),
+    ],
+    docExampleUrls
+  );
+  if (embeddedTopVideoUrls.length > 0) {
+    diagnostics.push(
+      `Extracted ${embeddedTopVideoUrls.length} embedded Top Video URL(s) from Content Rewards page: ${embeddedTopVideoUrls.slice(0, 3).join(', ')}`
+    );
+  }
 
   return {
     normalizedUrl,
@@ -2928,10 +3298,15 @@ export async function fetchAndParseCampaign(params: {
     materials,
     rules,
     allowedPlatforms,
+    promotedEntities: aiAnalysis.promotedEntities || [],
+    entitySearchTerms: aiAnalysis.entitySearchTerms || [],
+    entityHashtags: aiAnalysis.entityHashtags || [],
+    broadCategories: aiAnalysis.broadCategories || [],
     subjectEntities: aiAnalysis.subjectEntities,
     searchQueries: aiAnalysis.searchQueries,
     strictMatchTerms: aiAnalysis.strictMatchTerms,
     searchStrategy: aiAnalysis.searchStrategy,
+    embeddedTopVideoUrls,
     cpmRateText: aiAnalysis.cpmRateText,
     economics,
     botStatusUpdates,

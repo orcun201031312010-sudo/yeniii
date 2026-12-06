@@ -386,11 +386,11 @@
       "id": "usr_admin_a26b2bdc9292e178",
       "email": "orcunkaan@gmail.com",
       "name": "Orcun Kaan",
-      "passwordHash": "632deb7eb6d0ed1622a1f8ee298e10ce:722f92a2515897935ae408e75e0247af07bdebb1def2907943c3f47fdf986ff9a3218ca7ae3f5d49c42b8cb2d96dc656e943cd67f0984f802a339d69157be773",
+      "passwordHash": "a2c20c7a90bc4b60dd9798fee1a10faa:99f02c57735ca9fba460fa1ff197d31035ec224d2cefca3c1aa332cbdec0eb2a1c6c12fd8761fb52006a9274b17ac2e53f148636031af2dad2e9939032190916",
       "is_admin": true,
       "isModerator": false,
-      "credits": 827,
-      "totalSpentCredits": 53,
+      "credits": 822,
+      "totalSpentCredits": 58,
       "personalCrStatus": "connected",
       "remixDefaults": {
         "aspectRatio": "9:16",
@@ -403,13 +403,13 @@
       "createdAt": "2026-12-04T15:11:09.256Z",
       "planTier": "pro",
       "suspended": false,
-      "campaignsAnalyzedCount": 15,
+      "campaignsAnalyzedCount": 17,
       "agencyTeamEmails": [],
       "watchedCampaignSlugs": [
         "a8a5759c-5527-49f6-a1be-2b1319aa4810",
         "0e995c79-ed2a-42dc-9fa2-a3046c98cd2e"
       ],
-      "lastActiveAt": "2026-12-05T13:22:37.176Z",
+      "lastActiveAt": "2026-12-05T18:01:43.918Z",
       "receipts": [
         {
           "id": "rcpt_1796465295501_u6i8x",
@@ -466,9 +466,16 @@
       "sliceChatUsageCount": 0,
       "leaderboardPrivacy": "masked",
       "creditWallet": {
-        "balance": 827,
+        "balance": 822,
         "monthlyAllocation": 500,
         "ledger": [
+          {
+            "id": "wled_1796493647813_grqmnv",
+            "delta": -5,
+            "reason": "Live campaign scrape & Top 5 audit (ab601e43-9404-4375-8e1e-2b49db1aef26)",
+            "timestamp": "2026-12-05T18:00:47.813Z",
+            "campaignId": "camp_1796493647808_tyc66"
+          },
           {
             "id": "wled_1796477029083_lelfxr",
             "delta": -5,
@@ -807,7 +814,7 @@
     ],
     "researchCooldownSeconds": 15,
     "telemetry": {
-      "geminiCalls": 21,
+      "geminiCalls": 23,
       "crayoJobs": 1,
       "cacheHits": 5
     },
@@ -827,10 +834,10 @@
       }
     ],
     "cookieAuthAlert": null,
-    "envRotatedCookiesEncrypted": "cf71646d7512a3ea12abe5d7:de826c459fe3b4445832f07b0695a4e7:167b4dd8710b17560b5a98b355de797e7ee974e69558f45d8d772b549f4e27f40311aa8d7dc03be6901c9c2f9c9c4967de711f1e7b36a408b92ef9eb98b43e0664f54d6a6552656559e4bdf4b615ee78d2df9b0ba6d820f98d35e096bed52dfd2b122ea7a369e391208d1872684cbc7b3a49d8eca6a113d9fcce031842ef2228230d6fccd67c3cb96efd1f97dca65e46fdc2866db3d829d2e4b0564a4016438c23712387296476bc383eea86c74689cf32c51f33b34d38b217ae76d0e16847278aa46f690e7cc4f2576a68177290bceb714c37ebcdae66da2cd4280bb274739cbf6eae065065a92c4775c859789626c4b576d7bba51535a499f76680d1c686cb0202c4cbd4ad7fc2adc879fe82c49cdbd10328d2a3f594370927835e369f145bec52bc151d1387796143dc514ac8794d5eb217cdc5e1af900c385e1bbdb37995d9a54a6f5a3c4e78fd2455c434da32e972adf225473290364cd43bb575f4f5ef116858ddff37494a50f828ec47958f84f753cce05531a77d081686a53670910e74748eb4fbcc4b54e03a55c9cac82fbb7c8015f5bbcce323379c8e92a44302c6beabf18dcbf8b26f72818799de61769203d53432d37c3e74c5dab89af053df9d34ff3a7efca046fcb16c368f15d5e9a310d3e41fc79c9d70a162872751047c8e430cdec29d14acb134e2447d3c05e4d47bb9db0c2389e9b3d74f9dc81e59ac796637e6ba4ac810bca1917be92926683cff91f4a35b116b68bbd2322cdda3a2c777a18704b78fce211745d3eb6bb03e6b9903d3639cb3309e3884b63a9bf2e6cf5793df75e8847413550e11f588a1d9f1aa81f1d42fde0d32068751cde6649a353514",
+    "envRotatedCookiesEncrypted": "27096b35639d3c645ed99a78:96d90ed01ba995933bbf8621fe439272:b8bfb5e3f938490f79dd1fb33259905ddaf9fd9c8bd1427245628a0ed26a750980227240c85a22923a6b4a296567e451fbe74ab4b5d045c74a0004581701a197df10ebcd62016650b7408c8bfd9478430a6bf22bd74706c6c0f65f39dc8b1b1bc6093faff996ef69132793f24f2479bcf0be4b142a5943937d1bf74376cb8a3b1d59e7b033898f01a29fc985cce705d366ceac730ea7508fd48606f95cc93a8729e58e2de2931f5c999367159062d9b61b3424fbd4da43600e25c642c94385493956cf821040f0b723928d4a1748360964ae2a7ffb8ada1db56b1f992f6d7d84841a9ddaf5b182e2a0d624033726f01d8a1028852fcb6245a3a8c5fff45a3752bed41ec46bbb2e91bb693c3d3b08d9690bc8fadb535d1fc64e236362e268bd9f98ac31575dd3aa28510fa1fbf0697c6f6823a279e811de3a2cddae2e7f2909f6db6f5491cddd7b310475dac5261072f110fd7516131329f9b5436407084989befb692f859632aec289fb24dd48af2c37c736b17bf08b61192549a00ce86188629e1c54d6133b75cbb9b71cc8d94236748c9c4958c5d51342edb719e4a6678d14acbc972bd2ee2118760b01f7ee733561e6a28be728b59fbbb0077eff7bc91cdc92550ca5251f08283999ea0921e655870e7c376e2e0551ae1d26740cbcbcf6cfe3dc543a8b581588ecb6b225ba55fabb534cb1c3f14b866528775d6f967c663d4340ebf45ac8cfeaf0ed08c7283faa006e4c5ac55f5760a573998dbc191268271475f5c6fa7a1cb84bad4ba84ba3a7aa2b686c8fabcc6965521d79348ccf14c65aafa3f589ae8d9ac1e4e6b5977f5778d10cd0d944e5bb70cefd32db463614d65bf5",
     "envRotatedCookieSummary": "__Host-cr-access-token, __Host-cr-access-token-refresh-at, __Host-cr-client-signals, __Host-cr-device (+5 more)",
-    "envRotatedSourceHash": "bc0991bfd8a1bbafa2ccda65509841a171eaa6a7c522102754d2fa42600d976a",
-    "envRotatedAt": "2026-12-05T13:10:14.357Z",
+    "envRotatedSourceHash": "8195fc2c362c75ffe2304af9f5f5377f0613fe53f1928d58ca99df01db4abbb6",
+    "envRotatedAt": "2026-12-05T18:55:47.098Z",
     "maintenanceConfig": {
       "mode": "off",
       "headline": "SLICE is calibrating studio engines",
@@ -840,6 +847,661 @@
     }
   },
   "campaigns": [
+    {
+      "id": "camp_1796493647808_tyc66",
+      "userId": "usr_admin_a26b2bdc9292e178",
+      "crCampaignId": "ab601e43-9404-4375-8e1e-2b49db1aef26",
+      "campaignSlug": "ab601e43-9404-4375-8e1e-2b49db1aef26",
+      "url": "https://contentrewards.com/c/campaigns/ab601e43-9404-4375-8e1e-2b49db1aef26",
+      "title": "Mumford & Sons / Chris Stapleton Live Performance",
+      "summary": "Clip the live performance of Mumford & Sons and Chris Stapleton from the approved folder. Every clip should show that this crossover sounds even better live.",
+      "status": "partial",
+      "startDate": "2026-11-19",
+      "startDateIsApprox": false,
+      "materialsLocked": false,
+      "cookieBlocked": false,
+      "docAuthBlocked": false,
+      "diagnostics": [
+        "Fetched campaign page using Shared Bot \"CONTENTREWARDS_COOKIE (.env)\" (HTTP 200, https://contentrewards.com/c/campaigns/ab601e43-9404-4375-8e1e-2b49db1aef26, 9 cookies, 387304 chars)",
+        "Read Google Doc brief (4824 chars) from https://docs.google.com/document/d/16YcZ5EqoV8yhbcScnm72K9R_gZAdO-sDfcPkwgP9dhw/edit?tab=t.0",
+        "Gemini (gemini-3.5-flash-lite) parsed campaign entities (Mumford & Sons, Chris Stapleton) and 5 surgical search querie(s)",
+        "Allowed platforms: tiktok, youtube, instagram",
+        "Subject entities: Mumford & Sons, Chris Stapleton",
+        "Discovery queries executed: Mumford & Sons, Chris Stapleton, mumfordsons, chrisstapleton, mumfordandsons",
+        "Strict match terms: Mumford & Sons, Chris Stapleton, #mumfordandsons, #chrisstapleton, #cmas, #performance"
+      ],
+      "rules": {
+        "aiBanned": true,
+        "aiBanReasons": [
+          "You use AI generated covers"
+        ],
+        "mandatoryHashtags": [
+          "#mumfordandsons",
+          "#chrisstapleton",
+          "#cmas",
+          "#performance"
+        ],
+        "requiredPhrases": [],
+        "requiredHandles": [],
+        "requiredBioUrls": [],
+        "exampleCaptions": [
+          "The british invasion of nashville was not on my 2026 bingo card",
+          "Mumford & sons at the CMAS. i repeat. mumford & sons at the CMAS",
+          "Banjos from london meet nashville and it just works",
+          "Nashville said come on in and they did NOT miss",
+          "The fellas from across the pond landed with a splash!",
+          "This collab sounds even better live",
+          "Chris stapleton and mumford on one stage is unfair to everyone else",
+          "The way their voices blend live",
+          "They did NOT have to go this hard on their CMAS debut",
+          "I’m officially naming the Marcus Mumford & Chris Stapleton duo, Mapleton"
+        ],
+        "contentRules": [
+          {
+            "text": "Use footage from the approved folder only",
+            "source": "Gemini brief audit"
+          },
+          {
+            "text": "Keep the live audio, no added music or trending audio",
+            "source": "Gemini brief audit"
+          },
+          {
+            "text": "Put on screen text on every clip",
+            "source": "Gemini brief audit"
+          },
+          {
+            "text": "Use all 4 hashtags in the caption (#mumfordandsons, #chrisstapleton, #cmas, #performance)",
+            "source": "Gemini brief audit"
+          },
+          {
+            "text": "Post from a music or theme page",
+            "source": "Gemini brief audit"
+          },
+          {
+            "text": "Keep likes and comments ON",
+            "source": "Gemini brief audit"
+          },
+          {
+            "text": "Post each clip once per platform",
+            "source": "Gemini brief audit"
+          },
+          {
+            "text": "Clips must be at least 8 seconds long",
+            "source": "Gemini brief audit"
+          },
+          {
+            "text": "Name both artists in the caption",
+            "source": "Gemini brief audit"
+          },
+          {
+            "text": "Submit video analytics after reaching 1,500 views",
+            "source": "Gemini brief audit"
+          }
+        ],
+        "prohibitedContent": [
+          {
+            "text": "You add music or trending audio",
+            "source": "Gemini brief audit"
+          },
+          {
+            "text": "You post from a page that isn’t a music or theme page",
+            "source": "Gemini brief audit"
+          },
+          {
+            "text": "There is no on screen text",
+            "source": "Gemini brief audit"
+          },
+          {
+            "text": "The clip is low effort or under 8 seconds",
+            "source": "Gemini brief audit"
+          },
+          {
+            "text": "You steal someone else's clip, this is an instant ban",
+            "source": "Gemini brief audit"
+          },
+          {
+            "text": "You spam post, use story boosts, paid boosts or collab posts",
+            "source": "Gemini brief audit"
+          },
+          {
+            "text": "You use AI generated covers",
+            "source": "Gemini brief audit"
+          },
+          {
+            "text": "The content is NSFW, sexual, aggressive, weird, mean or rude",
+            "source": "Gemini brief audit"
+          },
+          {
+            "text": "Nothing negative about Mumford & Sons, Chris Stapleton or anyone in the clip",
+            "source": "Gemini brief audit"
+          },
+          {
+            "text": "No mocking accents or the British versus country angle in a mean way",
+            "source": "Gemini brief audit"
+          },
+          {
+            "text": "No gossip and no misleading text",
+            "source": "Gemini brief audit"
+          }
+        ],
+        "otherRequirements": [],
+        "minClipSeconds": 8,
+        "maxClipSeconds": 8
+      },
+      "allowedPlatforms": [
+        "tiktok",
+        "youtube",
+        "instagram"
+      ],
+      "promotedEntities": [
+        "Mumford & Sons",
+        "Chris Stapleton"
+      ],
+      "broadCategories": [
+        "Music",
+        "Folk rock",
+        "Country"
+      ],
+      "subjectEntities": [
+        "Mumford & Sons",
+        "Chris Stapleton"
+      ],
+      "searchQueries": [
+        "Mumford & Sons",
+        "Chris Stapleton",
+        "Mumford & Sons Music",
+        "#mumfordandsons",
+        "#chrisstapleton"
+      ],
+      "strictMatchTerms": [
+        "Mumford & Sons",
+        "Chris Stapleton",
+        "#mumfordandsons",
+        "#chrisstapleton",
+        "#cmas",
+        "#performance"
+      ],
+      "searchStrategy": {
+        "primaryHashtags": [
+          "mumfordsons",
+          "chrisstapleton",
+          "mumfordandsons"
+        ],
+        "fallbackKeywords": [
+          "Mumford & Sons",
+          "Chris Stapleton"
+        ],
+        "excludedNoiseTerms": [
+          "bio",
+          "link",
+          "clipping",
+          "viral",
+          "campaign",
+          "music",
+          "theme",
+          "university",
+          "enroll",
+          "enrollment",
+          "clips",
+          "shorts",
+          "reels",
+          "bounty",
+          "folkrock",
+          "country"
+        ]
+      },
+      "platformDiagnostics": {
+        "youtube": "Missing YOUTUBE_API_KEY"
+      },
+      "materials": [
+        {
+          "id": "mat_16YcZ5EqoV8yhbcScnm72K9R_gZAdO-sDfcPkwgP9dhw",
+          "type": "Doc",
+          "label": "Campaign Brief Doc (16YcZ5Eq)",
+          "url": "https://docs.google.com/document/d/16YcZ5EqoV8yhbcScnm72K9R_gZAdO-sDfcPkwgP9dhw/edit?tab=t.0",
+          "source": "Campaign page (after join)",
+          "docReadStatus": "read",
+          "docCharCount": 4824
+        },
+        {
+          "id": "mat_ea715dc586ea61f1",
+          "type": "Video",
+          "label": "Google Drive Clips Folder",
+          "url": "https://drive.google.com/drive/folders/1qWboM9KSVho4ikafxf79VZWYsE5YsjIw",
+          "source": "Campaign page (after join)"
+        },
+        {
+          "id": "mat_4b2b7f45aab57931",
+          "type": "Video",
+          "label": "Instagram Reference Reel",
+          "url": "https://www.instagram.com/reel/DgASgGSsoUC/",
+          "source": "Campaign page (after join)"
+        },
+        {
+          "id": "mat_76d94b4e4d9a1faa",
+          "type": "Video",
+          "label": "Instagram Reference Reel",
+          "url": "https://www.instagram.com/reel/Df9UHEfT9yj/",
+          "source": "Campaign page (after join)"
+        },
+        {
+          "id": "mat_641fb75fd35b54db",
+          "type": "Video",
+          "label": "Instagram Reference Reel",
+          "url": "https://www.instagram.com/reel/Df8OuKspdIO/",
+          "source": "Campaign page (after join)"
+        },
+        {
+          "id": "mat_9e5498c6bf739f82",
+          "type": "Video",
+          "label": "Instagram Reference Reel",
+          "url": "https://www.instagram.com/reel/DgAzO3HSqhM/",
+          "source": "Campaign page (after join)"
+        },
+        {
+          "id": "mat_c2681119f16d025d",
+          "type": "Video",
+          "label": "YouTube Reference Video",
+          "url": "https://www.youtube.com/watch?v=BxByzueOuPk",
+          "source": "Campaign page (after join)"
+        },
+        {
+          "id": "mat_f6193f83bcd2da97",
+          "type": "Video",
+          "label": "Instagram Reference Reel",
+          "url": "https://www.instagram.com/reel/DgOJqm4z-P1/",
+          "source": "Campaign page (after join)"
+        },
+        {
+          "id": "mat_884a45f4b2e1e7c0",
+          "type": "Video",
+          "label": "TikTok Reference Clip",
+          "url": "https://www.tiktok.com/@just.thegoodpartclips/video/7711844167558663454",
+          "source": "Campaign page (after join)"
+        },
+        {
+          "id": "mat_085e34f99c5e950d",
+          "type": "Video",
+          "label": "Dropbox Footage Folder",
+          "url": "https://www.dropbox.com/scl/fo/szc32ectobolwcs892wy8/AKO_FRmONav7nUiSwCq6yFM?rlkey=o73ofhv0mcy39daafzp4l7s7x&st=4xzo73y1&dl=0",
+          "source": "Google Doc"
+        }
+      ],
+      "platformStats": [
+        {
+          "platform": "TikTok",
+          "status": "done",
+          "foundCount": 12,
+          "matchedTagsDateCount": 4,
+          "passedFullBriefCount": 4,
+          "discoverySource": "apify"
+        },
+        {
+          "platform": "YouTube Shorts",
+          "status": "blocked",
+          "foundCount": 0,
+          "matchedTagsDateCount": 0,
+          "passedFullBriefCount": 0,
+          "discoverySource": "youtube_api",
+          "errorMessage": "Web Fallback Active"
+        },
+        {
+          "platform": "Instagram Reels",
+          "status": "done",
+          "foundCount": 12,
+          "matchedTagsDateCount": 1,
+          "passedFullBriefCount": 1,
+          "discoverySource": "apify"
+        }
+      ],
+      "videos": [
+        {
+          "id": "tt_7f91bf09bb5bef80",
+          "campaignId": "camp_1796493647808_tyc66",
+          "platform": "TikTok",
+          "authorHandle": "@iwishiwastheredude",
+          "authorBio": "i wish i was there dude",
+          "channelName": "IwishIwastheredude",
+          "videoUrl": "https://www.tiktok.com/@iwishiwastheredude/video/7715195704850894111",
+          "thumbnailUrl": "https://p16-common-sign.tiktokcdn-us.com/tos-useast8-p-0068-tx2/oYAzBQfC1gBY9ifHrqgIfqef3CiAAhieihfvgPH~tplv-tiktokx-origin.image?dr=9636&x-expires=1796666400&x-signature=GJAL7NKVcOXLUmW18H7ClMXYxGM%3D&t=4d5b0474&ps=13740610&shp=81f88b70&shcp=43f4a2f9&idc=useast5",
+          "title": "Chris Stapleton x Justin Timberlake together is INSANE…\n\n#chrisstapleton #justintimberlake #music #soul #country",
+          "description": "Chris Stapleton x Justin Timberlake together is INSANE…\n\n#chrisstapleton #justintimberlake #music #soul #country",
+          "tags": [
+            "chrisstapleton",
+            "justintimberlake",
+            "music",
+            "soul",
+            "country"
+          ],
+          "caption": "Chris Stapleton x Justin Timberlake together is INSANE…\n\n#chrisstapleton #justintimberlake #music #soul #country",
+          "hashtags": [
+            "#chrisstapleton",
+            "#justintimberlake",
+            "#music",
+            "#soul",
+            "#country"
+          ],
+          "publishedAt": "2026-12-04T00:00:00.000Z",
+          "views": 427400,
+          "likes": 30800,
+          "comments": 886,
+          "engagementRate": 7.4,
+          "verificationTier": "full_brief_match",
+          "matchExplanation": "Matched \"#chrisstapleton\" - published 2026-12-04"
+        },
+        {
+          "id": "tt_c5e9023cc4a2aa25",
+          "campaignId": "camp_1796493647808_tyc66",
+          "platform": "TikTok",
+          "authorHandle": "@ri0rinse",
+          "authorBio": "Posting content",
+          "channelName": "Reeco",
+          "videoUrl": "https://www.tiktok.com/@ri0rinse/video/7711207930783223070",
+          "thumbnailUrl": "https://p16-common-sign.tiktokcdn-us.com/tos-useast8-p-0068-tx2/ooabKBVDrBbiD9yFEnl7fAIlEErHfAdAHRQaYE~tplv-tiktokx-origin.image?dr=9636&x-expires=1796666400&x-signature=NSluMvc%2FdKXv1z0PreCCKI2l9eA%3D&t=4d5b0474&ps=13740610&shp=81f88b70&shcp=43f4a2f9&idc=useast5",
+          "title": "Chris Stapleton the man he is #chrisstapleton #nationalanthem #music #creatorsearchinsights #foryoupage",
+          "description": "Chris Stapleton the man he is #chrisstapleton #nationalanthem #music #creatorsearchinsights #foryoupage",
+          "tags": [
+            "chrisstapleton",
+            "nationalanthem",
+            "music",
+            "creatorsearchinsights",
+            "foryoupage"
+          ],
+          "caption": "Chris Stapleton the man he is #chrisstapleton #nationalanthem #music #creatorsearchinsights #foryoupage",
+          "hashtags": [
+            "#chrisstapleton",
+            "#nationalanthem",
+            "#music",
+            "#creatorsearchinsights"
+          ],
+          "publishedAt": "2026-11-23T03:45:25.000Z",
+          "views": 278000,
+          "likes": 47200,
+          "comments": 358,
+          "engagementRate": 17.1,
+          "verificationTier": "full_brief_match",
+          "matchExplanation": "Matched \"#chrisstapleton\" - published 2026-11-23"
+        },
+        {
+          "id": "tt_c2f9c190dc72a456",
+          "campaignId": "camp_1796493647808_tyc66",
+          "platform": "TikTok",
+          "authorHandle": "@dude_chuck67",
+          "authorBio": "Ai website stuff",
+          "channelName": "Chill_dude67",
+          "videoUrl": "https://www.tiktok.com/@dude_chuck67/video/7713044565539704095",
+          "thumbnailUrl": "https://p19-common-sign.tiktokcdn-us.com/tos-useast8-p-0068-tx2/ooAvRi5nAPOK5B3AI9PifcArAEiBh1RKAABKEI~tplv-tiktokx-origin.image?dr=9636&x-expires=1796666400&x-signature=f0ekKNWhjrqcSymHlgJrjnq4sHo%3D&t=4d5b0474&ps=13740610&shp=81f88b70&shcp=43f4a2f9&idc=useast5",
+          "title": "#mumfordandsons #chrisstapleton #performance #cmas  Chris Stapleton and Mumford & Sons were so amazing!",
+          "description": "#mumfordandsons #chrisstapleton #performance #cmas  Chris Stapleton and Mumford & Sons were so amazing!",
+          "tags": [
+            "mumfordandsons",
+            "chrisstapleton",
+            "performance",
+            "cmas"
+          ],
+          "caption": "#mumfordandsons #chrisstapleton #performance #cmas  Chris Stapleton and Mumford & Sons were so amazing!",
+          "hashtags": [
+            "#mumfordandsons",
+            "#chrisstapleton",
+            "#performance",
+            "#cmas"
+          ],
+          "publishedAt": "2026-11-28T02:32:27.000Z",
+          "views": 136700,
+          "likes": 16100,
+          "comments": 8,
+          "engagementRate": 11.8,
+          "verificationTier": "full_brief_match",
+          "matchExplanation": "Matched \"#mumfordsons\" - published 2026-11-28"
+        },
+        {
+          "id": "ig_819b8df3d7219ccd",
+          "campaignId": "camp_1796493647808_tyc66",
+          "platform": "Instagram Reels",
+          "authorHandle": "@soundandspotlight",
+          "channelName": "Sound And Spotlight",
+          "videoUrl": "https://www.instagram.com/reel/Df9UHEfT9yj/",
+          "thumbnailUrl": "https://scontent-arn2-1.cdninstagram.com/v/t15.5256-10/902551871_2551312915353225_7106955375241189759_n.jpg?stp=dst-jpg_e15_p360x360_tt6&_nc_cat=109&_nc_map=urlgen_bucketless&ig_cache_key=NDAzNDQ2OTI4Nzk4MDY4NjQ5OQ%3D%3D.3-ccb7-5&ccb=7-5&_nc_sid=58cdad&efg=eyJ2ZW5jb2RlX3RhZyI6IkNMSVBTLnhwaWRyLjY0MC5zZHIudmlkZW9fZmlyc3RfZnJhbWVfdGh1bWJuYWlsLkMzLiFBU3ZvY0RIX29XIn0%3D&_nc_ohc=4klcP9Z2_lsQ7kNvwFZyJpt&_nc_oc=AdrAVuNdyPwaZTwodr1NW-tAKP1fW1ZNzcB3alAU8XQEf2_Lne4gvipYmSODGByQfLI&_nc_ad=z-m&_nc_cid=0&_nc_zt=23&_nc_ht=scontent-arn2-1.cdninstagram.com&_nc_gid=-niSW1XibrdIoCv9Squ91w&_nc_ss=703ba&_nc_ct=FQQ1Ciw8FQgVCiUEAAAA&oh=00_AQV6G-ai2OHAbMfqqQny9_X-Y-GTkYuJIShhlz8md8k2Gw&oe=6B1A12B8",
+          "title": "Some collaborations look great on paper, and then there are the ones that give you literal chills the second the harmony hits. 🎸🔥\nFor their historic CMA Awards debut in Nashville, @mumfordandsons teamed up with the powerhouse himself @chrisstapleton , for the first-ever live performance of \"Here\"—the opening track off their 2026 album, Prizefighter.\nHearing Marcus Mumford’s signature folk-rock grit blend with Stapleton’s unmistakable, soulful roar at Bridgestone Arena is proof that great songwriting knows no genre boundaries. Co-written with Aaron Dessner, this track was built for big rooms and raw emotion—and watching them bring it to life on country music’s biggest night is easily one of the standout live moments of the year.\n\n#mumfordandsons #chrisstapleton #cmas #performance",
+          "description": "Some collaborations look great on paper, and then there are the ones that give you literal chills the second the harmony hits. 🎸🔥\nFor their historic CMA Awards debut in Nashville, @mumfordandsons teamed up with the powerhouse himself @chrisstapleton , for the first-ever live performance of \"Here\"—the opening track off their 2026 album, Prizefighter.\nHearing Marcus Mumford’s signature folk-rock grit blend with Stapleton’s unmistakable, soulful roar at Bridgestone Arena is proof that great songwriting knows no genre boundaries. Co-written with Aaron Dessner, this track was built for big rooms and raw emotion—and watching them bring it to life on country music’s biggest night is easily one of the standout live moments of the year.\n\n#mumfordandsons #chrisstapleton #cmas #performance",
+          "tags": [
+            "mumfordandsons",
+            "chrisstapleton",
+            "cmas",
+            "performance"
+          ],
+          "caption": "Some collaborations look great on paper, and then there are the ones that give you literal chills the second the harmony hits. 🎸🔥\nFor their historic CMA Awards debut in Nashville, @mumfordandsons teamed up with the powerhouse himself @chrisstapleton , for the first-ever live performance of \"Here\"—the opening track of",
+          "hashtags": [
+            "#mumfordandsons",
+            "#chrisstapleton",
+            "#cmas",
+            "#performance"
+          ],
+          "publishedAt": "2026-11-20T09:17:46.000Z",
+          "views": 133365,
+          "likes": 6199,
+          "comments": 64,
+          "engagementRate": 4.7,
+          "verificationTier": "full_brief_match",
+          "matchExplanation": "Matched \"#chrisstapleton\" - published 2026-11-20"
+        },
+        {
+          "id": "tt_5513b5d8e333ff90",
+          "campaignId": "camp_1796493647808_tyc66",
+          "platform": "TikTok",
+          "authorHandle": "@backwehn",
+          "authorBio": "songs for you\nHarvest",
+          "channelName": "backwehn",
+          "videoUrl": "https://www.tiktok.com/@backwehn/video/7714052316067843358",
+          "thumbnailUrl": "https://p19-common-sign.tiktokcdn-us.com/tos-useast8-p-0068-tx2/okSNM4AhfAEACjwJABI1IcAq0iiqiC8HlukIGx~tplv-tiktokx-origin.image?dr=9636&x-expires=1796666400&x-signature=dxCB57KZRO6k2MZBEZ%2BYmNUbQho%3D&t=4d5b0474&ps=13740610&shp=81f88b70&shcp=43f4a2f9&idc=useast5",
+          "title": "starting over - chris stapleton #countrylyrics #chrisstapleton",
+          "description": "starting over - chris stapleton #countrylyrics #chrisstapleton",
+          "tags": [
+            "countrylyrics",
+            "chrisstapleton"
+          ],
+          "caption": "starting over - chris stapleton #countrylyrics #chrisstapleton",
+          "hashtags": [
+            "#countrylyrics",
+            "#chrisstapleton"
+          ],
+          "publishedAt": "2026-11-30T19:42:57.000Z",
+          "views": 55200,
+          "likes": 8852,
+          "comments": 9,
+          "engagementRate": 16.1,
+          "verificationTier": "full_brief_match",
+          "matchExplanation": "Matched \"#chrisstapleton\" - published 2026-11-30"
+        }
+      ],
+      "topVideos": [
+        {
+          "id": "tt_7f91bf09bb5bef80",
+          "campaignId": "camp_1796493647808_tyc66",
+          "platform": "TikTok",
+          "authorHandle": "@iwishiwastheredude",
+          "authorBio": "i wish i was there dude",
+          "channelName": "IwishIwastheredude",
+          "videoUrl": "https://www.tiktok.com/@iwishiwastheredude/video/7715195704850894111",
+          "thumbnailUrl": "https://p16-common-sign.tiktokcdn-us.com/tos-useast8-p-0068-tx2/oYAzBQfC1gBY9ifHrqgIfqef3CiAAhieihfvgPH~tplv-tiktokx-origin.image?dr=9636&x-expires=1796666400&x-signature=GJAL7NKVcOXLUmW18H7ClMXYxGM%3D&t=4d5b0474&ps=13740610&shp=81f88b70&shcp=43f4a2f9&idc=useast5",
+          "title": "Chris Stapleton x Justin Timberlake together is INSANE…\n\n#chrisstapleton #justintimberlake #music #soul #country",
+          "description": "Chris Stapleton x Justin Timberlake together is INSANE…\n\n#chrisstapleton #justintimberlake #music #soul #country",
+          "tags": [
+            "chrisstapleton",
+            "justintimberlake",
+            "music",
+            "soul",
+            "country"
+          ],
+          "caption": "Chris Stapleton x Justin Timberlake together is INSANE…\n\n#chrisstapleton #justintimberlake #music #soul #country",
+          "hashtags": [
+            "#chrisstapleton",
+            "#justintimberlake",
+            "#music",
+            "#soul",
+            "#country"
+          ],
+          "publishedAt": "2026-12-04T00:00:00.000Z",
+          "views": 427400,
+          "likes": 30800,
+          "comments": 886,
+          "engagementRate": 7.4,
+          "verificationTier": "full_brief_match",
+          "matchExplanation": "Matched \"#chrisstapleton\" - published 2026-12-04"
+        },
+        {
+          "id": "tt_c5e9023cc4a2aa25",
+          "campaignId": "camp_1796493647808_tyc66",
+          "platform": "TikTok",
+          "authorHandle": "@ri0rinse",
+          "authorBio": "Posting content",
+          "channelName": "Reeco",
+          "videoUrl": "https://www.tiktok.com/@ri0rinse/video/7711207930783223070",
+          "thumbnailUrl": "https://p16-common-sign.tiktokcdn-us.com/tos-useast8-p-0068-tx2/ooabKBVDrBbiD9yFEnl7fAIlEErHfAdAHRQaYE~tplv-tiktokx-origin.image?dr=9636&x-expires=1796666400&x-signature=NSluMvc%2FdKXv1z0PreCCKI2l9eA%3D&t=4d5b0474&ps=13740610&shp=81f88b70&shcp=43f4a2f9&idc=useast5",
+          "title": "Chris Stapleton the man he is #chrisstapleton #nationalanthem #music #creatorsearchinsights #foryoupage",
+          "description": "Chris Stapleton the man he is #chrisstapleton #nationalanthem #music #creatorsearchinsights #foryoupage",
+          "tags": [
+            "chrisstapleton",
+            "nationalanthem",
+            "music",
+            "creatorsearchinsights",
+            "foryoupage"
+          ],
+          "caption": "Chris Stapleton the man he is #chrisstapleton #nationalanthem #music #creatorsearchinsights #foryoupage",
+          "hashtags": [
+            "#chrisstapleton",
+            "#nationalanthem",
+            "#music",
+            "#creatorsearchinsights"
+          ],
+          "publishedAt": "2026-11-23T03:45:25.000Z",
+          "views": 278000,
+          "likes": 47200,
+          "comments": 358,
+          "engagementRate": 17.1,
+          "verificationTier": "full_brief_match",
+          "matchExplanation": "Matched \"#chrisstapleton\" - published 2026-11-23"
+        },
+        {
+          "id": "tt_c2f9c190dc72a456",
+          "campaignId": "camp_1796493647808_tyc66",
+          "platform": "TikTok",
+          "authorHandle": "@dude_chuck67",
+          "authorBio": "Ai website stuff",
+          "channelName": "Chill_dude67",
+          "videoUrl": "https://www.tiktok.com/@dude_chuck67/video/7713044565539704095",
+          "thumbnailUrl": "https://p19-common-sign.tiktokcdn-us.com/tos-useast8-p-0068-tx2/ooAvRi5nAPOK5B3AI9PifcArAEiBh1RKAABKEI~tplv-tiktokx-origin.image?dr=9636&x-expires=1796666400&x-signature=f0ekKNWhjrqcSymHlgJrjnq4sHo%3D&t=4d5b0474&ps=13740610&shp=81f88b70&shcp=43f4a2f9&idc=useast5",
+          "title": "#mumfordandsons #chrisstapleton #performance #cmas  Chris Stapleton and Mumford & Sons were so amazing!",
+          "description": "#mumfordandsons #chrisstapleton #performance #cmas  Chris Stapleton and Mumford & Sons were so amazing!",
+          "tags": [
+            "mumfordandsons",
+            "chrisstapleton",
+            "performance",
+            "cmas"
+          ],
+          "caption": "#mumfordandsons #chrisstapleton #performance #cmas  Chris Stapleton and Mumford & Sons were so amazing!",
+          "hashtags": [
+            "#mumfordandsons",
+            "#chrisstapleton",
+            "#performance",
+            "#cmas"
+          ],
+          "publishedAt": "2026-11-28T02:32:27.000Z",
+          "views": 136700,
+          "likes": 16100,
+          "comments": 8,
+          "engagementRate": 11.8,
+          "verificationTier": "full_brief_match",
+          "matchExplanation": "Matched \"#mumfordsons\" - published 2026-11-28"
+        },
+        {
+          "id": "ig_819b8df3d7219ccd",
+          "campaignId": "camp_1796493647808_tyc66",
+          "platform": "Instagram Reels",
+          "authorHandle": "@soundandspotlight",
+          "channelName": "Sound And Spotlight",
+          "videoUrl": "https://www.instagram.com/reel/Df9UHEfT9yj/",
+          "thumbnailUrl": "https://scontent-arn2-1.cdninstagram.com/v/t15.5256-10/902551871_2551312915353225_7106955375241189759_n.jpg?stp=dst-jpg_e15_p360x360_tt6&_nc_cat=109&_nc_map=urlgen_bucketless&ig_cache_key=NDAzNDQ2OTI4Nzk4MDY4NjQ5OQ%3D%3D.3-ccb7-5&ccb=7-5&_nc_sid=58cdad&efg=eyJ2ZW5jb2RlX3RhZyI6IkNMSVBTLnhwaWRyLjY0MC5zZHIudmlkZW9fZmlyc3RfZnJhbWVfdGh1bWJuYWlsLkMzLiFBU3ZvY0RIX29XIn0%3D&_nc_ohc=4klcP9Z2_lsQ7kNvwFZyJpt&_nc_oc=AdrAVuNdyPwaZTwodr1NW-tAKP1fW1ZNzcB3alAU8XQEf2_Lne4gvipYmSODGByQfLI&_nc_ad=z-m&_nc_cid=0&_nc_zt=23&_nc_ht=scontent-arn2-1.cdninstagram.com&_nc_gid=-niSW1XibrdIoCv9Squ91w&_nc_ss=703ba&_nc_ct=FQQ1Ciw8FQgVCiUEAAAA&oh=00_AQV6G-ai2OHAbMfqqQny9_X-Y-GTkYuJIShhlz8md8k2Gw&oe=6B1A12B8",
+          "title": "Some collaborations look great on paper, and then there are the ones that give you literal chills the second the harmony hits. 🎸🔥\nFor their historic CMA Awards debut in Nashville, @mumfordandsons teamed up with the powerhouse himself @chrisstapleton , for the first-ever live performance of \"Here\"—the opening track off their 2026 album, Prizefighter.\nHearing Marcus Mumford’s signature folk-rock grit blend with Stapleton’s unmistakable, soulful roar at Bridgestone Arena is proof that great songwriting knows no genre boundaries. Co-written with Aaron Dessner, this track was built for big rooms and raw emotion—and watching them bring it to life on country music’s biggest night is easily one of the standout live moments of the year.\n\n#mumfordandsons #chrisstapleton #cmas #performance",
+          "description": "Some collaborations look great on paper, and then there are the ones that give you literal chills the second the harmony hits. 🎸🔥\nFor their historic CMA Awards debut in Nashville, @mumfordandsons teamed up with the powerhouse himself @chrisstapleton , for the first-ever live performance of \"Here\"—the opening track off their 2026 album, Prizefighter.\nHearing Marcus Mumford’s signature folk-rock grit blend with Stapleton’s unmistakable, soulful roar at Bridgestone Arena is proof that great songwriting knows no genre boundaries. Co-written with Aaron Dessner, this track was built for big rooms and raw emotion—and watching them bring it to life on country music’s biggest night is easily one of the standout live moments of the year.\n\n#mumfordandsons #chrisstapleton #cmas #performance",
+          "tags": [
+            "mumfordandsons",
+            "chrisstapleton",
+            "cmas",
+            "performance"
+          ],
+          "caption": "Some collaborations look great on paper, and then there are the ones that give you literal chills the second the harmony hits. 🎸🔥\nFor their historic CMA Awards debut in Nashville, @mumfordandsons teamed up with the powerhouse himself @chrisstapleton , for the first-ever live performance of \"Here\"—the opening track of",
+          "hashtags": [
+            "#mumfordandsons",
+            "#chrisstapleton",
+            "#cmas",
+            "#performance"
+          ],
+          "publishedAt": "2026-11-20T09:17:46.000Z",
+          "views": 133365,
+          "likes": 6199,
+          "comments": 64,
+          "engagementRate": 4.7,
+          "verificationTier": "full_brief_match",
+          "matchExplanation": "Matched \"#chrisstapleton\" - published 2026-11-20"
+        },
+        {
+          "id": "tt_5513b5d8e333ff90",
+          "campaignId": "camp_1796493647808_tyc66",
+          "platform": "TikTok",
+          "authorHandle": "@backwehn",
+          "authorBio": "songs for you\nHarvest",
+          "channelName": "backwehn",
+          "videoUrl": "https://www.tiktok.com/@backwehn/video/7714052316067843358",
+          "thumbnailUrl": "https://p19-common-sign.tiktokcdn-us.com/tos-useast8-p-0068-tx2/okSNM4AhfAEACjwJABI1IcAq0iiqiC8HlukIGx~tplv-tiktokx-origin.image?dr=9636&x-expires=1796666400&x-signature=dxCB57KZRO6k2MZBEZ%2BYmNUbQho%3D&t=4d5b0474&ps=13740610&shp=81f88b70&shcp=43f4a2f9&idc=useast5",
+          "title": "starting over - chris stapleton #countrylyrics #chrisstapleton",
+          "description": "starting over - chris stapleton #countrylyrics #chrisstapleton",
+          "tags": [
+            "countrylyrics",
+            "chrisstapleton"
+          ],
+          "caption": "starting over - chris stapleton #countrylyrics #chrisstapleton",
+          "hashtags": [
+            "#countrylyrics",
+            "#chrisstapleton"
+          ],
+          "publishedAt": "2026-11-30T19:42:57.000Z",
+          "views": 55200,
+          "likes": 8852,
+          "comments": 9,
+          "engagementRate": 16.1,
+          "verificationTier": "full_brief_match",
+          "matchExplanation": "Matched \"#chrisstapleton\" - published 2026-11-30"
+        }
+      ],
+      "kpis": {
+        "viewsToBeat5th": 55200,
+        "medianViews": 136700,
+        "bestVideoViews": 427400,
+        "avgEngagement": 11.4
+      },
+      "totalBudget": 12431,
+      "spentBudget": 2889,
+      "budgetRemaining": 9542,
+      "budgetRemainingPercent": 77,
+      "campaignTotalViews": 1300000,
+      "impliedTopClipViews": 856000,
+      "cpmRate": 2,
+      "maxPayoutPerClip": 600,
+      "viewsToBeatTop5": 55200,
+      "opportunityScore": 65,
+      "cachedAt": "2026-12-05T18:01:43.912Z",
+      "servedFromCache": false,
+      "updatedAt": "2026-12-05T18:01:43.912Z",
+      "budgetBurn": {
+        "dollarsPerHour": 25.32,
+        "percentPerHour": 0.2,
+        "estimatedHoursLeft": 376.9,
+        "source": "estimated",
+        "snapshotCount": 1,
+        "lastRecordedAt": "2026-12-05T18:01:43.912Z"
+      }
+    },
     {
       "id": "camp_1796476213892_9un25",
       "userId": "usr_admin_a26b2bdc9292e178",
@@ -4950,27 +5612,26 @@
       "title": "Jo Koy: Comedy Special",
       "summary": "Clip Jo Koy's Netflix special, Blue in the Face, and his Variety interview. The whole special is in our Drive, cut into clean pieces. Find the moments that land, clip them clean, and earn based on views.",
       "status": "done",
-      "startDate": "2026-11-07",
+      "startDate": "2026-11-06",
       "startDateIsApprox": false,
       "materialsLocked": false,
       "cookieBlocked": false,
       "docAuthBlocked": false,
       "diagnostics": [
-        "Fetched campaign page using personal read-only session (HTTP 200, https://contentrewards.com/c/campaigns/4a70ba91-44be-4dc8-946c-47e45a2403ea, 9 cookies, 370027 chars)",
+        "Fetched campaign page using Shared Bot \"CONTENTREWARDS_COOKIE (.env)\" (HTTP 200, https://contentrewards.com/c/campaigns/4a70ba91-44be-4dc8-946c-47e45a2403ea, 9 cookies, 369840 chars)",
         "Read Google Doc brief (9156 chars) from https://docs.google.com/document/d/1JFoRI0fTW76CZ-BmlegrwO-jUH6twKiA-n_AauW7yEM/edit?usp=sharing",
-        "Gemini (gemini-3.5-flash-lite) parsed campaign entities (Jo Koy, Blue in the Face) and 4 surgical search querie(s)",
-        "Inferred recurring hashtags from Top 5 clips: #jokoy, #standupcomedy",
+        "Gemini (gemini-3.5-flash-lite) parsed campaign entities (Jo Koy, Blue in the Face) and 5 surgical search querie(s)",
+        "Allowed platforms: instagram",
         "Subject entities: Jo Koy, Blue in the Face",
-        "Discovery queries executed: Jo Koy Blue in the Face Netflix, Jo Koy stand up special 2026, Jo Koy Stockton comedy special, Jo Koy Netflix special clips",
-        "Strict match terms: Jo Koy, Blue in the Face, Netflix"
+        "Discovery queries executed: Jo Koy, Blue in the Face, jokoy, blueintheface, Jo Koy comedy",
+        "Strict match terms: Jo Koy, Blue in the Face"
       ],
       "rules": {
-        "aiBanned": false,
-        "aiBanReasons": [],
-        "mandatoryHashtags": [
-          "#jokoy",
-          "#standupcomedy"
+        "aiBanned": true,
+        "aiBanReasons": [
+          "✖ Original audio only. No music, no AI voices."
         ],
+        "mandatoryHashtags": [],
         "requiredPhrases": [
           {
             "text": "Blue in the Face, on Netflix",
@@ -4978,100 +5639,145 @@
           }
         ],
         "requiredHandles": [],
-        "requiredBioUrls": [
-          {
-            "url": "https://docs.google.com/document/d/1JFoRI0fTW76CZ-BmlegrwO-jUH6twKiA-n_AauW7yEM/edit?usp=sharing",
-            "source": "Gemini brief audit"
-          },
-          {
-            "url": "https://drive.google.com/drive/folders/1iN45R_UoW0PPpBEmhjkpnt6GxhdtSwf_?usp=sharing",
-            "source": "Gemini brief audit"
-          }
+        "requiredBioUrls": [],
+        "groupLinks": [
+          "https://whop.com/eclipseclipping"
+        ],
+        "exampleCaptions": [
+          "Did not expect a comedy special to wreck me over a Dodgers game",
+          "Jo Koy really ended Blue in the Face with the story about his stepdad",
+          "The callback at the end of Blue in the Face is genuinely insane",
+          "This might be the best Jo Koy has ever been"
         ],
         "contentRules": [
           {
-            "text": "Only use footage from the official Google Drive link provided containing the full special pieces and the Variety interview.",
+            "text": "Only use footage from the provided Drive link: the full special 12 pieces and the Variety interview",
             "source": "Gemini brief audit"
           },
           {
-            "text": "Post exclusively on Instagram Reels.",
+            "text": "Post on Instagram Reels only",
             "source": "Gemini brief audit"
           },
           {
-            "text": "Write your own caption and always name the special: Blue in the Face, on Netflix.",
+            "text": "Write your own caption and always name the special: Blue in the Face, on Netflix",
             "source": "Gemini brief audit"
           },
           {
-            "text": "Keep it positive about Jo Koy and keep it true without made-up facts or quotes.",
+            "text": "Keep it positive about Jo Koy and keep it true without made-up facts or quotes",
             "source": "Gemini brief audit"
           },
           {
-            "text": "Use original audio only with no added music or AI voices.",
+            "text": "Original audio only; clips must be at least 10 seconds and in English",
             "source": "Gemini brief audit"
           },
           {
-            "text": "Clips must be at least 10 seconds long and in English.",
+            "text": "Keep every post up for 30 days with likes visible",
             "source": "Gemini brief audit"
           },
           {
-            "text": "Keep every post up for at least 30 days with likes visible and achieve at least 0.20% engagement.",
+            "text": "Achieve at least 0.20% engagement on every post",
             "source": "Gemini brief audit"
           },
           {
-            "text": "At least 70% of your views must come from the United States.",
+            "text": "70%+ of your views must come from the US",
             "source": "Gemini brief audit"
           }
         ],
         "prohibitedContent": [
           {
-            "text": "Nothing negative, mocking, NSFW, or political; never anything that makes Jo look bad.",
+            "text": "Nothing negative, mocking, NSFW or political",
             "source": "Gemini brief audit"
           },
           {
-            "text": "Do not cut Jo's words to change what he meant or invent made-up quotes, facts, or dates.",
+            "text": "Do not cut Jo's words to change what he meant or use made-up quotes, facts, or dates",
             "source": "Gemini brief audit"
           },
           {
-            "text": "No rankings or comparisons to other comedians.",
+            "text": "No music, AI voices, or added third-party brands",
             "source": "Gemini brief audit"
           },
           {
-            "text": "Original audio only. No outside music or AI voices permitted.",
+            "text": "No rankings or comparisons to other comedians",
             "source": "Gemini brief audit"
           },
           {
-            "text": "Nothing from outside the provided Google Drive source assets.",
+            "text": "No spamming one video across many pages or posting one video more than 5 times",
             "source": "Gemini brief audit"
           },
           {
-            "text": "No paid ads, boosts, story boosting, or bots.",
+            "text": "No raw rips with no edit or reposting someone else's edit",
+            "source": "Gemini brief audit"
+          },
+          {
+            "text": "No paid ads, boosts, story boosting, or bots",
             "source": "Gemini brief audit"
           }
         ],
-        "otherRequirements": []
+        "otherRequirements": [],
+        "minClipSeconds": 10
       },
+      "allowedPlatforms": [
+        "instagram"
+      ],
+      "promotedEntities": [
+        "Jo Koy",
+        "Blue in the Face"
+      ],
+      "broadCategories": [
+        "comedy",
+        "entertainment",
+        "stand-up"
+      ],
       "subjectEntities": [
         "Jo Koy",
         "Blue in the Face"
       ],
       "searchQueries": [
-        "Jo Koy Blue in the Face Netflix",
-        "Jo Koy stand up special 2026",
-        "Jo Koy Stockton comedy special",
-        "Jo Koy Netflix special clips"
+        "Jo Koy",
+        "Blue in the Face",
+        "Jo Koy comedy",
+        "Jo Koy Blue in the Face",
+        "Jo Koy Netflix special"
       ],
       "strictMatchTerms": [
         "Jo Koy",
-        "Blue in the Face",
-        "Netflix"
+        "Blue in the Face"
       ],
+      "searchStrategy": {
+        "primaryHashtags": [
+          "jokoy",
+          "blueintheface"
+        ],
+        "fallbackKeywords": [
+          "Jo Koy",
+          "Blue in the Face"
+        ],
+        "excludedNoiseTerms": [
+          "bio",
+          "link",
+          "clipping",
+          "viral",
+          "campaign",
+          "university",
+          "enroll",
+          "enrollment",
+          "clips",
+          "shorts",
+          "reels",
+          "bounty",
+          "comedy",
+          "entertainment",
+          "standup"
+        ]
+      },
+      "platformDiagnostics": {},
       "materials": [
         {
           "id": "mat_1JFoRI0fTW76CZ-BmlegrwO-jUH6twKiA-n_AauW7yEM",
           "type": "Doc",
           "label": "Campaign Brief Doc (1JFoRI0f)",
           "url": "https://docs.google.com/document/d/1JFoRI0fTW76CZ-BmlegrwO-jUH6twKiA-n_AauW7yEM/edit?usp=sharing",
-          "source": "Campaign page",
+          "source": "Campaign page (after join)",
           "docReadStatus": "read",
           "docCharCount": 9156
         },
@@ -5080,28 +5786,28 @@
           "type": "Video",
           "label": "Google Drive Clips Folder",
           "url": "https://drive.google.com/drive/folders/1iN45R_UoW0PPpBEmhjkpnt6GxhdtSwf_?usp=sharing",
-          "source": "Campaign page"
+          "source": "Campaign page (after join)"
         },
         {
           "id": "mat_76f283311f2c9d85",
           "type": "Video",
           "label": "Instagram Reference Reel",
           "url": "https://www.instagram.com/p/DgKdTc4vpKT/",
-          "source": "Campaign page"
+          "source": "Campaign page (after join)"
         },
         {
           "id": "mat_9b6611f90e5c8c5d",
           "type": "Video",
           "label": "Instagram Reference Reel",
           "url": "https://www.instagram.com/reel/DgU4xibTTz9/",
-          "source": "Campaign page"
+          "source": "Campaign page (after join)"
         },
         {
           "id": "mat_d0a0fc249bcf4a20",
           "type": "Video",
           "label": "Instagram Reference Reel",
           "url": "https://www.instagram.com/reel/Df7P1DPv1Dl/",
-          "source": "Campaign page"
+          "source": "Campaign page (after join)"
         },
         {
           "id": "mat_d73a183696dd5caa",
@@ -5209,347 +5915,68 @@
           "source": "Google Doc"
         },
         {
-          "id": "mat_29511740dbefc754",
-          "type": "Video",
-          "label": "Google Drive Clips Folder",
-          "url": "https://drive.google.com/drive/folders/1iN45R_UoW0PPpBEmhjkpnt6GxhdtSwf_",
-          "source": "Campaign page"
-        },
-        {
           "id": "mat_f1d8654ca86eec00",
           "type": "Video",
           "label": "Google Drive Clips Folder",
           "url": "https://drive.google.com/drive/folders/1nolakq-I8SBAAr7fyj8W0Zx6M-66pdYx",
-          "source": "Campaign page"
-        },
-        {
-          "id": "mat_8ed95f132f5d5507",
-          "type": "Video",
-          "label": "Google Drive Clips Folder",
-          "url": "https://drive.google.com/drive/folders/17MuMlEuLuRqoNcK6XD54cZKY_CkaI4zZ",
           "source": "Campaign page"
         }
       ],
       "platformStats": [
         {
           "platform": "TikTok",
-          "status": "done",
+          "status": "skipped",
           "foundCount": 0,
           "matchedTagsDateCount": 0,
           "passedFullBriefCount": 0,
-          "discoverySource": "web_fallback",
-          "quotaLimited": true,
-          "fallbackReason": "Quota Limit"
+          "discoverySource": "apify",
+          "fallbackReason": "Excluded by campaign brief"
         },
         {
           "platform": "YouTube Shorts",
-          "status": "done",
-          "foundCount": 45,
-          "matchedTagsDateCount": 5,
+          "status": "skipped",
+          "foundCount": 0,
+          "matchedTagsDateCount": 0,
           "passedFullBriefCount": 0,
           "discoverySource": "youtube_api"
         },
         {
           "platform": "Instagram Reels",
           "status": "done",
-          "foundCount": 50,
+          "foundCount": 11,
           "matchedTagsDateCount": 0,
           "passedFullBriefCount": 0,
           "discoverySource": "apify"
         }
       ],
-      "videos": [
-        {
-          "id": "yt_QO1LkB9EaMc",
-          "campaignId": "camp_1796462076297_u8yan",
-          "platform": "YouTube Shorts",
-          "authorHandle": "@Loopworthy77",
-          "channelName": "Loopworthy77",
-          "videoUrl": "https://www.youtube.com/shorts/QO1LkB9EaMc",
-          "thumbnailUrl": "https://i.ytimg.com/vi/QO1LkB9EaMc/hqdefault.jpg",
-          "title": "Dogs just know😂 is your dog doesn’t like someone, neither should you! Jo Koy everyone! @Jokoy",
-          "description": "",
-          "tags": [],
-          "caption": "Dogs just know😂 is your dog doesn’t like someone, neither should you! Jo Koy everyone! @Jokoy",
-          "hashtags": [],
-          "publishedAt": "2026-11-27T22:42:14Z",
-          "views": 2315530,
-          "likes": 89390,
-          "comments": 1778,
-          "engagementRate": 3.9,
-          "verificationTier": "tag_date_near_match",
-          "matchExplanation": "Matched \"jo koy\" · published 2026-11-27"
-        },
-        {
-          "id": "yt_SDyR6iCQLpA",
-          "campaignId": "camp_1796462076297_u8yan",
-          "platform": "YouTube Shorts",
-          "authorHandle": "@ComedyAEPP",
-          "channelName": "Comedy AEPP",
-          "videoUrl": "https://www.youtube.com/shorts/SDyR6iCQLpA",
-          "thumbnailUrl": "https://i.ytimg.com/vi/SDyR6iCQLpA/hqdefault.jpg",
-          "title": "Why Jo Koy told Brad to SHUT UP🪂🤣🤣",
-          "description": "When Brad Williams and Jo Koy went parasailing, they both realized they had a fear of heights. And the way Brad deals with serious situations, is jokes... So Jo crashed out at Brad. Making a hilarious Brad Williams Jo Koy comedy story\n\n#comedy #shorts #bradwilliams",
-          "tags": [],
-          "caption": "Why Jo Koy told Brad to SHUT UP🪂🤣🤣 When Brad Williams and Jo Koy went parasailing, they both realized they had a fear of heights. And the way Brad deals with serious situations, is jokes... So Jo crashed out at Brad. Making a hilarious Brad Williams Jo Koy comedy story\n\n#comedy #shorts #bradwilliams",
-          "hashtags": [
-            "#comedy",
-            "#bradwilliams"
-          ],
-          "publishedAt": "2026-11-10T22:40:10Z",
-          "views": 146354,
-          "likes": 1896,
-          "comments": 9,
-          "engagementRate": 1.3,
-          "verificationTier": "tag_date_near_match",
-          "matchExplanation": "Matched \"jo koy\" · published 2026-11-10"
-        },
-        {
-          "id": "yt_SJeYRK9Wbuc",
-          "campaignId": "camp_1796462076297_u8yan",
-          "platform": "YouTube Shorts",
-          "authorHandle": "@ParralelTimelines",
-          "channelName": "Parralel Timelines",
-          "videoUrl": "https://www.youtube.com/shorts/SJeYRK9Wbuc",
-          "thumbnailUrl": "https://i.ytimg.com/vi/SJeYRK9Wbuc/hqdefault.jpg",
-          "title": "Jo Koy's take an Japanese women",
-          "description": "",
-          "tags": [],
-          "caption": "Jo Koy's take an Japanese women",
-          "hashtags": [],
-          "publishedAt": "2026-12-02T05:31:52Z",
-          "views": 31965,
-          "likes": 608,
-          "comments": 4,
-          "engagementRate": 1.9,
-          "verificationTier": "tag_date_near_match",
-          "matchExplanation": "Matched \"jo koy\" · published 2026-12-02"
-        },
-        {
-          "id": "yt_cqsZ6pEKjYw",
-          "campaignId": "camp_1796462076297_u8yan",
-          "platform": "YouTube Shorts",
-          "authorHandle": "@cutsworthy",
-          "channelName": "cutsworthy",
-          "videoUrl": "https://www.youtube.com/shorts/cqsZ6pEKjYw",
-          "thumbnailUrl": "https://i.ytimg.com/vi/cqsZ6pEKjYw/hqdefault.jpg",
-          "title": "Jo Koy: Stop buying Gucci dogs #jokoy #standup #comedy",
-          "description": "\"Stop buying Gucci dogs\" Follow for daily funny podcast clips.\n#jokoy #standupcomedy #comedy #dogs",
-          "tags": [
-            "dogadoption",
-            "dogs",
-            "pets",
-            "rescuedogs",
-            "shelterdogs"
-          ],
-          "caption": "Jo Koy: Stop buying Gucci dogs #jokoy #standup #comedy \"Stop buying Gucci dogs\" Follow for daily funny podcast clips.\n#jokoy #standupcomedy #comedy #dogs",
-          "hashtags": [
-            "#jokoy",
-            "#standup",
-            "#comedy",
-            "#standupcomedy",
-            "#dogs",
-            "#dogadoption",
-            "#pets",
-            "#rescuedogs",
-            "#shelterdogs"
-          ],
-          "publishedAt": "2026-12-03T04:29:16Z",
-          "views": 26537,
-          "likes": 761,
-          "comments": 10,
-          "engagementRate": 2.9,
-          "verificationTier": "tag_date_near_match",
-          "matchExplanation": "Matched \"jo koy\" · published 2026-12-03"
-        },
-        {
-          "id": "yt_d8AGkYg_fhI",
-          "campaignId": "camp_1796462076297_u8yan",
-          "platform": "YouTube Shorts",
-          "authorHandle": "@SnickerPop",
-          "channelName": "SnickerPop",
-          "videoUrl": "https://www.youtube.com/shorts/d8AGkYg_fhI",
-          "thumbnailUrl": "https://i.ytimg.com/vi/d8AGkYg_fhI/hqdefault.jpg",
-          "title": "Jo Koy explains the HILARIOUS way that a dog meets a new human 😂 #jokoy #standupcomedy #comedy",
-          "description": "",
-          "tags": [
-            "Comedy",
-            "Standup comedy",
-            "Jo Koy",
-            "Jokoy"
-          ],
-          "caption": "Jo Koy explains the HILARIOUS way that a dog meets a new human 😂 #jokoy #standupcomedy #comedy",
-          "hashtags": [
-            "#jokoy",
-            "#standupcomedy",
-            "#comedy"
-          ],
-          "publishedAt": "2026-11-18T18:00:21Z",
-          "views": 9874,
-          "likes": 349,
-          "comments": 5,
-          "engagementRate": 3.6,
-          "verificationTier": "tag_date_near_match",
-          "matchExplanation": "Matched \"jo koy\" · published 2026-11-18"
-        }
-      ],
-      "topVideos": [
-        {
-          "id": "yt_QO1LkB9EaMc",
-          "campaignId": "camp_1796462076297_u8yan",
-          "platform": "YouTube Shorts",
-          "authorHandle": "@Loopworthy77",
-          "channelName": "Loopworthy77",
-          "videoUrl": "https://www.youtube.com/shorts/QO1LkB9EaMc",
-          "thumbnailUrl": "https://i.ytimg.com/vi/QO1LkB9EaMc/hqdefault.jpg",
-          "title": "Dogs just know😂 is your dog doesn’t like someone, neither should you! Jo Koy everyone! @Jokoy",
-          "description": "",
-          "tags": [],
-          "caption": "Dogs just know😂 is your dog doesn’t like someone, neither should you! Jo Koy everyone! @Jokoy",
-          "hashtags": [],
-          "publishedAt": "2026-11-27T22:42:14Z",
-          "views": 2315530,
-          "likes": 89390,
-          "comments": 1778,
-          "engagementRate": 3.9,
-          "verificationTier": "tag_date_near_match",
-          "matchExplanation": "Matched \"jo koy\" · published 2026-11-27"
-        },
-        {
-          "id": "yt_SDyR6iCQLpA",
-          "campaignId": "camp_1796462076297_u8yan",
-          "platform": "YouTube Shorts",
-          "authorHandle": "@ComedyAEPP",
-          "channelName": "Comedy AEPP",
-          "videoUrl": "https://www.youtube.com/shorts/SDyR6iCQLpA",
-          "thumbnailUrl": "https://i.ytimg.com/vi/SDyR6iCQLpA/hqdefault.jpg",
-          "title": "Why Jo Koy told Brad to SHUT UP🪂🤣🤣",
-          "description": "When Brad Williams and Jo Koy went parasailing, they both realized they had a fear of heights. And the way Brad deals with serious situations, is jokes... So Jo crashed out at Brad. Making a hilarious Brad Williams Jo Koy comedy story\n\n#comedy #shorts #bradwilliams",
-          "tags": [],
-          "caption": "Why Jo Koy told Brad to SHUT UP🪂🤣🤣 When Brad Williams and Jo Koy went parasailing, they both realized they had a fear of heights. And the way Brad deals with serious situations, is jokes... So Jo crashed out at Brad. Making a hilarious Brad Williams Jo Koy comedy story\n\n#comedy #shorts #bradwilliams",
-          "hashtags": [
-            "#comedy",
-            "#bradwilliams"
-          ],
-          "publishedAt": "2026-11-10T22:40:10Z",
-          "views": 146354,
-          "likes": 1896,
-          "comments": 9,
-          "engagementRate": 1.3,
-          "verificationTier": "tag_date_near_match",
-          "matchExplanation": "Matched \"jo koy\" · published 2026-11-10"
-        },
-        {
-          "id": "yt_SJeYRK9Wbuc",
-          "campaignId": "camp_1796462076297_u8yan",
-          "platform": "YouTube Shorts",
-          "authorHandle": "@ParralelTimelines",
-          "channelName": "Parralel Timelines",
-          "videoUrl": "https://www.youtube.com/shorts/SJeYRK9Wbuc",
-          "thumbnailUrl": "https://i.ytimg.com/vi/SJeYRK9Wbuc/hqdefault.jpg",
-          "title": "Jo Koy's take an Japanese women",
-          "description": "",
-          "tags": [],
-          "caption": "Jo Koy's take an Japanese women",
-          "hashtags": [],
-          "publishedAt": "2026-12-02T05:31:52Z",
-          "views": 31965,
-          "likes": 608,
-          "comments": 4,
-          "engagementRate": 1.9,
-          "verificationTier": "tag_date_near_match",
-          "matchExplanation": "Matched \"jo koy\" · published 2026-12-02"
-        },
-        {
-          "id": "yt_cqsZ6pEKjYw",
-          "campaignId": "camp_1796462076297_u8yan",
-          "platform": "YouTube Shorts",
-          "authorHandle": "@cutsworthy",
-          "channelName": "cutsworthy",
-          "videoUrl": "https://www.youtube.com/shorts/cqsZ6pEKjYw",
-          "thumbnailUrl": "https://i.ytimg.com/vi/cqsZ6pEKjYw/hqdefault.jpg",
-          "title": "Jo Koy: Stop buying Gucci dogs #jokoy #standup #comedy",
-          "description": "\"Stop buying Gucci dogs\" Follow for daily funny podcast clips.\n#jokoy #standupcomedy #comedy #dogs",
-          "tags": [
-            "dogadoption",
-            "dogs",
-            "pets",
-            "rescuedogs",
-            "shelterdogs"
-          ],
-          "caption": "Jo Koy: Stop buying Gucci dogs #jokoy #standup #comedy \"Stop buying Gucci dogs\" Follow for daily funny podcast clips.\n#jokoy #standupcomedy #comedy #dogs",
-          "hashtags": [
-            "#jokoy",
-            "#standup",
-            "#comedy",
-            "#standupcomedy",
-            "#dogs",
-            "#dogadoption",
-            "#pets",
-            "#rescuedogs",
-            "#shelterdogs"
-          ],
-          "publishedAt": "2026-12-03T04:29:16Z",
-          "views": 26537,
-          "likes": 761,
-          "comments": 10,
-          "engagementRate": 2.9,
-          "verificationTier": "tag_date_near_match",
-          "matchExplanation": "Matched \"jo koy\" · published 2026-12-03"
-        },
-        {
-          "id": "yt_d8AGkYg_fhI",
-          "campaignId": "camp_1796462076297_u8yan",
-          "platform": "YouTube Shorts",
-          "authorHandle": "@SnickerPop",
-          "channelName": "SnickerPop",
-          "videoUrl": "https://www.youtube.com/shorts/d8AGkYg_fhI",
-          "thumbnailUrl": "https://i.ytimg.com/vi/d8AGkYg_fhI/hqdefault.jpg",
-          "title": "Jo Koy explains the HILARIOUS way that a dog meets a new human 😂 #jokoy #standupcomedy #comedy",
-          "description": "",
-          "tags": [
-            "Comedy",
-            "Standup comedy",
-            "Jo Koy",
-            "Jokoy"
-          ],
-          "caption": "Jo Koy explains the HILARIOUS way that a dog meets a new human 😂 #jokoy #standupcomedy #comedy",
-          "hashtags": [
-            "#jokoy",
-            "#standupcomedy",
-            "#comedy"
-          ],
-          "publishedAt": "2026-11-18T18:00:21Z",
-          "views": 9874,
-          "likes": 349,
-          "comments": 5,
-          "engagementRate": 3.6,
-          "verificationTier": "tag_date_near_match",
-          "matchExplanation": "Matched \"jo koy\" · published 2026-11-18"
-        }
-      ],
+      "videos": [],
+      "topVideos": [],
       "kpis": {
-        "viewsToBeat5th": 9874,
-        "medianViews": 31965,
-        "bestVideoViews": 2315530,
-        "avgEngagement": 2.7
+        "viewsToBeat5th": 0,
+        "medianViews": 0,
+        "bestVideoViews": 0,
+        "avgEngagement": 0
       },
-      "budgetRemaining": 10160,
-      "budgetRemainingPercent": 65,
+      "totalBudget": 17500,
+      "spentBudget": 15730,
+      "budgetRemaining": 1770,
+      "budgetRemainingPercent": 10,
+      "campaignTotalViews": 10100000,
+      "impliedTopClipViews": 3333,
       "cpmRate": 1.25,
       "maxPayoutPerClip": 500,
-      "viewsToBeatTop5": 9874,
-      "opportunityScore": 69,
-      "cachedAt": "2026-12-05T09:14:52.086Z",
+      "viewsToBeatTop5": 0,
+      "opportunityScore": 55,
+      "cachedAt": "2026-12-05T18:00:45.312Z",
       "servedFromCache": false,
-      "updatedAt": "2026-12-05T09:14:52.086Z",
+      "updatedAt": "2026-12-05T18:00:45.312Z",
       "budgetBurn": {
-        "dollarsPerHour": 17.71,
-        "percentPerHour": 0.11,
-        "estimatedHoursLeft": 573.7,
-        "source": "estimated",
-        "snapshotCount": 1,
-        "lastRecordedAt": "2026-12-05T09:14:52.086Z"
+        "dollarsPerHour": 957.24,
+        "percentPerHour": 6.28,
+        "estimatedHoursLeft": 1.8,
+        "source": "live",
+        "snapshotCount": 2,
+        "lastRecordedAt": "2026-12-05T18:00:45.312Z"
       }
     },
     {
@@ -10538,6 +10965,42 @@
       "userId": "usr_admin_a26b2bdc9292e178",
       "type": "video_scan",
       "title": "Completed Competitor Scan (5 Videos)",
+      "detail": "Analyzed Mumford & Sons / Chris Stapleton Live Performance across TikTok, YouTube Shorts, and Instagram Reels.",
+      "creditsDelta": 0,
+      "id": "act_1796493703918_qw315s",
+      "createdAt": "2026-12-05T18:01:43.918Z"
+    },
+    {
+      "userId": "usr_admin_a26b2bdc9292e178",
+      "type": "doc_extraction",
+      "title": "Parsed 1 Google Doc Brief(s)",
+      "detail": "Merged hashtags, bio URLs, and prohibited rules for Mumford & Sons / Chris Stapleton Live Performance.",
+      "creditsDelta": 0,
+      "id": "act_1796493703918_pi5xu3",
+      "createdAt": "2026-12-05T18:01:43.918Z"
+    },
+    {
+      "userId": "usr_admin_a26b2bdc9292e178",
+      "type": "video_scan",
+      "title": "Completed Competitor Scan (0 Videos)",
+      "detail": "Analyzed Jo Koy: Comedy Special across TikTok, YouTube Shorts, and Instagram Reels.",
+      "creditsDelta": 0,
+      "id": "act_1796493645321_fkytwa",
+      "createdAt": "2026-12-05T18:00:45.321Z"
+    },
+    {
+      "userId": "usr_admin_a26b2bdc9292e178",
+      "type": "doc_extraction",
+      "title": "Parsed 1 Google Doc Brief(s)",
+      "detail": "Merged hashtags, bio URLs, and prohibited rules for Jo Koy: Comedy Special.",
+      "creditsDelta": 0,
+      "id": "act_1796493645321_2p009b",
+      "createdAt": "2026-12-05T18:00:45.321Z"
+    },
+    {
+      "userId": "usr_admin_a26b2bdc9292e178",
+      "type": "video_scan",
+      "title": "Completed Competitor Scan (5 Videos)",
       "detail": "Analyzed $10,000 ThreadGuy Clipping Campaign across TikTok, YouTube Shorts, and Instagram Reels.",
       "creditsDelta": 0,
       "id": "act_1796476957176_3dsgac",
@@ -11382,6 +11845,14 @@
     }
   ],
   "creditLedger": [
+    {
+      "userId": "usr_admin_a26b2bdc9292e178",
+      "delta": -5,
+      "reason": "Live campaign scrape & Top 5 audit (ab601e43-9404-4375-8e1e-2b49db1aef26)",
+      "campaignId": "camp_1796493647808_tyc66",
+      "id": "led_1796493647813_ed8eeo",
+      "createdAt": "2026-12-05T18:00:47.813Z"
+    },
     {
       "userId": "usr_admin_a26b2bdc9292e178",
       "delta": -5,
@@ -12236,141 +12707,6 @@
         "engagementRate": 2.1,
         "verificationTier": "full_brief_match",
         "matchExplanation": "Matched \"gattouz\" · published 2026-11-19"
-      }
-    ],
-    "4a70ba91-44be-4dc8-946c-47e45a2403ea": [
-      {
-        "id": "yt_QO1LkB9EaMc",
-        "campaignId": "camp_1796462076297_u8yan",
-        "platform": "YouTube Shorts",
-        "authorHandle": "@Loopworthy77",
-        "channelName": "Loopworthy77",
-        "videoUrl": "https://www.youtube.com/shorts/QO1LkB9EaMc",
-        "thumbnailUrl": "https://i.ytimg.com/vi/QO1LkB9EaMc/hqdefault.jpg",
-        "title": "Dogs just know😂 is your dog doesn’t like someone, neither should you! Jo Koy everyone! @Jokoy",
-        "description": "",
-        "tags": [],
-        "caption": "Dogs just know😂 is your dog doesn’t like someone, neither should you! Jo Koy everyone! @Jokoy",
-        "hashtags": [],
-        "publishedAt": "2026-11-27T22:42:14Z",
-        "views": 2315530,
-        "likes": 89390,
-        "comments": 1778,
-        "engagementRate": 3.9,
-        "verificationTier": "tag_date_near_match",
-        "matchExplanation": "Matched \"jo koy\" · published 2026-11-27"
-      },
-      {
-        "id": "yt_SDyR6iCQLpA",
-        "campaignId": "camp_1796462076297_u8yan",
-        "platform": "YouTube Shorts",
-        "authorHandle": "@ComedyAEPP",
-        "channelName": "Comedy AEPP",
-        "videoUrl": "https://www.youtube.com/shorts/SDyR6iCQLpA",
-        "thumbnailUrl": "https://i.ytimg.com/vi/SDyR6iCQLpA/hqdefault.jpg",
-        "title": "Why Jo Koy told Brad to SHUT UP🪂🤣🤣",
-        "description": "When Brad Williams and Jo Koy went parasailing, they both realized they had a fear of heights. And the way Brad deals with serious situations, is jokes... So Jo crashed out at Brad. Making a hilarious Brad Williams Jo Koy comedy story\n\n#comedy #shorts #bradwilliams",
-        "tags": [],
-        "caption": "Why Jo Koy told Brad to SHUT UP🪂🤣🤣 When Brad Williams and Jo Koy went parasailing, they both realized they had a fear of heights. And the way Brad deals with serious situations, is jokes... So Jo crashed out at Brad. Making a hilarious Brad Williams Jo Koy comedy story\n\n#comedy #shorts #bradwilliams",
-        "hashtags": [
-          "#comedy",
-          "#bradwilliams"
-        ],
-        "publishedAt": "2026-11-10T22:40:10Z",
-        "views": 146354,
-        "likes": 1896,
-        "comments": 9,
-        "engagementRate": 1.3,
-        "verificationTier": "tag_date_near_match",
-        "matchExplanation": "Matched \"jo koy\" · published 2026-11-10"
-      },
-      {
-        "id": "yt_SJeYRK9Wbuc",
-        "campaignId": "camp_1796462076297_u8yan",
-        "platform": "YouTube Shorts",
-        "authorHandle": "@ParralelTimelines",
-        "channelName": "Parralel Timelines",
-        "videoUrl": "https://www.youtube.com/shorts/SJeYRK9Wbuc",
-        "thumbnailUrl": "https://i.ytimg.com/vi/SJeYRK9Wbuc/hqdefault.jpg",
-        "title": "Jo Koy's take an Japanese women",
-        "description": "",
-        "tags": [],
-        "caption": "Jo Koy's take an Japanese women",
-        "hashtags": [],
-        "publishedAt": "2026-12-02T05:31:52Z",
-        "views": 31965,
-        "likes": 608,
-        "comments": 4,
-        "engagementRate": 1.9,
-        "verificationTier": "tag_date_near_match",
-        "matchExplanation": "Matched \"jo koy\" · published 2026-12-02"
-      },
-      {
-        "id": "yt_cqsZ6pEKjYw",
-        "campaignId": "camp_1796462076297_u8yan",
-        "platform": "YouTube Shorts",
-        "authorHandle": "@cutsworthy",
-        "channelName": "cutsworthy",
-        "videoUrl": "https://www.youtube.com/shorts/cqsZ6pEKjYw",
-        "thumbnailUrl": "https://i.ytimg.com/vi/cqsZ6pEKjYw/hqdefault.jpg",
-        "title": "Jo Koy: Stop buying Gucci dogs #jokoy #standup #comedy",
-        "description": "\"Stop buying Gucci dogs\" Follow for daily funny podcast clips.\n#jokoy #standupcomedy #comedy #dogs",
-        "tags": [
-          "dogadoption",
-          "dogs",
-          "pets",
-          "rescuedogs",
-          "shelterdogs"
-        ],
-        "caption": "Jo Koy: Stop buying Gucci dogs #jokoy #standup #comedy \"Stop buying Gucci dogs\" Follow for daily funny podcast clips.\n#jokoy #standupcomedy #comedy #dogs",
-        "hashtags": [
-          "#jokoy",
-          "#standup",
-          "#comedy",
-          "#standupcomedy",
-          "#dogs",
-          "#dogadoption",
-          "#pets",
-          "#rescuedogs",
-          "#shelterdogs"
-        ],
-        "publishedAt": "2026-12-03T04:29:16Z",
-        "views": 26537,
-        "likes": 761,
-        "comments": 10,
-        "engagementRate": 2.9,
-        "verificationTier": "tag_date_near_match",
-        "matchExplanation": "Matched \"jo koy\" · published 2026-12-03"
-      },
-      {
-        "id": "yt_d8AGkYg_fhI",
-        "campaignId": "camp_1796462076297_u8yan",
-        "platform": "YouTube Shorts",
-        "authorHandle": "@SnickerPop",
-        "channelName": "SnickerPop",
-        "videoUrl": "https://www.youtube.com/shorts/d8AGkYg_fhI",
-        "thumbnailUrl": "https://i.ytimg.com/vi/d8AGkYg_fhI/hqdefault.jpg",
-        "title": "Jo Koy explains the HILARIOUS way that a dog meets a new human 😂 #jokoy #standupcomedy #comedy",
-        "description": "",
-        "tags": [
-          "Comedy",
-          "Standup comedy",
-          "Jo Koy",
-          "Jokoy"
-        ],
-        "caption": "Jo Koy explains the HILARIOUS way that a dog meets a new human 😂 #jokoy #standupcomedy #comedy",
-        "hashtags": [
-          "#jokoy",
-          "#standupcomedy",
-          "#comedy"
-        ],
-        "publishedAt": "2026-11-18T18:00:21Z",
-        "views": 9874,
-        "likes": 349,
-        "comments": 5,
-        "engagementRate": 3.6,
-        "verificationTier": "tag_date_near_match",
-        "matchExplanation": "Matched \"jo koy\" · published 2026-11-18"
       }
     ],
     "1db63081-715e-4e04-9b11-fbc1d4e8e700": [
@@ -13536,6 +13872,167 @@
         "verificationTier": "full_brief_match",
         "matchExplanation": "Matched \"#threadguy\" - published 2026-11-15"
       }
+    ],
+    "4a70ba91-44be-4dc8-946c-47e45a2403ea": [],
+    "ab601e43-9404-4375-8e1e-2b49db1aef26": [
+      {
+        "id": "tt_7f91bf09bb5bef80",
+        "campaignId": "camp_1796493647808_tyc66",
+        "platform": "TikTok",
+        "authorHandle": "@iwishiwastheredude",
+        "authorBio": "i wish i was there dude",
+        "channelName": "IwishIwastheredude",
+        "videoUrl": "https://www.tiktok.com/@iwishiwastheredude/video/7715195704850894111",
+        "thumbnailUrl": "https://p16-common-sign.tiktokcdn-us.com/tos-useast8-p-0068-tx2/oYAzBQfC1gBY9ifHrqgIfqef3CiAAhieihfvgPH~tplv-tiktokx-origin.image?dr=9636&x-expires=1796666400&x-signature=GJAL7NKVcOXLUmW18H7ClMXYxGM%3D&t=4d5b0474&ps=13740610&shp=81f88b70&shcp=43f4a2f9&idc=useast5",
+        "title": "Chris Stapleton x Justin Timberlake together is INSANE…\n\n#chrisstapleton #justintimberlake #music #soul #country",
+        "description": "Chris Stapleton x Justin Timberlake together is INSANE…\n\n#chrisstapleton #justintimberlake #music #soul #country",
+        "tags": [
+          "chrisstapleton",
+          "justintimberlake",
+          "music",
+          "soul",
+          "country"
+        ],
+        "caption": "Chris Stapleton x Justin Timberlake together is INSANE…\n\n#chrisstapleton #justintimberlake #music #soul #country",
+        "hashtags": [
+          "#chrisstapleton",
+          "#justintimberlake",
+          "#music",
+          "#soul",
+          "#country"
+        ],
+        "publishedAt": "2026-12-04T00:00:00.000Z",
+        "views": 427400,
+        "likes": 30800,
+        "comments": 886,
+        "engagementRate": 7.4,
+        "verificationTier": "full_brief_match",
+        "matchExplanation": "Matched \"#chrisstapleton\" - published 2026-12-04"
+      },
+      {
+        "id": "tt_c5e9023cc4a2aa25",
+        "campaignId": "camp_1796493647808_tyc66",
+        "platform": "TikTok",
+        "authorHandle": "@ri0rinse",
+        "authorBio": "Posting content",
+        "channelName": "Reeco",
+        "videoUrl": "https://www.tiktok.com/@ri0rinse/video/7711207930783223070",
+        "thumbnailUrl": "https://p16-common-sign.tiktokcdn-us.com/tos-useast8-p-0068-tx2/ooabKBVDrBbiD9yFEnl7fAIlEErHfAdAHRQaYE~tplv-tiktokx-origin.image?dr=9636&x-expires=1796666400&x-signature=NSluMvc%2FdKXv1z0PreCCKI2l9eA%3D&t=4d5b0474&ps=13740610&shp=81f88b70&shcp=43f4a2f9&idc=useast5",
+        "title": "Chris Stapleton the man he is #chrisstapleton #nationalanthem #music #creatorsearchinsights #foryoupage",
+        "description": "Chris Stapleton the man he is #chrisstapleton #nationalanthem #music #creatorsearchinsights #foryoupage",
+        "tags": [
+          "chrisstapleton",
+          "nationalanthem",
+          "music",
+          "creatorsearchinsights",
+          "foryoupage"
+        ],
+        "caption": "Chris Stapleton the man he is #chrisstapleton #nationalanthem #music #creatorsearchinsights #foryoupage",
+        "hashtags": [
+          "#chrisstapleton",
+          "#nationalanthem",
+          "#music",
+          "#creatorsearchinsights"
+        ],
+        "publishedAt": "2026-11-23T03:45:25.000Z",
+        "views": 278000,
+        "likes": 47200,
+        "comments": 358,
+        "engagementRate": 17.1,
+        "verificationTier": "full_brief_match",
+        "matchExplanation": "Matched \"#chrisstapleton\" - published 2026-11-23"
+      },
+      {
+        "id": "tt_c2f9c190dc72a456",
+        "campaignId": "camp_1796493647808_tyc66",
+        "platform": "TikTok",
+        "authorHandle": "@dude_chuck67",
+        "authorBio": "Ai website stuff",
+        "channelName": "Chill_dude67",
+        "videoUrl": "https://www.tiktok.com/@dude_chuck67/video/7713044565539704095",
+        "thumbnailUrl": "https://p19-common-sign.tiktokcdn-us.com/tos-useast8-p-0068-tx2/ooAvRi5nAPOK5B3AI9PifcArAEiBh1RKAABKEI~tplv-tiktokx-origin.image?dr=9636&x-expires=1796666400&x-signature=f0ekKNWhjrqcSymHlgJrjnq4sHo%3D&t=4d5b0474&ps=13740610&shp=81f88b70&shcp=43f4a2f9&idc=useast5",
+        "title": "#mumfordandsons #chrisstapleton #performance #cmas  Chris Stapleton and Mumford & Sons were so amazing!",
+        "description": "#mumfordandsons #chrisstapleton #performance #cmas  Chris Stapleton and Mumford & Sons were so amazing!",
+        "tags": [
+          "mumfordandsons",
+          "chrisstapleton",
+          "performance",
+          "cmas"
+        ],
+        "caption": "#mumfordandsons #chrisstapleton #performance #cmas  Chris Stapleton and Mumford & Sons were so amazing!",
+        "hashtags": [
+          "#mumfordandsons",
+          "#chrisstapleton",
+          "#performance",
+          "#cmas"
+        ],
+        "publishedAt": "2026-11-28T02:32:27.000Z",
+        "views": 136700,
+        "likes": 16100,
+        "comments": 8,
+        "engagementRate": 11.8,
+        "verificationTier": "full_brief_match",
+        "matchExplanation": "Matched \"#mumfordsons\" - published 2026-11-28"
+      },
+      {
+        "id": "ig_819b8df3d7219ccd",
+        "campaignId": "camp_1796493647808_tyc66",
+        "platform": "Instagram Reels",
+        "authorHandle": "@soundandspotlight",
+        "channelName": "Sound And Spotlight",
+        "videoUrl": "https://www.instagram.com/reel/Df9UHEfT9yj/",
+        "thumbnailUrl": "https://scontent-arn2-1.cdninstagram.com/v/t15.5256-10/902551871_2551312915353225_7106955375241189759_n.jpg?stp=dst-jpg_e15_p360x360_tt6&_nc_cat=109&_nc_map=urlgen_bucketless&ig_cache_key=NDAzNDQ2OTI4Nzk4MDY4NjQ5OQ%3D%3D.3-ccb7-5&ccb=7-5&_nc_sid=58cdad&efg=eyJ2ZW5jb2RlX3RhZyI6IkNMSVBTLnhwaWRyLjY0MC5zZHIudmlkZW9fZmlyc3RfZnJhbWVfdGh1bWJuYWlsLkMzLiFBU3ZvY0RIX29XIn0%3D&_nc_ohc=4klcP9Z2_lsQ7kNvwFZyJpt&_nc_oc=AdrAVuNdyPwaZTwodr1NW-tAKP1fW1ZNzcB3alAU8XQEf2_Lne4gvipYmSODGByQfLI&_nc_ad=z-m&_nc_cid=0&_nc_zt=23&_nc_ht=scontent-arn2-1.cdninstagram.com&_nc_gid=-niSW1XibrdIoCv9Squ91w&_nc_ss=703ba&_nc_ct=FQQ1Ciw8FQgVCiUEAAAA&oh=00_AQV6G-ai2OHAbMfqqQny9_X-Y-GTkYuJIShhlz8md8k2Gw&oe=6B1A12B8",
+        "title": "Some collaborations look great on paper, and then there are the ones that give you literal chills the second the harmony hits. 🎸🔥\nFor their historic CMA Awards debut in Nashville, @mumfordandsons teamed up with the powerhouse himself @chrisstapleton , for the first-ever live performance of \"Here\"—the opening track off their 2026 album, Prizefighter.\nHearing Marcus Mumford’s signature folk-rock grit blend with Stapleton’s unmistakable, soulful roar at Bridgestone Arena is proof that great songwriting knows no genre boundaries. Co-written with Aaron Dessner, this track was built for big rooms and raw emotion—and watching them bring it to life on country music’s biggest night is easily one of the standout live moments of the year.\n\n#mumfordandsons #chrisstapleton #cmas #performance",
+        "description": "Some collaborations look great on paper, and then there are the ones that give you literal chills the second the harmony hits. 🎸🔥\nFor their historic CMA Awards debut in Nashville, @mumfordandsons teamed up with the powerhouse himself @chrisstapleton , for the first-ever live performance of \"Here\"—the opening track off their 2026 album, Prizefighter.\nHearing Marcus Mumford’s signature folk-rock grit blend with Stapleton’s unmistakable, soulful roar at Bridgestone Arena is proof that great songwriting knows no genre boundaries. Co-written with Aaron Dessner, this track was built for big rooms and raw emotion—and watching them bring it to life on country music’s biggest night is easily one of the standout live moments of the year.\n\n#mumfordandsons #chrisstapleton #cmas #performance",
+        "tags": [
+          "mumfordandsons",
+          "chrisstapleton",
+          "cmas",
+          "performance"
+        ],
+        "caption": "Some collaborations look great on paper, and then there are the ones that give you literal chills the second the harmony hits. 🎸🔥\nFor their historic CMA Awards debut in Nashville, @mumfordandsons teamed up with the powerhouse himself @chrisstapleton , for the first-ever live performance of \"Here\"—the opening track of",
+        "hashtags": [
+          "#mumfordandsons",
+          "#chrisstapleton",
+          "#cmas",
+          "#performance"
+        ],
+        "publishedAt": "2026-11-20T09:17:46.000Z",
+        "views": 133365,
+        "likes": 6199,
+        "comments": 64,
+        "engagementRate": 4.7,
+        "verificationTier": "full_brief_match",
+        "matchExplanation": "Matched \"#chrisstapleton\" - published 2026-11-20"
+      },
+      {
+        "id": "tt_5513b5d8e333ff90",
+        "campaignId": "camp_1796493647808_tyc66",
+        "platform": "TikTok",
+        "authorHandle": "@backwehn",
+        "authorBio": "songs for you\nHarvest",
+        "channelName": "backwehn",
+        "videoUrl": "https://www.tiktok.com/@backwehn/video/7714052316067843358",
+        "thumbnailUrl": "https://p19-common-sign.tiktokcdn-us.com/tos-useast8-p-0068-tx2/okSNM4AhfAEACjwJABI1IcAq0iiqiC8HlukIGx~tplv-tiktokx-origin.image?dr=9636&x-expires=1796666400&x-signature=dxCB57KZRO6k2MZBEZ%2BYmNUbQho%3D&t=4d5b0474&ps=13740610&shp=81f88b70&shcp=43f4a2f9&idc=useast5",
+        "title": "starting over - chris stapleton #countrylyrics #chrisstapleton",
+        "description": "starting over - chris stapleton #countrylyrics #chrisstapleton",
+        "tags": [
+          "countrylyrics",
+          "chrisstapleton"
+        ],
+        "caption": "starting over - chris stapleton #countrylyrics #chrisstapleton",
+        "hashtags": [
+          "#countrylyrics",
+          "#chrisstapleton"
+        ],
+        "publishedAt": "2026-11-30T19:42:57.000Z",
+        "views": 55200,
+        "likes": 8852,
+        "comments": 9,
+        "engagementRate": 16.1,
+        "verificationTier": "full_brief_match",
+        "matchExplanation": "Matched \"#chrisstapleton\" - published 2026-11-30"
+      }
     ]
   },
   "budgetSnapshots": {
@@ -13573,6 +14070,13 @@
         "remainingBudget": 10160,
         "budgetPercent": 65,
         "recordedAt": "2026-12-05T09:14:52.086Z"
+      },
+      {
+        "campaignUrl": "https://contentrewards.com/c/campaigns/4a70ba91-44be-4dc8-946c-47e45a2403ea",
+        "campaignSlug": "4a70ba91-44be-4dc8-946c-47e45a2403ea",
+        "remainingBudget": 1770,
+        "budgetPercent": 10,
+        "recordedAt": "2026-12-05T18:00:45.312Z"
       }
     ],
     "1db63081-715e-4e04-9b11-fbc1d4e8e700": [
@@ -13643,6 +14147,15 @@
         "remainingBudget": 3482,
         "budgetPercent": 65,
         "recordedAt": "2026-12-05T13:22:37.166Z"
+      }
+    ],
+    "ab601e43-9404-4375-8e1e-2b49db1aef26": [
+      {
+        "campaignUrl": "https://contentrewards.com/c/campaigns/ab601e43-9404-4375-8e1e-2b49db1aef26",
+        "campaignSlug": "ab601e43-9404-4375-8e1e-2b49db1aef26",
+        "remainingBudget": 9542,
+        "budgetPercent": 77,
+        "recordedAt": "2026-12-05T18:01:43.912Z"
       }
     ]
   },
@@ -13813,6 +14326,34 @@
   ],
   "publicAuditFeed": [
     {
+      "id": "aud_d3d579fa2e38f786",
+      "campaignSlug": "ab601e43-9404-4375-8e1e-2b49db1aef26",
+      "campaignTitle": "Mumford & Sons / Chris Stapleton Live Performance",
+      "campaignUrl": "https://contentrewards.com/c/campaigns/ab601e43-9404-4375-8e1e-2b49db1aef26",
+      "cpmRate": 2,
+      "rulesCount": 27,
+      "analyzedAt": "2026-12-05T18:01:43.918Z",
+      "isFeatured": false,
+      "hidden": false,
+      "source": "user_audit",
+      "maskedUser": "o****",
+      "actionType": "audited"
+    },
+    {
+      "id": "aud_9ebd2a7306161187",
+      "campaignSlug": "4a70ba91-44be-4dc8-946c-47e45a2403ea",
+      "campaignTitle": "Jo Koy: Comedy Special",
+      "campaignUrl": "https://contentrewards.com/c/campaigns/4a70ba91-44be-4dc8-946c-47e45a2403ea",
+      "cpmRate": 1.25,
+      "rulesCount": 19,
+      "analyzedAt": "2026-12-05T18:00:45.322Z",
+      "isFeatured": false,
+      "hidden": false,
+      "source": "user_audit",
+      "maskedUser": "o****",
+      "actionType": "audited"
+    },
+    {
       "id": "aud_1f1f2e9e930a61ca",
       "campaignSlug": "34ad9d5b-87dd-4d9c-b439-b12a36d81778",
       "campaignTitle": "$10,000 ThreadGuy Clipping Campaign",
@@ -13904,20 +14445,6 @@
       "cpmRate": 1,
       "rulesCount": 20,
       "analyzedAt": "2026-12-05T09:17:56.377Z",
-      "isFeatured": false,
-      "hidden": false,
-      "source": "user_audit",
-      "maskedUser": "o****",
-      "actionType": "audited"
-    },
-    {
-      "id": "aud_9ebd2a7306161187",
-      "campaignSlug": "4a70ba91-44be-4dc8-946c-47e45a2403ea",
-      "campaignTitle": "Jo Koy: Comedy Special",
-      "campaignUrl": "https://contentrewards.com/c/campaigns/4a70ba91-44be-4dc8-946c-47e45a2403ea",
-      "cpmRate": 1.25,
-      "rulesCount": 19,
-      "analyzedAt": "2026-12-05T09:14:52.088Z",
       "isFeatured": false,
       "hidden": false,
       "source": "user_audit",
@@ -16775,6 +17302,1045 @@
         "updatedAt": "2026-12-05T13:22:37.166Z"
       },
       "cachedAt": "2026-12-05T13:22:37.166Z"
+    },
+    "4a70ba91-44be-4dc8-946c-47e45a2403ea": {
+      "campaignSlug": "4a70ba91-44be-4dc8-946c-47e45a2403ea",
+      "crCampaignId": "4a70ba91-44be-4dc8-946c-47e45a2403ea",
+      "url": "https://contentrewards.com/c/campaigns/4a70ba91-44be-4dc8-946c-47e45a2403ea",
+      "title": "Jo Koy: Comedy Special",
+      "summary": "Clip Jo Koy's Netflix special, Blue in the Face, and his Variety interview. The whole special is in our Drive, cut into clean pieces. Find the moments that land, clip them clean, and earn based on views.",
+      "allowedPlatforms": [
+        "instagram"
+      ],
+      "campaign": {
+        "id": "camp_1796462076297_u8yan",
+        "userId": "usr_admin_a26b2bdc9292e178",
+        "crCampaignId": "4a70ba91-44be-4dc8-946c-47e45a2403ea",
+        "campaignSlug": "4a70ba91-44be-4dc8-946c-47e45a2403ea",
+        "url": "https://contentrewards.com/c/campaigns/4a70ba91-44be-4dc8-946c-47e45a2403ea",
+        "title": "Jo Koy: Comedy Special",
+        "summary": "Clip Jo Koy's Netflix special, Blue in the Face, and his Variety interview. The whole special is in our Drive, cut into clean pieces. Find the moments that land, clip them clean, and earn based on views.",
+        "status": "done",
+        "startDate": "2026-11-06",
+        "startDateIsApprox": false,
+        "materialsLocked": false,
+        "cookieBlocked": false,
+        "docAuthBlocked": false,
+        "diagnostics": [
+          "Fetched campaign page using Shared Bot \"CONTENTREWARDS_COOKIE (.env)\" (HTTP 200, https://contentrewards.com/c/campaigns/4a70ba91-44be-4dc8-946c-47e45a2403ea, 9 cookies, 369840 chars)",
+          "Read Google Doc brief (9156 chars) from https://docs.google.com/document/d/1JFoRI0fTW76CZ-BmlegrwO-jUH6twKiA-n_AauW7yEM/edit?usp=sharing",
+          "Gemini (gemini-3.5-flash-lite) parsed campaign entities (Jo Koy, Blue in the Face) and 5 surgical search querie(s)",
+          "Allowed platforms: instagram",
+          "Subject entities: Jo Koy, Blue in the Face",
+          "Discovery queries executed: Jo Koy, Blue in the Face, jokoy, blueintheface, Jo Koy comedy",
+          "Strict match terms: Jo Koy, Blue in the Face"
+        ],
+        "rules": {
+          "aiBanned": true,
+          "aiBanReasons": [
+            "✖ Original audio only. No music, no AI voices."
+          ],
+          "mandatoryHashtags": [],
+          "requiredPhrases": [
+            {
+              "text": "Blue in the Face, on Netflix",
+              "source": "Gemini brief audit"
+            }
+          ],
+          "requiredHandles": [],
+          "requiredBioUrls": [],
+          "groupLinks": [
+            "https://whop.com/eclipseclipping"
+          ],
+          "exampleCaptions": [
+            "Did not expect a comedy special to wreck me over a Dodgers game",
+            "Jo Koy really ended Blue in the Face with the story about his stepdad",
+            "The callback at the end of Blue in the Face is genuinely insane",
+            "This might be the best Jo Koy has ever been"
+          ],
+          "contentRules": [
+            {
+              "text": "Only use footage from the provided Drive link: the full special 12 pieces and the Variety interview",
+              "source": "Gemini brief audit"
+            },
+            {
+              "text": "Post on Instagram Reels only",
+              "source": "Gemini brief audit"
+            },
+            {
+              "text": "Write your own caption and always name the special: Blue in the Face, on Netflix",
+              "source": "Gemini brief audit"
+            },
+            {
+              "text": "Keep it positive about Jo Koy and keep it true without made-up facts or quotes",
+              "source": "Gemini brief audit"
+            },
+            {
+              "text": "Original audio only; clips must be at least 10 seconds and in English",
+              "source": "Gemini brief audit"
+            },
+            {
+              "text": "Keep every post up for 30 days with likes visible",
+              "source": "Gemini brief audit"
+            },
+            {
+              "text": "Achieve at least 0.20% engagement on every post",
+              "source": "Gemini brief audit"
+            },
+            {
+              "text": "70%+ of your views must come from the US",
+              "source": "Gemini brief audit"
+            }
+          ],
+          "prohibitedContent": [
+            {
+              "text": "Nothing negative, mocking, NSFW or political",
+              "source": "Gemini brief audit"
+            },
+            {
+              "text": "Do not cut Jo's words to change what he meant or use made-up quotes, facts, or dates",
+              "source": "Gemini brief audit"
+            },
+            {
+              "text": "No music, AI voices, or added third-party brands",
+              "source": "Gemini brief audit"
+            },
+            {
+              "text": "No rankings or comparisons to other comedians",
+              "source": "Gemini brief audit"
+            },
+            {
+              "text": "No spamming one video across many pages or posting one video more than 5 times",
+              "source": "Gemini brief audit"
+            },
+            {
+              "text": "No raw rips with no edit or reposting someone else's edit",
+              "source": "Gemini brief audit"
+            },
+            {
+              "text": "No paid ads, boosts, story boosting, or bots",
+              "source": "Gemini brief audit"
+            }
+          ],
+          "otherRequirements": [],
+          "minClipSeconds": 10
+        },
+        "allowedPlatforms": [
+          "instagram"
+        ],
+        "promotedEntities": [
+          "Jo Koy",
+          "Blue in the Face"
+        ],
+        "broadCategories": [
+          "comedy",
+          "entertainment",
+          "stand-up"
+        ],
+        "subjectEntities": [
+          "Jo Koy",
+          "Blue in the Face"
+        ],
+        "searchQueries": [
+          "Jo Koy",
+          "Blue in the Face",
+          "Jo Koy comedy",
+          "Jo Koy Blue in the Face",
+          "Jo Koy Netflix special"
+        ],
+        "strictMatchTerms": [
+          "Jo Koy",
+          "Blue in the Face"
+        ],
+        "searchStrategy": {
+          "primaryHashtags": [
+            "jokoy",
+            "blueintheface"
+          ],
+          "fallbackKeywords": [
+            "Jo Koy",
+            "Blue in the Face"
+          ],
+          "excludedNoiseTerms": [
+            "bio",
+            "link",
+            "clipping",
+            "viral",
+            "campaign",
+            "university",
+            "enroll",
+            "enrollment",
+            "clips",
+            "shorts",
+            "reels",
+            "bounty",
+            "comedy",
+            "entertainment",
+            "standup"
+          ]
+        },
+        "platformDiagnostics": {},
+        "materials": [
+          {
+            "id": "mat_1JFoRI0fTW76CZ-BmlegrwO-jUH6twKiA-n_AauW7yEM",
+            "type": "Doc",
+            "label": "Campaign Brief Doc (1JFoRI0f)",
+            "url": "https://docs.google.com/document/d/1JFoRI0fTW76CZ-BmlegrwO-jUH6twKiA-n_AauW7yEM/edit?usp=sharing",
+            "source": "Campaign page (after join)",
+            "docReadStatus": "read",
+            "docCharCount": 9156
+          },
+          {
+            "id": "mat_a3e295e22ea31296",
+            "type": "Video",
+            "label": "Google Drive Clips Folder",
+            "url": "https://drive.google.com/drive/folders/1iN45R_UoW0PPpBEmhjkpnt6GxhdtSwf_?usp=sharing",
+            "source": "Campaign page (after join)"
+          },
+          {
+            "id": "mat_76f283311f2c9d85",
+            "type": "Video",
+            "label": "Instagram Reference Reel",
+            "url": "https://www.instagram.com/p/DgKdTc4vpKT/",
+            "source": "Campaign page (after join)"
+          },
+          {
+            "id": "mat_9b6611f90e5c8c5d",
+            "type": "Video",
+            "label": "Instagram Reference Reel",
+            "url": "https://www.instagram.com/reel/DgU4xibTTz9/",
+            "source": "Campaign page (after join)"
+          },
+          {
+            "id": "mat_d0a0fc249bcf4a20",
+            "type": "Video",
+            "label": "Instagram Reference Reel",
+            "url": "https://www.instagram.com/reel/Df7P1DPv1Dl/",
+            "source": "Campaign page (after join)"
+          },
+          {
+            "id": "mat_d73a183696dd5caa",
+            "type": "Video",
+            "label": "Google Drive Clips Folder",
+            "url": "https://drive.google.com/drive/folders/1nolakq-I8SBAAr7fyj8W0Zx6M-66pdYx?usp=sharing",
+            "source": "Google Doc"
+          },
+          {
+            "id": "mat_b929bc9f3d7a6133",
+            "type": "Video",
+            "label": "Google Drive Clips Folder",
+            "url": "https://drive.google.com/file/d/1dds8BUJwBMeLRm6IRaYvqslQvrC3tc_E/view?usp=sharing",
+            "source": "Google Doc"
+          },
+          {
+            "id": "mat_ff34018699f86a4a",
+            "type": "Video",
+            "label": "Google Drive Clips Folder",
+            "url": "https://drive.google.com/file/d/1HKJ9_7GwDtThQxqyLPIBzndn1e-Dz5wm/view?usp=sharing",
+            "source": "Google Doc"
+          },
+          {
+            "id": "mat_1e91cd156ea27ed9",
+            "type": "Video",
+            "label": "Google Drive Clips Folder",
+            "url": "https://drive.google.com/file/d/1lYv815jmzyV1yx35sobhLfzhh5wuCskP/view?usp=sharing",
+            "source": "Google Doc"
+          },
+          {
+            "id": "mat_14b5866e7063d31a",
+            "type": "Video",
+            "label": "Google Drive Clips Folder",
+            "url": "https://drive.google.com/file/d/16PFgLKCwFt2cwhS_pbWGWvi7X7gUPz_a/view?usp=sharing",
+            "source": "Google Doc"
+          },
+          {
+            "id": "mat_bf9ba865d7992b01",
+            "type": "Video",
+            "label": "Google Drive Clips Folder",
+            "url": "https://drive.google.com/file/d/1pscZ0pCM5ujMgIP3mO9PSGPiQZLM6Ec7/view?usp=sharing",
+            "source": "Google Doc"
+          },
+          {
+            "id": "mat_650a6b90a995c38c",
+            "type": "Video",
+            "label": "Google Drive Clips Folder",
+            "url": "https://drive.google.com/file/d/1WMPMFgxul9P5eP7H2hVly10rSVk296Wu/view?usp=sharing",
+            "source": "Google Doc"
+          },
+          {
+            "id": "mat_941f11c9c2fc3295",
+            "type": "Video",
+            "label": "Google Drive Clips Folder",
+            "url": "https://drive.google.com/file/d/1YDJzYy_APkatZB5if1q7CiccyPQmcGlR/view?usp=sharing",
+            "source": "Google Doc"
+          },
+          {
+            "id": "mat_6fd92c61258d73b5",
+            "type": "Video",
+            "label": "Google Drive Clips Folder",
+            "url": "https://drive.google.com/file/d/1RwLjmtbp5JIKbRwXsEMxvlAGmgSkoKdP/view?usp=sharing",
+            "source": "Google Doc"
+          },
+          {
+            "id": "mat_d5d71b6a882b9f7e",
+            "type": "Video",
+            "label": "Google Drive Clips Folder",
+            "url": "https://drive.google.com/file/d/1pWSYY3e0elyI8i-JpjqFJcEdYTYCqUUR/view?usp=sharing",
+            "source": "Google Doc"
+          },
+          {
+            "id": "mat_e0aaab31da58a7ed",
+            "type": "Video",
+            "label": "Google Drive Clips Folder",
+            "url": "https://drive.google.com/file/d/1T9L0iS7hGpCxy593p8uFuTdZyk8UcF2q/view?usp=sharing",
+            "source": "Google Doc"
+          },
+          {
+            "id": "mat_a38db3c928adc81d",
+            "type": "Video",
+            "label": "Google Drive Clips Folder",
+            "url": "https://drive.google.com/file/d/1Hg6POBl40gmBzJjgIj4S-yQySjyIThti/view?usp=sharing",
+            "source": "Google Doc"
+          },
+          {
+            "id": "mat_4cd1aa876373bc1b",
+            "type": "Video",
+            "label": "Google Drive Clips Folder",
+            "url": "https://drive.google.com/file/d/1541qHmo4wS13-dajJS3sGE6YG21q_lWe/view?usp=sharing",
+            "source": "Google Doc"
+          },
+          {
+            "id": "mat_becff820c95b9aac",
+            "type": "Video",
+            "label": "Google Drive Clips Folder",
+            "url": "https://drive.google.com/file/d/1HFKUQnlokI5zGOnhz6zQOxNViJVQMEIn/view?usp=sharing",
+            "source": "Google Doc"
+          },
+          {
+            "id": "mat_d81fc90916e4bbdd",
+            "type": "Video",
+            "label": "Google Drive Clips Folder",
+            "url": "https://drive.google.com/drive/folders/17MuMlEuLuRqoNcK6XD54cZKY_CkaI4zZ?usp=sharing",
+            "source": "Google Doc"
+          },
+          {
+            "id": "mat_f1d8654ca86eec00",
+            "type": "Video",
+            "label": "Google Drive Clips Folder",
+            "url": "https://drive.google.com/drive/folders/1nolakq-I8SBAAr7fyj8W0Zx6M-66pdYx",
+            "source": "Campaign page"
+          }
+        ],
+        "platformStats": [
+          {
+            "platform": "TikTok",
+            "status": "skipped",
+            "foundCount": 0,
+            "matchedTagsDateCount": 0,
+            "passedFullBriefCount": 0,
+            "discoverySource": "apify",
+            "fallbackReason": "Excluded by campaign brief"
+          },
+          {
+            "platform": "YouTube Shorts",
+            "status": "skipped",
+            "foundCount": 0,
+            "matchedTagsDateCount": 0,
+            "passedFullBriefCount": 0,
+            "discoverySource": "youtube_api"
+          },
+          {
+            "platform": "Instagram Reels",
+            "status": "done",
+            "foundCount": 11,
+            "matchedTagsDateCount": 0,
+            "passedFullBriefCount": 0,
+            "discoverySource": "apify"
+          }
+        ],
+        "videos": [],
+        "topVideos": [],
+        "kpis": {
+          "viewsToBeat5th": 0,
+          "medianViews": 0,
+          "bestVideoViews": 0,
+          "avgEngagement": 0
+        },
+        "totalBudget": 17500,
+        "spentBudget": 15730,
+        "budgetRemaining": 1770,
+        "budgetRemainingPercent": 10,
+        "campaignTotalViews": 10100000,
+        "impliedTopClipViews": 3333,
+        "cpmRate": 1.25,
+        "maxPayoutPerClip": 500,
+        "viewsToBeatTop5": 0,
+        "opportunityScore": 55,
+        "cachedAt": "2026-12-05T18:00:45.312Z",
+        "servedFromCache": false,
+        "updatedAt": "2026-12-05T18:00:45.312Z"
+      },
+      "cachedAt": "2026-12-05T18:00:45.312Z"
+    },
+    "ab601e43-9404-4375-8e1e-2b49db1aef26": {
+      "campaignSlug": "ab601e43-9404-4375-8e1e-2b49db1aef26",
+      "crCampaignId": "ab601e43-9404-4375-8e1e-2b49db1aef26",
+      "url": "https://contentrewards.com/c/campaigns/ab601e43-9404-4375-8e1e-2b49db1aef26",
+      "title": "Mumford & Sons / Chris Stapleton Live Performance",
+      "summary": "Clip the live performance of Mumford & Sons and Chris Stapleton from the approved folder. Every clip should show that this crossover sounds even better live.",
+      "allowedPlatforms": [
+        "tiktok",
+        "youtube",
+        "instagram"
+      ],
+      "campaign": {
+        "id": "camp_1796493647808_tyc66",
+        "userId": "usr_admin_a26b2bdc9292e178",
+        "crCampaignId": "ab601e43-9404-4375-8e1e-2b49db1aef26",
+        "campaignSlug": "ab601e43-9404-4375-8e1e-2b49db1aef26",
+        "url": "https://contentrewards.com/c/campaigns/ab601e43-9404-4375-8e1e-2b49db1aef26",
+        "title": "Mumford & Sons / Chris Stapleton Live Performance",
+        "summary": "Clip the live performance of Mumford & Sons and Chris Stapleton from the approved folder. Every clip should show that this crossover sounds even better live.",
+        "status": "partial",
+        "startDate": "2026-11-19",
+        "startDateIsApprox": false,
+        "materialsLocked": false,
+        "cookieBlocked": false,
+        "docAuthBlocked": false,
+        "diagnostics": [
+          "Fetched campaign page using Shared Bot \"CONTENTREWARDS_COOKIE (.env)\" (HTTP 200, https://contentrewards.com/c/campaigns/ab601e43-9404-4375-8e1e-2b49db1aef26, 9 cookies, 387304 chars)",
+          "Read Google Doc brief (4824 chars) from https://docs.google.com/document/d/16YcZ5EqoV8yhbcScnm72K9R_gZAdO-sDfcPkwgP9dhw/edit?tab=t.0",
+          "Gemini (gemini-3.5-flash-lite) parsed campaign entities (Mumford & Sons, Chris Stapleton) and 5 surgical search querie(s)",
+          "Allowed platforms: tiktok, youtube, instagram",
+          "Subject entities: Mumford & Sons, Chris Stapleton",
+          "Discovery queries executed: Mumford & Sons, Chris Stapleton, mumfordsons, chrisstapleton, mumfordandsons",
+          "Strict match terms: Mumford & Sons, Chris Stapleton, #mumfordandsons, #chrisstapleton, #cmas, #performance"
+        ],
+        "rules": {
+          "aiBanned": true,
+          "aiBanReasons": [
+            "You use AI generated covers"
+          ],
+          "mandatoryHashtags": [
+            "#mumfordandsons",
+            "#chrisstapleton",
+            "#cmas",
+            "#performance"
+          ],
+          "requiredPhrases": [],
+          "requiredHandles": [],
+          "requiredBioUrls": [],
+          "exampleCaptions": [
+            "The british invasion of nashville was not on my 2026 bingo card",
+            "Mumford & sons at the CMAS. i repeat. mumford & sons at the CMAS",
+            "Banjos from london meet nashville and it just works",
+            "Nashville said come on in and they did NOT miss",
+            "The fellas from across the pond landed with a splash!",
+            "This collab sounds even better live",
+            "Chris stapleton and mumford on one stage is unfair to everyone else",
+            "The way their voices blend live",
+            "They did NOT have to go this hard on their CMAS debut",
+            "I’m officially naming the Marcus Mumford & Chris Stapleton duo, Mapleton"
+          ],
+          "contentRules": [
+            {
+              "text": "Use footage from the approved folder only",
+              "source": "Gemini brief audit"
+            },
+            {
+              "text": "Keep the live audio, no added music or trending audio",
+              "source": "Gemini brief audit"
+            },
+            {
+              "text": "Put on screen text on every clip",
+              "source": "Gemini brief audit"
+            },
+            {
+              "text": "Use all 4 hashtags in the caption (#mumfordandsons, #chrisstapleton, #cmas, #performance)",
+              "source": "Gemini brief audit"
+            },
+            {
+              "text": "Post from a music or theme page",
+              "source": "Gemini brief audit"
+            },
+            {
+              "text": "Keep likes and comments ON",
+              "source": "Gemini brief audit"
+            },
+            {
+              "text": "Post each clip once per platform",
+              "source": "Gemini brief audit"
+            },
+            {
+              "text": "Clips must be at least 8 seconds long",
+              "source": "Gemini brief audit"
+            },
+            {
+              "text": "Name both artists in the caption",
+              "source": "Gemini brief audit"
+            },
+            {
+              "text": "Submit video analytics after reaching 1,500 views",
+              "source": "Gemini brief audit"
+            }
+          ],
+          "prohibitedContent": [
+            {
+              "text": "You add music or trending audio",
+              "source": "Gemini brief audit"
+            },
+            {
+              "text": "You post from a page that isn’t a music or theme page",
+              "source": "Gemini brief audit"
+            },
+            {
+              "text": "There is no on screen text",
+              "source": "Gemini brief audit"
+            },
+            {
+              "text": "The clip is low effort or under 8 seconds",
+              "source": "Gemini brief audit"
+            },
+            {
+              "text": "You steal someone else's clip, this is an instant ban",
+              "source": "Gemini brief audit"
+            },
+            {
+              "text": "You spam post, use story boosts, paid boosts or collab posts",
+              "source": "Gemini brief audit"
+            },
+            {
+              "text": "You use AI generated covers",
+              "source": "Gemini brief audit"
+            },
+            {
+              "text": "The content is NSFW, sexual, aggressive, weird, mean or rude",
+              "source": "Gemini brief audit"
+            },
+            {
+              "text": "Nothing negative about Mumford & Sons, Chris Stapleton or anyone in the clip",
+              "source": "Gemini brief audit"
+            },
+            {
+              "text": "No mocking accents or the British versus country angle in a mean way",
+              "source": "Gemini brief audit"
+            },
+            {
+              "text": "No gossip and no misleading text",
+              "source": "Gemini brief audit"
+            }
+          ],
+          "otherRequirements": [],
+          "minClipSeconds": 8,
+          "maxClipSeconds": 8
+        },
+        "allowedPlatforms": [
+          "tiktok",
+          "youtube",
+          "instagram"
+        ],
+        "promotedEntities": [
+          "Mumford & Sons",
+          "Chris Stapleton"
+        ],
+        "broadCategories": [
+          "Music",
+          "Folk rock",
+          "Country"
+        ],
+        "subjectEntities": [
+          "Mumford & Sons",
+          "Chris Stapleton"
+        ],
+        "searchQueries": [
+          "Mumford & Sons",
+          "Chris Stapleton",
+          "Mumford & Sons Music",
+          "#mumfordandsons",
+          "#chrisstapleton"
+        ],
+        "strictMatchTerms": [
+          "Mumford & Sons",
+          "Chris Stapleton",
+          "#mumfordandsons",
+          "#chrisstapleton",
+          "#cmas",
+          "#performance"
+        ],
+        "searchStrategy": {
+          "primaryHashtags": [
+            "mumfordsons",
+            "chrisstapleton",
+            "mumfordandsons"
+          ],
+          "fallbackKeywords": [
+            "Mumford & Sons",
+            "Chris Stapleton"
+          ],
+          "excludedNoiseTerms": [
+            "bio",
+            "link",
+            "clipping",
+            "viral",
+            "campaign",
+            "music",
+            "theme",
+            "university",
+            "enroll",
+            "enrollment",
+            "clips",
+            "shorts",
+            "reels",
+            "bounty",
+            "folkrock",
+            "country"
+          ]
+        },
+        "platformDiagnostics": {
+          "youtube": "Missing YOUTUBE_API_KEY"
+        },
+        "materials": [
+          {
+            "id": "mat_16YcZ5EqoV8yhbcScnm72K9R_gZAdO-sDfcPkwgP9dhw",
+            "type": "Doc",
+            "label": "Campaign Brief Doc (16YcZ5Eq)",
+            "url": "https://docs.google.com/document/d/16YcZ5EqoV8yhbcScnm72K9R_gZAdO-sDfcPkwgP9dhw/edit?tab=t.0",
+            "source": "Campaign page (after join)",
+            "docReadStatus": "read",
+            "docCharCount": 4824
+          },
+          {
+            "id": "mat_ea715dc586ea61f1",
+            "type": "Video",
+            "label": "Google Drive Clips Folder",
+            "url": "https://drive.google.com/drive/folders/1qWboM9KSVho4ikafxf79VZWYsE5YsjIw",
+            "source": "Campaign page (after join)"
+          },
+          {
+            "id": "mat_4b2b7f45aab57931",
+            "type": "Video",
+            "label": "Instagram Reference Reel",
+            "url": "https://www.instagram.com/reel/DgASgGSsoUC/",
+            "source": "Campaign page (after join)"
+          },
+          {
+            "id": "mat_76d94b4e4d9a1faa",
+            "type": "Video",
+            "label": "Instagram Reference Reel",
+            "url": "https://www.instagram.com/reel/Df9UHEfT9yj/",
+            "source": "Campaign page (after join)"
+          },
+          {
+            "id": "mat_641fb75fd35b54db",
+            "type": "Video",
+            "label": "Instagram Reference Reel",
+            "url": "https://www.instagram.com/reel/Df8OuKspdIO/",
+            "source": "Campaign page (after join)"
+          },
+          {
+            "id": "mat_9e5498c6bf739f82",
+            "type": "Video",
+            "label": "Instagram Reference Reel",
+            "url": "https://www.instagram.com/reel/DgAzO3HSqhM/",
+            "source": "Campaign page (after join)"
+          },
+          {
+            "id": "mat_c2681119f16d025d",
+            "type": "Video",
+            "label": "YouTube Reference Video",
+            "url": "https://www.youtube.com/watch?v=BxByzueOuPk",
+            "source": "Campaign page (after join)"
+          },
+          {
+            "id": "mat_f6193f83bcd2da97",
+            "type": "Video",
+            "label": "Instagram Reference Reel",
+            "url": "https://www.instagram.com/reel/DgOJqm4z-P1/",
+            "source": "Campaign page (after join)"
+          },
+          {
+            "id": "mat_884a45f4b2e1e7c0",
+            "type": "Video",
+            "label": "TikTok Reference Clip",
+            "url": "https://www.tiktok.com/@just.thegoodpartclips/video/7711844167558663454",
+            "source": "Campaign page (after join)"
+          },
+          {
+            "id": "mat_085e34f99c5e950d",
+            "type": "Video",
+            "label": "Dropbox Footage Folder",
+            "url": "https://www.dropbox.com/scl/fo/szc32ectobolwcs892wy8/AKO_FRmONav7nUiSwCq6yFM?rlkey=o73ofhv0mcy39daafzp4l7s7x&st=4xzo73y1&dl=0",
+            "source": "Google Doc"
+          }
+        ],
+        "platformStats": [
+          {
+            "platform": "TikTok",
+            "status": "done",
+            "foundCount": 12,
+            "matchedTagsDateCount": 4,
+            "passedFullBriefCount": 4,
+            "discoverySource": "apify"
+          },
+          {
+            "platform": "YouTube Shorts",
+            "status": "blocked",
+            "foundCount": 0,
+            "matchedTagsDateCount": 0,
+            "passedFullBriefCount": 0,
+            "discoverySource": "youtube_api",
+            "errorMessage": "Web Fallback Active"
+          },
+          {
+            "platform": "Instagram Reels",
+            "status": "done",
+            "foundCount": 12,
+            "matchedTagsDateCount": 1,
+            "passedFullBriefCount": 1,
+            "discoverySource": "apify"
+          }
+        ],
+        "videos": [
+          {
+            "id": "tt_7f91bf09bb5bef80",
+            "campaignId": "camp_1796493647808_tyc66",
+            "platform": "TikTok",
+            "authorHandle": "@iwishiwastheredude",
+            "authorBio": "i wish i was there dude",
+            "channelName": "IwishIwastheredude",
+            "videoUrl": "https://www.tiktok.com/@iwishiwastheredude/video/7715195704850894111",
+            "thumbnailUrl": "https://p16-common-sign.tiktokcdn-us.com/tos-useast8-p-0068-tx2/oYAzBQfC1gBY9ifHrqgIfqef3CiAAhieihfvgPH~tplv-tiktokx-origin.image?dr=9636&x-expires=1796666400&x-signature=GJAL7NKVcOXLUmW18H7ClMXYxGM%3D&t=4d5b0474&ps=13740610&shp=81f88b70&shcp=43f4a2f9&idc=useast5",
+            "title": "Chris Stapleton x Justin Timberlake together is INSANE…\n\n#chrisstapleton #justintimberlake #music #soul #country",
+            "description": "Chris Stapleton x Justin Timberlake together is INSANE…\n\n#chrisstapleton #justintimberlake #music #soul #country",
+            "tags": [
+              "chrisstapleton",
+              "justintimberlake",
+              "music",
+              "soul",
+              "country"
+            ],
+            "caption": "Chris Stapleton x Justin Timberlake together is INSANE…\n\n#chrisstapleton #justintimberlake #music #soul #country",
+            "hashtags": [
+              "#chrisstapleton",
+              "#justintimberlake",
+              "#music",
+              "#soul",
+              "#country"
+            ],
+            "publishedAt": "2026-12-04T00:00:00.000Z",
+            "views": 427400,
+            "likes": 30800,
+            "comments": 886,
+            "engagementRate": 7.4,
+            "verificationTier": "full_brief_match",
+            "matchExplanation": "Matched \"#chrisstapleton\" - published 2026-12-04"
+          },
+          {
+            "id": "tt_c5e9023cc4a2aa25",
+            "campaignId": "camp_1796493647808_tyc66",
+            "platform": "TikTok",
+            "authorHandle": "@ri0rinse",
+            "authorBio": "Posting content",
+            "channelName": "Reeco",
+            "videoUrl": "https://www.tiktok.com/@ri0rinse/video/7711207930783223070",
+            "thumbnailUrl": "https://p16-common-sign.tiktokcdn-us.com/tos-useast8-p-0068-tx2/ooabKBVDrBbiD9yFEnl7fAIlEErHfAdAHRQaYE~tplv-tiktokx-origin.image?dr=9636&x-expires=1796666400&x-signature=NSluMvc%2FdKXv1z0PreCCKI2l9eA%3D&t=4d5b0474&ps=13740610&shp=81f88b70&shcp=43f4a2f9&idc=useast5",
+            "title": "Chris Stapleton the man he is #chrisstapleton #nationalanthem #music #creatorsearchinsights #foryoupage",
+            "description": "Chris Stapleton the man he is #chrisstapleton #nationalanthem #music #creatorsearchinsights #foryoupage",
+            "tags": [
+              "chrisstapleton",
+              "nationalanthem",
+              "music",
+              "creatorsearchinsights",
+              "foryoupage"
+            ],
+            "caption": "Chris Stapleton the man he is #chrisstapleton #nationalanthem #music #creatorsearchinsights #foryoupage",
+            "hashtags": [
+              "#chrisstapleton",
+              "#nationalanthem",
+              "#music",
+              "#creatorsearchinsights"
+            ],
+            "publishedAt": "2026-11-23T03:45:25.000Z",
+            "views": 278000,
+            "likes": 47200,
+            "comments": 358,
+            "engagementRate": 17.1,
+            "verificationTier": "full_brief_match",
+            "matchExplanation": "Matched \"#chrisstapleton\" - published 2026-11-23"
+          },
+          {
+            "id": "tt_c2f9c190dc72a456",
+            "campaignId": "camp_1796493647808_tyc66",
+            "platform": "TikTok",
+            "authorHandle": "@dude_chuck67",
+            "authorBio": "Ai website stuff",
+            "channelName": "Chill_dude67",
+            "videoUrl": "https://www.tiktok.com/@dude_chuck67/video/7713044565539704095",
+            "thumbnailUrl": "https://p19-common-sign.tiktokcdn-us.com/tos-useast8-p-0068-tx2/ooAvRi5nAPOK5B3AI9PifcArAEiBh1RKAABKEI~tplv-tiktokx-origin.image?dr=9636&x-expires=1796666400&x-signature=f0ekKNWhjrqcSymHlgJrjnq4sHo%3D&t=4d5b0474&ps=13740610&shp=81f88b70&shcp=43f4a2f9&idc=useast5",
+            "title": "#mumfordandsons #chrisstapleton #performance #cmas  Chris Stapleton and Mumford & Sons were so amazing!",
+            "description": "#mumfordandsons #chrisstapleton #performance #cmas  Chris Stapleton and Mumford & Sons were so amazing!",
+            "tags": [
+              "mumfordandsons",
+              "chrisstapleton",
+              "performance",
+              "cmas"
+            ],
+            "caption": "#mumfordandsons #chrisstapleton #performance #cmas  Chris Stapleton and Mumford & Sons were so amazing!",
+            "hashtags": [
+              "#mumfordandsons",
+              "#chrisstapleton",
+              "#performance",
+              "#cmas"
+            ],
+            "publishedAt": "2026-11-28T02:32:27.000Z",
+            "views": 136700,
+            "likes": 16100,
+            "comments": 8,
+            "engagementRate": 11.8,
+            "verificationTier": "full_brief_match",
+            "matchExplanation": "Matched \"#mumfordsons\" - published 2026-11-28"
+          },
+          {
+            "id": "ig_819b8df3d7219ccd",
+            "campaignId": "camp_1796493647808_tyc66",
+            "platform": "Instagram Reels",
+            "authorHandle": "@soundandspotlight",
+            "channelName": "Sound And Spotlight",
+            "videoUrl": "https://www.instagram.com/reel/Df9UHEfT9yj/",
+            "thumbnailUrl": "https://scontent-arn2-1.cdninstagram.com/v/t15.5256-10/902551871_2551312915353225_7106955375241189759_n.jpg?stp=dst-jpg_e15_p360x360_tt6&_nc_cat=109&_nc_map=urlgen_bucketless&ig_cache_key=NDAzNDQ2OTI4Nzk4MDY4NjQ5OQ%3D%3D.3-ccb7-5&ccb=7-5&_nc_sid=58cdad&efg=eyJ2ZW5jb2RlX3RhZyI6IkNMSVBTLnhwaWRyLjY0MC5zZHIudmlkZW9fZmlyc3RfZnJhbWVfdGh1bWJuYWlsLkMzLiFBU3ZvY0RIX29XIn0%3D&_nc_ohc=4klcP9Z2_lsQ7kNvwFZyJpt&_nc_oc=AdrAVuNdyPwaZTwodr1NW-tAKP1fW1ZNzcB3alAU8XQEf2_Lne4gvipYmSODGByQfLI&_nc_ad=z-m&_nc_cid=0&_nc_zt=23&_nc_ht=scontent-arn2-1.cdninstagram.com&_nc_gid=-niSW1XibrdIoCv9Squ91w&_nc_ss=703ba&_nc_ct=FQQ1Ciw8FQgVCiUEAAAA&oh=00_AQV6G-ai2OHAbMfqqQny9_X-Y-GTkYuJIShhlz8md8k2Gw&oe=6B1A12B8",
+            "title": "Some collaborations look great on paper, and then there are the ones that give you literal chills the second the harmony hits. 🎸🔥\nFor their historic CMA Awards debut in Nashville, @mumfordandsons teamed up with the powerhouse himself @chrisstapleton , for the first-ever live performance of \"Here\"—the opening track off their 2026 album, Prizefighter.\nHearing Marcus Mumford’s signature folk-rock grit blend with Stapleton’s unmistakable, soulful roar at Bridgestone Arena is proof that great songwriting knows no genre boundaries. Co-written with Aaron Dessner, this track was built for big rooms and raw emotion—and watching them bring it to life on country music’s biggest night is easily one of the standout live moments of the year.\n\n#mumfordandsons #chrisstapleton #cmas #performance",
+            "description": "Some collaborations look great on paper, and then there are the ones that give you literal chills the second the harmony hits. 🎸🔥\nFor their historic CMA Awards debut in Nashville, @mumfordandsons teamed up with the powerhouse himself @chrisstapleton , for the first-ever live performance of \"Here\"—the opening track off their 2026 album, Prizefighter.\nHearing Marcus Mumford’s signature folk-rock grit blend with Stapleton’s unmistakable, soulful roar at Bridgestone Arena is proof that great songwriting knows no genre boundaries. Co-written with Aaron Dessner, this track was built for big rooms and raw emotion—and watching them bring it to life on country music’s biggest night is easily one of the standout live moments of the year.\n\n#mumfordandsons #chrisstapleton #cmas #performance",
+            "tags": [
+              "mumfordandsons",
+              "chrisstapleton",
+              "cmas",
+              "performance"
+            ],
+            "caption": "Some collaborations look great on paper, and then there are the ones that give you literal chills the second the harmony hits. 🎸🔥\nFor their historic CMA Awards debut in Nashville, @mumfordandsons teamed up with the powerhouse himself @chrisstapleton , for the first-ever live performance of \"Here\"—the opening track of",
+            "hashtags": [
+              "#mumfordandsons",
+              "#chrisstapleton",
+              "#cmas",
+              "#performance"
+            ],
+            "publishedAt": "2026-11-20T09:17:46.000Z",
+            "views": 133365,
+            "likes": 6199,
+            "comments": 64,
+            "engagementRate": 4.7,
+            "verificationTier": "full_brief_match",
+            "matchExplanation": "Matched \"#chrisstapleton\" - published 2026-11-20"
+          },
+          {
+            "id": "tt_5513b5d8e333ff90",
+            "campaignId": "camp_1796493647808_tyc66",
+            "platform": "TikTok",
+            "authorHandle": "@backwehn",
+            "authorBio": "songs for you\nHarvest",
+            "channelName": "backwehn",
+            "videoUrl": "https://www.tiktok.com/@backwehn/video/7714052316067843358",
+            "thumbnailUrl": "https://p19-common-sign.tiktokcdn-us.com/tos-useast8-p-0068-tx2/okSNM4AhfAEACjwJABI1IcAq0iiqiC8HlukIGx~tplv-tiktokx-origin.image?dr=9636&x-expires=1796666400&x-signature=dxCB57KZRO6k2MZBEZ%2BYmNUbQho%3D&t=4d5b0474&ps=13740610&shp=81f88b70&shcp=43f4a2f9&idc=useast5",
+            "title": "starting over - chris stapleton #countrylyrics #chrisstapleton",
+            "description": "starting over - chris stapleton #countrylyrics #chrisstapleton",
+            "tags": [
+              "countrylyrics",
+              "chrisstapleton"
+            ],
+            "caption": "starting over - chris stapleton #countrylyrics #chrisstapleton",
+            "hashtags": [
+              "#countrylyrics",
+              "#chrisstapleton"
+            ],
+            "publishedAt": "2026-11-30T19:42:57.000Z",
+            "views": 55200,
+            "likes": 8852,
+            "comments": 9,
+            "engagementRate": 16.1,
+            "verificationTier": "full_brief_match",
+            "matchExplanation": "Matched \"#chrisstapleton\" - published 2026-11-30"
+          }
+        ],
+        "topVideos": [
+          {
+            "id": "tt_7f91bf09bb5bef80",
+            "campaignId": "camp_1796493647808_tyc66",
+            "platform": "TikTok",
+            "authorHandle": "@iwishiwastheredude",
+            "authorBio": "i wish i was there dude",
+            "channelName": "IwishIwastheredude",
+            "videoUrl": "https://www.tiktok.com/@iwishiwastheredude/video/7715195704850894111",
+            "thumbnailUrl": "https://p16-common-sign.tiktokcdn-us.com/tos-useast8-p-0068-tx2/oYAzBQfC1gBY9ifHrqgIfqef3CiAAhieihfvgPH~tplv-tiktokx-origin.image?dr=9636&x-expires=1796666400&x-signature=GJAL7NKVcOXLUmW18H7ClMXYxGM%3D&t=4d5b0474&ps=13740610&shp=81f88b70&shcp=43f4a2f9&idc=useast5",
+            "title": "Chris Stapleton x Justin Timberlake together is INSANE…\n\n#chrisstapleton #justintimberlake #music #soul #country",
+            "description": "Chris Stapleton x Justin Timberlake together is INSANE…\n\n#chrisstapleton #justintimberlake #music #soul #country",
+            "tags": [
+              "chrisstapleton",
+              "justintimberlake",
+              "music",
+              "soul",
+              "country"
+            ],
+            "caption": "Chris Stapleton x Justin Timberlake together is INSANE…\n\n#chrisstapleton #justintimberlake #music #soul #country",
+            "hashtags": [
+              "#chrisstapleton",
+              "#justintimberlake",
+              "#music",
+              "#soul",
+              "#country"
+            ],
+            "publishedAt": "2026-12-04T00:00:00.000Z",
+            "views": 427400,
+            "likes": 30800,
+            "comments": 886,
+            "engagementRate": 7.4,
+            "verificationTier": "full_brief_match",
+            "matchExplanation": "Matched \"#chrisstapleton\" - published 2026-12-04"
+          },
+          {
+            "id": "tt_c5e9023cc4a2aa25",
+            "campaignId": "camp_1796493647808_tyc66",
+            "platform": "TikTok",
+            "authorHandle": "@ri0rinse",
+            "authorBio": "Posting content",
+            "channelName": "Reeco",
+            "videoUrl": "https://www.tiktok.com/@ri0rinse/video/7711207930783223070",
+            "thumbnailUrl": "https://p16-common-sign.tiktokcdn-us.com/tos-useast8-p-0068-tx2/ooabKBVDrBbiD9yFEnl7fAIlEErHfAdAHRQaYE~tplv-tiktokx-origin.image?dr=9636&x-expires=1796666400&x-signature=NSluMvc%2FdKXv1z0PreCCKI2l9eA%3D&t=4d5b0474&ps=13740610&shp=81f88b70&shcp=43f4a2f9&idc=useast5",
+            "title": "Chris Stapleton the man he is #chrisstapleton #nationalanthem #music #creatorsearchinsights #foryoupage",
+            "description": "Chris Stapleton the man he is #chrisstapleton #nationalanthem #music #creatorsearchinsights #foryoupage",
+            "tags": [
+              "chrisstapleton",
+              "nationalanthem",
+              "music",
+              "creatorsearchinsights",
+              "foryoupage"
+            ],
+            "caption": "Chris Stapleton the man he is #chrisstapleton #nationalanthem #music #creatorsearchinsights #foryoupage",
+            "hashtags": [
+              "#chrisstapleton",
+              "#nationalanthem",
+              "#music",
+              "#creatorsearchinsights"
+            ],
+            "publishedAt": "2026-11-23T03:45:25.000Z",
+            "views": 278000,
+            "likes": 47200,
+            "comments": 358,
+            "engagementRate": 17.1,
+            "verificationTier": "full_brief_match",
+            "matchExplanation": "Matched \"#chrisstapleton\" - published 2026-11-23"
+          },
+          {
+            "id": "tt_c2f9c190dc72a456",
+            "campaignId": "camp_1796493647808_tyc66",
+            "platform": "TikTok",
+            "authorHandle": "@dude_chuck67",
+            "authorBio": "Ai website stuff",
+            "channelName": "Chill_dude67",
+            "videoUrl": "https://www.tiktok.com/@dude_chuck67/video/7713044565539704095",
+            "thumbnailUrl": "https://p19-common-sign.tiktokcdn-us.com/tos-useast8-p-0068-tx2/ooAvRi5nAPOK5B3AI9PifcArAEiBh1RKAABKEI~tplv-tiktokx-origin.image?dr=9636&x-expires=1796666400&x-signature=f0ekKNWhjrqcSymHlgJrjnq4sHo%3D&t=4d5b0474&ps=13740610&shp=81f88b70&shcp=43f4a2f9&idc=useast5",
+            "title": "#mumfordandsons #chrisstapleton #performance #cmas  Chris Stapleton and Mumford & Sons were so amazing!",
+            "description": "#mumfordandsons #chrisstapleton #performance #cmas  Chris Stapleton and Mumford & Sons were so amazing!",
+            "tags": [
+              "mumfordandsons",
+              "chrisstapleton",
+              "performance",
+              "cmas"
+            ],
+            "caption": "#mumfordandsons #chrisstapleton #performance #cmas  Chris Stapleton and Mumford & Sons were so amazing!",
+            "hashtags": [
+              "#mumfordandsons",
+              "#chrisstapleton",
+              "#performance",
+              "#cmas"
+            ],
+            "publishedAt": "2026-11-28T02:32:27.000Z",
+            "views": 136700,
+            "likes": 16100,
+            "comments": 8,
+            "engagementRate": 11.8,
+            "verificationTier": "full_brief_match",
+            "matchExplanation": "Matched \"#mumfordsons\" - published 2026-11-28"
+          },
+          {
+            "id": "ig_819b8df3d7219ccd",
+            "campaignId": "camp_1796493647808_tyc66",
+            "platform": "Instagram Reels",
+            "authorHandle": "@soundandspotlight",
+            "channelName": "Sound And Spotlight",
+            "videoUrl": "https://www.instagram.com/reel/Df9UHEfT9yj/",
+            "thumbnailUrl": "https://scontent-arn2-1.cdninstagram.com/v/t15.5256-10/902551871_2551312915353225_7106955375241189759_n.jpg?stp=dst-jpg_e15_p360x360_tt6&_nc_cat=109&_nc_map=urlgen_bucketless&ig_cache_key=NDAzNDQ2OTI4Nzk4MDY4NjQ5OQ%3D%3D.3-ccb7-5&ccb=7-5&_nc_sid=58cdad&efg=eyJ2ZW5jb2RlX3RhZyI6IkNMSVBTLnhwaWRyLjY0MC5zZHIudmlkZW9fZmlyc3RfZnJhbWVfdGh1bWJuYWlsLkMzLiFBU3ZvY0RIX29XIn0%3D&_nc_ohc=4klcP9Z2_lsQ7kNvwFZyJpt&_nc_oc=AdrAVuNdyPwaZTwodr1NW-tAKP1fW1ZNzcB3alAU8XQEf2_Lne4gvipYmSODGByQfLI&_nc_ad=z-m&_nc_cid=0&_nc_zt=23&_nc_ht=scontent-arn2-1.cdninstagram.com&_nc_gid=-niSW1XibrdIoCv9Squ91w&_nc_ss=703ba&_nc_ct=FQQ1Ciw8FQgVCiUEAAAA&oh=00_AQV6G-ai2OHAbMfqqQny9_X-Y-GTkYuJIShhlz8md8k2Gw&oe=6B1A12B8",
+            "title": "Some collaborations look great on paper, and then there are the ones that give you literal chills the second the harmony hits. 🎸🔥\nFor their historic CMA Awards debut in Nashville, @mumfordandsons teamed up with the powerhouse himself @chrisstapleton , for the first-ever live performance of \"Here\"—the opening track off their 2026 album, Prizefighter.\nHearing Marcus Mumford’s signature folk-rock grit blend with Stapleton’s unmistakable, soulful roar at Bridgestone Arena is proof that great songwriting knows no genre boundaries. Co-written with Aaron Dessner, this track was built for big rooms and raw emotion—and watching them bring it to life on country music’s biggest night is easily one of the standout live moments of the year.\n\n#mumfordandsons #chrisstapleton #cmas #performance",
+            "description": "Some collaborations look great on paper, and then there are the ones that give you literal chills the second the harmony hits. 🎸🔥\nFor their historic CMA Awards debut in Nashville, @mumfordandsons teamed up with the powerhouse himself @chrisstapleton , for the first-ever live performance of \"Here\"—the opening track off their 2026 album, Prizefighter.\nHearing Marcus Mumford’s signature folk-rock grit blend with Stapleton’s unmistakable, soulful roar at Bridgestone Arena is proof that great songwriting knows no genre boundaries. Co-written with Aaron Dessner, this track was built for big rooms and raw emotion—and watching them bring it to life on country music’s biggest night is easily one of the standout live moments of the year.\n\n#mumfordandsons #chrisstapleton #cmas #performance",
+            "tags": [
+              "mumfordandsons",
+              "chrisstapleton",
+              "cmas",
+              "performance"
+            ],
+            "caption": "Some collaborations look great on paper, and then there are the ones that give you literal chills the second the harmony hits. 🎸🔥\nFor their historic CMA Awards debut in Nashville, @mumfordandsons teamed up with the powerhouse himself @chrisstapleton , for the first-ever live performance of \"Here\"—the opening track of",
+            "hashtags": [
+              "#mumfordandsons",
+              "#chrisstapleton",
+              "#cmas",
+              "#performance"
+            ],
+            "publishedAt": "2026-11-20T09:17:46.000Z",
+            "views": 133365,
+            "likes": 6199,
+            "comments": 64,
+            "engagementRate": 4.7,
+            "verificationTier": "full_brief_match",
+            "matchExplanation": "Matched \"#chrisstapleton\" - published 2026-11-20"
+          },
+          {
+            "id": "tt_5513b5d8e333ff90",
+            "campaignId": "camp_1796493647808_tyc66",
+            "platform": "TikTok",
+            "authorHandle": "@backwehn",
+            "authorBio": "songs for you\nHarvest",
+            "channelName": "backwehn",
+            "videoUrl": "https://www.tiktok.com/@backwehn/video/7714052316067843358",
+            "thumbnailUrl": "https://p19-common-sign.tiktokcdn-us.com/tos-useast8-p-0068-tx2/okSNM4AhfAEACjwJABI1IcAq0iiqiC8HlukIGx~tplv-tiktokx-origin.image?dr=9636&x-expires=1796666400&x-signature=dxCB57KZRO6k2MZBEZ%2BYmNUbQho%3D&t=4d5b0474&ps=13740610&shp=81f88b70&shcp=43f4a2f9&idc=useast5",
+            "title": "starting over - chris stapleton #countrylyrics #chrisstapleton",
+            "description": "starting over - chris stapleton #countrylyrics #chrisstapleton",
+            "tags": [
+              "countrylyrics",
+              "chrisstapleton"
+            ],
+            "caption": "starting over - chris stapleton #countrylyrics #chrisstapleton",
+            "hashtags": [
+              "#countrylyrics",
+              "#chrisstapleton"
+            ],
+            "publishedAt": "2026-11-30T19:42:57.000Z",
+            "views": 55200,
+            "likes": 8852,
+            "comments": 9,
+            "engagementRate": 16.1,
+            "verificationTier": "full_brief_match",
+            "matchExplanation": "Matched \"#chrisstapleton\" - published 2026-11-30"
+          }
+        ],
+        "kpis": {
+          "viewsToBeat5th": 55200,
+          "medianViews": 136700,
+          "bestVideoViews": 427400,
+          "avgEngagement": 11.4
+        },
+        "totalBudget": 12431,
+        "spentBudget": 2889,
+        "budgetRemaining": 9542,
+        "budgetRemainingPercent": 77,
+        "campaignTotalViews": 1300000,
+        "impliedTopClipViews": 856000,
+        "cpmRate": 2,
+        "maxPayoutPerClip": 600,
+        "viewsToBeatTop5": 55200,
+        "opportunityScore": 65,
+        "cachedAt": "2026-12-05T18:01:43.912Z",
+        "servedFromCache": false,
+        "updatedAt": "2026-12-05T18:01:43.912Z"
+      },
+      "cachedAt": "2026-12-05T18:01:43.912Z"
     }
   },
   "campaignRefreshCooldowns": {
@@ -16782,7 +18348,9 @@
     "63d6a48f-54de-4e75-84f9-eca6ef13023b": "2026-12-05T12:07:08.901Z",
     "2cf93185-6bb3-4507-ae54-40c46aac0a33": "2026-12-05T13:04:14.791Z",
     "dd617572-f0f7-4754-8df5-4c0deb81763a": "2026-12-05T13:06:35.591Z",
-    "34ad9d5b-87dd-4d9c-b439-b12a36d81778": "2026-12-05T13:22:37.166Z"
+    "34ad9d5b-87dd-4d9c-b439-b12a36d81778": "2026-12-05T13:22:37.166Z",
+    "4a70ba91-44be-4dc8-946c-47e45a2403ea": "2026-12-05T18:00:45.312Z",
+    "ab601e43-9404-4375-8e1e-2b49db1aef26": "2026-12-05T18:01:43.912Z"
   },
   "discoveredCatalogCache": {
     "campaigns": [
@@ -17140,9 +18708,16 @@
       "ledger": []
     },
     "usr_admin_a26b2bdc9292e178": {
-      "balance": 827,
+      "balance": 822,
       "monthlyAllocation": 500,
       "ledger": [
+        {
+          "id": "wled_1796493647813_grqmnv",
+          "delta": -5,
+          "reason": "Live campaign scrape & Top 5 audit (ab601e43-9404-4375-8e1e-2b49db1aef26)",
+          "timestamp": "2026-12-05T18:00:47.813Z",
+          "campaignId": "camp_1796493647808_tyc66"
+        },
         {
           "id": "wled_1796477029083_lelfxr",
           "delta": -5,
