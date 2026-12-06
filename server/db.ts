@@ -305,12 +305,6 @@ export function normalizeLoadedDb(rawInput: unknown): ClipfyDatabase {
     if (typeof c.viewsToBeatTop5 !== 'number') {
       c.viewsToBeatTop5 = c.kpis?.viewsToBeat5th ?? 0;
     }
-    if (typeof c.budgetRemaining !== 'number') {
-      c.budgetRemaining = 2500;
-    }
-    if (typeof c.budgetRemainingPercent !== 'number') {
-      c.budgetRemainingPercent = 65;
-    }
     if (typeof c.cpmRate !== 'number') {
       c.cpmRate = 1.5;
     }
@@ -2136,16 +2130,29 @@ export function appendNotification(
 
 export function notifyWatchersOfLowBudget(
   db: ClipfyDatabase,
-  campaign: Pick<Campaign, 'id' | 'crCampaignId' | 'campaignSlug' | 'title' | 'url' | 'budgetRemainingPercent'>
+  campaign: Pick<
+    Campaign,
+    'id' | 'crCampaignId' | 'campaignSlug' | 'title' | 'url' | 'budgetRemainingPercent' | 'budgetRemaining'
+  >
 ): number {
   const pct = campaign.budgetRemainingPercent;
-  if (typeof pct !== 'number' || !Number.isFinite(pct) || pct >= 25) {
+  const remUsd = campaign.budgetRemaining;
+  const isPctLow = typeof pct === 'number' && Number.isFinite(pct) && pct < 25;
+  const isDollarLow =
+    (typeof pct !== 'number' || !Number.isFinite(pct)) &&
+    typeof remUsd === 'number' &&
+    Number.isFinite(remUsd) &&
+    remUsd <= 50;
+
+  if (!isPctLow && !isDollarLow) {
     return 0;
   }
   const slug = normalizeCampaignSlug(campaign.campaignSlug || campaign.crCampaignId || campaign.id);
   if (!slug) return 0;
 
-  const roundedPct = Math.max(0, Math.round(pct));
+  const poolDetail = isPctLow
+    ? `${Math.max(0, Math.round(pct!))}% budget left`
+    : `Low Pool ($${Math.max(0, Math.round(remUsd!)).toLocaleString('en-US')} left)`;
   let createdCount = 0;
 
   for (const user of db.users || []) {
@@ -2159,7 +2166,7 @@ export function notifyWatchersOfLowBudget(
       userId: user.id,
       type: 'low_budget',
       title: `Low Budget Alert: ${campaign.title}`,
-      message: `Low Budget Alert: ${campaign.title} only has ${roundedPct}% budget left — submit your clips now.`,
+      message: `Low Budget Alert: ${campaign.title} (${poolDetail}) — submit your clips now.`,
       campaignId: campaign.id,
       campaignSlug: slug,
       campaignUrl: campaign.url,

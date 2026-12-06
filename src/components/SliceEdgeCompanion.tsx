@@ -33,6 +33,7 @@ import type {
   SliceSuggestedAction,
   SliceUiAction,
 } from '../../shared/types';
+import { resolveCampaignBioRequirement } from '../../shared/engine';
 import { api, type TrackerPayload } from '../lib/api';
 import {
   buildSliceBubbleLine,
@@ -65,9 +66,60 @@ export interface SliceEdgeCompanionProps {
 }
 
 const EDGE_CHAT_STORAGE_PREFIX = 'clipfy_slice_edge_chat_v2';
-const BUBBLE_ROTATE_INTERVAL_MS = 22_000;
+const SLICE_BUBBLES_MUTED_KEY = 'sliceBubblesMuted';
+const AUTO_ALERT_DISMISS_MS = 5_000;
 const MAX_LOCAL_ATTACHMENTS = 3;
 const MAX_LOCAL_ATTACHMENT_BYTES = 18 * 1024 * 1024;
+
+function readSessionBubblesMuted(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.sessionStorage.getItem(SLICE_BUBBLES_MUTED_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function writeSessionBubblesMuted(muted: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.setItem(SLICE_BUBBLES_MUTED_KEY, muted ? 'true' : 'false');
+  } catch {
+    // Ignore storage restrictions
+  }
+}
+
+function hasCriticalCampaignAlert(campaign: Campaign | null): boolean {
+  if (!campaign) return false;
+  const pct =
+    typeof campaign.budgetRemainingPercent === 'number' &&
+    Number.isFinite(campaign.budgetRemainingPercent)
+      ? campaign.budgetRemainingPercent
+      : null;
+  if (pct !== null && pct <= 15) return true;
+
+  const bioReq = resolveCampaignBioRequirement(campaign);
+  if (bioReq.mode !== 'none') return true;
+
+  if (
+    campaign.rules?.pinnedCommentRule &&
+    campaign.rules.pinnedCommentRule.trim().length > 0
+  ) {
+    return true;
+  }
+
+  const corpus = [
+    campaign.summary || '',
+    ...(campaign.rules?.contentRules || []).map((r) => r.text),
+    ...(campaign.rules?.prohibitedContent || []).map((r) => r.text),
+    ...(campaign.rules?.otherRequirements || []).map((r) => r.text),
+    ...(campaign.rules?.aiBanReasons || []),
+  ].join('\n');
+
+  return /\b(hidden\s+likes?|hide\s+(?:your\s+)?likes?|likes?\s+(?:cannot|must\s+not|not)\s+be\s+hidden|visible\s+likes?|do\s+not\s+hide\s+likes?)\b/i.test(
+    corpus
+  );
+}
 
 interface StagedAttachment extends SliceMediaAttachment {
   id: string;
@@ -464,8 +516,10 @@ export function SliceEdgeCompanion({
   onOpenAuth,
 }: SliceEdgeCompanionProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [bubbleVisible, setBubbleVisible] = useState(false);
-  const [bubbleRotation, setBubbleRotation] = useState(0);
+  const [autoBubbleVisible, setAutoBubbleVisible] = useState(false);
+  const [hoverBubbleVisible, setHoverBubbleVisible] = useState(false);
+  const [bubblesMuted, setBubblesMuted] = useState<boolean>(() => readSessionBubblesMuted());
+  const [unreadAlert, setUnreadAlert] = useState(false);
   const [input, setInput] = useState('');
   const [mode, setMode] = useState<SliceReasoningMode>('fast');
   const [isChatThinking, setIsChatThinking] = useState(false);
@@ -493,8 +547,11 @@ export function SliceEdgeCompanion({
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const lastCampaignMarkerRef = useRef<string | null>(null);
-  const wasAnalyzingRef = useRef<boolean>(false);
+  const hoverCloseTimerRef = useRef<number | null>(null);
+  const lastAutoAlertMarkerRef = useRef<string | null>(
+    activeCampaign ? `${activeCampaign.id}:${activeCampaign.updatedAt || ''}` : null
+  );
+  const wasAnalyzingRef = useRef<boolean>(isAnalyzing);
 
   const displayName = useMemo(
     () =>
@@ -654,15 +711,33 @@ export function SliceEdgeCompanion({
 
   const moodMeta = useMemo(() => getMoodMeta(mood), [mood]);
 
-  const bubbleText = useMemo(
-    () =>
-      buildSliceBubbleLine({
-        activeCampaign,
-        mood,
-        rotationIndex: bubbleRotation,
-      }),
-    [activeCampaign, mood, bubbleRotation]
-  );
+  const bubbleText = useMemo(() => {
+    if (activeCampaign) {
+      const pct =
+        typeof activeCampaign.budgetRemainingPercent === 'number' &&
+        Number.isFinite(activeCampaign.budgetRemainingPercent)
+          ? Math.max(0, Math.round(activeCampaign.budgetRemainingPercent))
+          : null;
+      const bioReq = resolveCampaignBioRequirement(activeCampaign);
+      if (pct !== null && pct <= 15) {
+        return buildSliceBubbleLine({
+          activeCampaign,
+          mood,
+          rotationIndex: 0,
+        });
+      }
+      if (bioReq.mode === 'mention' && bioReq.bioMentions.length > 0 && !bioReq.bioUrl) {
+        return stripSliceEmojis(
+          `Watch out: this brief requires ${bioReq.bioMentions.join(' ')} in your profile bio. Click to review rules.`
+        );
+      }
+    }
+    return buildSliceBubbleLine({
+      activeCampaign,
+      mood,
+      rotationIndex: 0,
+    });
+  }, [activeCampaign, mood]);
 
   const simCpm =
     typeof activeCampaign?.cpmRate === 'number' && activeCampaign.cpmRate > 0
@@ -718,35 +793,63 @@ export function SliceEdgeCompanion({
     };
   }, [drawerOpen]);
 
-  // Show contextual speech bubble whenever a new campaign finishes loading or refreshes
+  // Clean up hover close timer on unmount
   useEffect(() => {
-    const marker = activeCampaign
-      ? `${activeCampaign.id}:${activeCampaign.updatedAt || ''}`
-      : null;
-    const finishedAnalyzing = wasAnalyzingRef.current && !isAnalyzing;
-    wasAnalyzingRef.current = isAnalyzing;
+    return () => {
+      if (hoverCloseTimerRef.current !== null) {
+        window.clearTimeout(hoverCloseTimerRef.current);
+      }
+    };
+  }, []);
 
+  // Trigger brief auto-callout ONLY once when a newly analyzed campaign finishes loading with a critical alert
+  useEffect(() => {
     if (isAnalyzing) {
-      setBubbleVisible(false);
+      wasAnalyzingRef.current = true;
+      setAutoBubbleVisible(false);
       return;
     }
 
-    if (marker && (marker !== lastCampaignMarkerRef.current || finishedAnalyzing)) {
-      lastCampaignMarkerRef.current = marker;
-      setBubbleRotation(0);
-      setBubbleVisible(true);
-    }
-  }, [activeCampaign, isAnalyzing]);
+    const finishedAnalyzing = wasAnalyzingRef.current;
+    wasAnalyzingRef.current = false;
 
-  // Rotate contextual tips periodically every 22 seconds
+    if (!activeCampaign || !hasCriticalCampaignAlert(activeCampaign)) {
+      setUnreadAlert(false);
+      setAutoBubbleVisible(false);
+      return;
+    }
+
+    if (!finishedAnalyzing) {
+      return;
+    }
+
+    const marker = `${activeCampaign.id}:${activeCampaign.updatedAt || ''}`;
+    if (marker === lastAutoAlertMarkerRef.current) {
+      return;
+    }
+    lastAutoAlertMarkerRef.current = marker;
+    setUnreadAlert(true);
+
+    if (isLandingView) {
+      setAutoBubbleVisible(false);
+      return;
+    }
+
+    const isDesktop =
+      typeof window !== 'undefined' && window.innerWidth >= 1024;
+    if (!bubblesMuted && !drawerOpen && isDesktop) {
+      setAutoBubbleVisible(true);
+    }
+  }, [activeCampaign, isAnalyzing, bubblesMuted, drawerOpen, isLandingView]);
+
+  // Auto-dismiss any automatically opened campaign alert bubble after 5 seconds
   useEffect(() => {
-    if (drawerOpen) return;
-    const timer = window.setInterval(() => {
-      setBubbleRotation((prev) => prev + 1);
-      setBubbleVisible(true);
-    }, BUBBLE_ROTATE_INTERVAL_MS);
-    return () => window.clearInterval(timer);
-  }, [drawerOpen]);
+    if (!autoBubbleVisible) return;
+    const timer = window.setTimeout(() => {
+      setAutoBubbleVisible(false);
+    }, AUTO_ALERT_DISMISS_MS);
+    return () => window.clearTimeout(timer);
+  }, [autoBubbleVisible]);
 
   useEffect(() => {
     if (drawerOpen && scrollRef.current) {
@@ -765,9 +868,54 @@ export function SliceEdgeCompanion({
     return () => window.removeEventListener('keydown', handleKey);
   }, [drawerOpen]);
 
+  const cancelHoverClose = () => {
+    if (hoverCloseTimerRef.current !== null) {
+      window.clearTimeout(hoverCloseTimerRef.current);
+      hoverCloseTimerRef.current = null;
+    }
+  };
+
+  const handleMascotOrBubbleEnter = () => {
+    cancelHoverClose();
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) return;
+    setHoverBubbleVisible(true);
+  };
+
+  const handleMascotOrBubbleLeave = () => {
+    cancelHoverClose();
+    hoverCloseTimerRef.current = window.setTimeout(() => {
+      setHoverBubbleVisible(false);
+      hoverCloseTimerRef.current = null;
+    }, 140);
+  };
+
+  const handleDismissBubble = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    cancelHoverClose();
+    setAutoBubbleVisible(false);
+    setHoverBubbleVisible(false);
+    setBubblesMuted(true);
+    writeSessionBubblesMuted(true);
+  };
+
+  const handleToggleAutoAlerts = () => {
+    playCopyTick();
+    setBubblesMuted((prev) => {
+      const nextMuted = !prev;
+      writeSessionBubblesMuted(nextMuted);
+      if (nextMuted) {
+        setAutoBubbleVisible(false);
+      }
+      return nextMuted;
+    });
+  };
+
   const handleOpenDrawer = () => {
     playCopyTick();
-    setBubbleVisible(false);
+    cancelHoverClose();
+    setAutoBubbleVisible(false);
+    setHoverBubbleVisible(false);
+    setUnreadAlert(false);
     setDrawerOpen(true);
   };
 
@@ -1148,52 +1296,74 @@ export function SliceEdgeCompanion({
     ? 'Landing Guide'
     : `${activeTab.replace('_', ' ')}`;
 
+  const isFloatingBubbleShown = (!isLandingView && autoBubbleVisible) || hoverBubbleVisible;
+
   if (!drawerOpen) {
     return (
       <div
         aria-label="SLICE Right-Edge Studio Companion"
         className="fixed right-0 top-[58%] -translate-y-1/2 z-50 flex items-center justify-end pointer-events-none select-none"
       >
-        {bubbleVisible && (
-          <div
-            role="status"
-            className="pointer-events-auto mr-3 max-w-[260px] rounded-xl bg-zinc-950/95 border border-zinc-800 shadow-2xl backdrop-blur-xl px-3.5 py-2.5 animate-studio-enter"
-          >
-            <div className="flex items-start justify-between gap-2 mb-1">
-              <span
-                className={`text-[10px] font-semibold tracking-wide uppercase ${moodMeta.labelColor}`}
-              >
-                SLICE · {moodMeta.label}
-              </span>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setBubbleVisible(false);
-                }}
-                aria-label="Dismiss SLICE tip"
-                className="p-0.5 -mr-1 -mt-0.5 rounded text-zinc-500 hover:text-zinc-200 hover:bg-zinc-800/80 transition-colors cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" strokeWidth={1.75} />
-              </button>
-            </div>
+        <div
+          role={isFloatingBubbleShown ? 'status' : undefined}
+          aria-hidden={!isFloatingBubbleShown}
+          onMouseEnter={handleMascotOrBubbleEnter}
+          onMouseLeave={handleMascotOrBubbleLeave}
+          className={`hidden lg:block mr-3 max-w-[260px] rounded-xl bg-zinc-950/95 border border-zinc-800 shadow-2xl backdrop-blur-xl px-3.5 py-2.5 transition-all duration-300 ${
+            isFloatingBubbleShown
+              ? 'opacity-100 translate-x-0 pointer-events-auto visible'
+              : 'opacity-0 translate-x-2 pointer-events-none invisible'
+          }`}
+        >
+          <div className="flex items-start justify-between gap-2 mb-1">
+            <span
+              className={`text-[10px] font-semibold tracking-wide uppercase ${moodMeta.labelColor}`}
+            >
+              SLICE · {moodMeta.label}
+            </span>
             <button
               type="button"
-              onClick={handleOpenDrawer}
-              className="text-left text-xs leading-relaxed text-zinc-200 hover:text-white transition-colors cursor-pointer block w-full"
+              tabIndex={isFloatingBubbleShown ? 0 : -1}
+              onClick={handleDismissBubble}
+              aria-label="Dismiss and mute SLICE auto-alerts for this session"
+              className="p-0.5 -mr-1 -mt-0.5 rounded text-zinc-500 hover:text-zinc-200 hover:bg-zinc-800/80 transition-colors cursor-pointer"
             >
-              {bubbleText}
+              <X className="w-3.5 h-3.5" strokeWidth={1.75} />
             </button>
           </div>
-        )}
+          <button
+            type="button"
+            tabIndex={isFloatingBubbleShown ? 0 : -1}
+            onClick={handleOpenDrawer}
+            className="text-left text-xs leading-relaxed text-zinc-200 hover:text-white transition-colors cursor-pointer block w-full"
+          >
+            {bubbleText}
+          </button>
+        </div>
 
         <button
           type="button"
           onClick={handleOpenDrawer}
-          aria-label={`Open SLICE Bot (${moodMeta.label})`}
-          title={`Open SLICE Bot (${moodMeta.label})`}
+          onMouseEnter={handleMascotOrBubbleEnter}
+          onMouseLeave={handleMascotOrBubbleLeave}
+          aria-label={
+            unreadAlert
+              ? `Open SLICE Bot (${moodMeta.label}, unread brief alert)`
+              : `Open SLICE Bot (${moodMeta.label})`
+          }
+          title={
+            unreadAlert
+              ? `Open SLICE Bot (${moodMeta.label} — unread alert)`
+              : `Open SLICE Bot (${moodMeta.label})`
+          }
           className={`pointer-events-auto group relative flex items-center justify-center p-1.5 pr-2.5 rounded-l-2xl bg-[#111113]/95 border border-r-0 ${moodMeta.shellBorder} ${moodMeta.shellGlow} backdrop-blur-xl translate-x-[26%] hover:translate-x-[4%] focus-visible:translate-x-[4%] transition-transform duration-300 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400`}
         >
+          {unreadAlert && (
+            <span
+              aria-hidden="true"
+              className="absolute top-1.5 left-1.5 w-2 h-2 rounded-full bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.85)]"
+            />
+          )}
           <div
             className={
               mood === 'thinking'
@@ -1232,78 +1402,97 @@ export function SliceEdgeCompanion({
       }`}
     >
       {/* Header */}
-      <div className="px-3.5 py-2.5 border-b border-zinc-800/80 bg-[#09090B]/95 flex items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-8 h-8 rounded-xl bg-[#141417] border border-zinc-800 flex items-center justify-center shrink-0">
-            <SliceCyberPodSvg
-              mood={mood}
-              compact
-              eyeOffsetX={0}
-              eyeOffsetY={0}
-            />
+      <div className="px-3.5 py-2.5 border-b border-zinc-800/80 bg-[#09090B]/95 space-y-2 shrink-0">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-[#141417] border border-zinc-800 flex items-center justify-center shrink-0">
+              <SliceCyberPodSvg
+                mood={mood}
+                compact
+                eyeOffsetX={0}
+                eyeOffsetY={0}
+              />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 text-xs font-semibold text-zinc-100">
+                <span>SLICE</span>
+                <span className={`text-[11px] font-medium truncate ${moodMeta.labelColor}`}>
+                  {moodMeta.label}
+                </span>
+              </div>
+            </div>
           </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 text-xs font-semibold text-zinc-100">
-              <span>SLICE</span>
-              <span className={`text-[11px] font-medium ${moodMeta.labelColor}`}>
-                {moodMeta.label}
-              </span>
-            </div>
-            <div className="text-[11px] text-zinc-400 truncate mt-0.5">
-              <span>{contextSubtitle}</span>
-              <span className="mx-1.5 text-zinc-600">/</span>
-              <span className="font-mono-num">
-                {!user
-                  ? `${remainingDaily ?? 2}/2 demo`
-                  : isPro
-                  ? 'Pro'
-                  : `${remainingDaily ?? 8}/8 daily`}
-              </span>
-            </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={handleOpenStudioAction}
+              className="h-7 px-2.5 rounded-lg bg-[#18181B] hover:bg-zinc-800 border border-zinc-700/80 text-[11px] font-medium text-zinc-100 whitespace-nowrap shrink-0 inline-flex items-center gap-1 cursor-pointer transition-colors"
+              title="Jump to Instant Studio Actions & Ready-to-Post Compliance Kit"
+            >
+              <Layers className="w-3 h-3 text-emerald-400" strokeWidth={1.75} />
+              <span>Open Studio</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSimulatorOpen((v) => !v)}
+              aria-label="Toggle Payout Simulator"
+              aria-pressed={simulatorOpen}
+              title="Toggle Payout Simulator"
+              className={`w-7 h-7 rounded-lg inline-flex items-center justify-center transition-colors cursor-pointer ${
+                simulatorOpen
+                  ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                  : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/80'
+              }`}
+            >
+              <Calculator className="w-3.5 h-3.5" strokeWidth={1.75} />
+            </button>
+            <button
+              type="button"
+              onClick={handleResetChat}
+              aria-label="Reset SLICE chat"
+              title="Reset conversation"
+              className="w-7 h-7 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/80 inline-flex items-center justify-center transition-colors cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />
+            </button>
+            <button
+              type="button"
+              onClick={() => setDrawerOpen(false)}
+              aria-label="Minimize SLICE Bot"
+              title="Minimize to edge"
+              className="w-7 h-7 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/80 inline-flex items-center justify-center transition-colors cursor-pointer"
+            >
+              <Minimize2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+            </button>
           </div>
         </div>
 
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center justify-between gap-2 text-[11px]">
+          <div className="text-zinc-400 truncate min-w-0">
+            <span>{contextSubtitle}</span>
+            <span className="mx-1.5 text-zinc-600">/</span>
+            <span className="font-mono-num">
+              {!user
+                ? `${remainingDaily ?? 2}/2 demo`
+                : isPro
+                ? 'Pro'
+                : `${remainingDaily ?? 8}/8 daily`}
+            </span>
+          </div>
           <button
             type="button"
-            onClick={handleOpenStudioAction}
-            className="h-7 px-2.5 rounded-lg bg-[#18181B] hover:bg-zinc-800 border border-zinc-700/80 text-[11px] font-medium text-zinc-100 whitespace-nowrap shrink-0 inline-flex items-center gap-1 cursor-pointer transition-colors"
-            title="Jump to Instant Studio Actions & Ready-to-Post Compliance Kit"
-          >
-            <Layers className="w-3 h-3 text-emerald-400" strokeWidth={1.75} />
-            <span>Open Studio</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setSimulatorOpen((v) => !v)}
-            aria-label="Toggle Payout Simulator"
-            aria-pressed={simulatorOpen}
-            title="Toggle Payout Simulator"
-            className={`w-7 h-7 rounded-lg inline-flex items-center justify-center transition-colors cursor-pointer ${
-              simulatorOpen
-                ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
-                : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/80'
+            onClick={handleToggleAutoAlerts}
+            aria-pressed={!bubblesMuted}
+            aria-label={`Toggle automatic SLICE alerts (currently ${bubblesMuted ? 'Off' : 'On'})`}
+            title="Toggle automatic desktop alerts when a newly analyzed brief has critical dealbreakers or <= 15% pool"
+            className={`h-6 px-2 rounded-md border text-[10px] font-medium whitespace-nowrap shrink-0 inline-flex items-center cursor-pointer transition-colors ${
+              !bubblesMuted
+                ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300 hover:bg-emerald-500/15'
+                : 'bg-[#18181B] border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
             }`}
           >
-            <Calculator className="w-3.5 h-3.5" strokeWidth={1.75} />
-          </button>
-          <button
-            type="button"
-            onClick={handleResetChat}
-            aria-label="Reset SLICE chat"
-            title="Reset conversation"
-            className="w-7 h-7 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/80 inline-flex items-center justify-center transition-colors cursor-pointer"
-          >
-            <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />
-          </button>
-          <button
-            type="button"
-            onClick={() => setDrawerOpen(false)}
-            aria-label="Minimize SLICE Bot"
-            title="Minimize to edge"
-            className="w-7 h-7 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/80 inline-flex items-center justify-center transition-colors cursor-pointer"
-          >
-            <Minimize2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+            Auto-Alerts: {!bubblesMuted ? 'On' : 'Off'}
           </button>
         </div>
       </div>

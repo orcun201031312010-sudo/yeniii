@@ -1210,12 +1210,13 @@ export function extractRulesDeterministically(
     /\b(tag|mention|credit|account|channel|follow|collab|collaborate|page|handle|profile|repost|shoutout|@)\b/i;
   for (const line of lines) {
     if (!line.includes('@') || !handleCueRx.test(line)) continue;
-    const handleRx = /(?:^|[\s(>\[,"'«»:;])(@[A-Za-z0-9][A-Za-z0-9._]{1,39})\b/g;
+    const handleRx =
+      /(?:^|[\s(>\[,"'«»:;])(@[A-Za-z0-9][A-Za-z0-9._-]{1,49})(?=$|[\s.,;:!?)\]"'»<>])/g;
     let hMatch: RegExpExecArray | null;
     while ((hMatch = handleRx.exec(line)) !== null) {
-      const handle = hMatch[1];
+      const handle = hMatch[1].replace(/\.+$/, '');
       const bare = handle.slice(1).toLowerCase();
-      if (GLOBAL_NOISE_HANDLES.has(bare) || bare === 'cliplaunch') continue;
+      if (bare.length < 2 || GLOBAL_NOISE_HANDLES.has(bare) || bare === 'cliplaunch') continue;
       if (!seenHandles.has(bare)) {
         seenHandles.add(bare);
         requiredHandles.push(handle);
@@ -1375,14 +1376,20 @@ export function sanitizeComplianceKitMentions(rawHandles: string[]): string[] {
       : /^[A-Za-z0-9._-]{2,40}$/.test(strippedPlatformSuffix)
       ? `@${strippedPlatformSuffix}`
       : '';
-    const clean = candidate.replace(/[.,;:!?]+$/, '').trim();
+    const clean = candidate.replace(/[,;:!?]+$/, '').replace(/\.+$/, '').trim();
     if (!clean.startsWith('@') || clean.length < 3) continue;
     if (isDomainLikeHandle(clean)) continue;
-    const bare = clean.slice(1).toLowerCase().replace(/^[._]+|[._]+$/g, '');
+    // Preserve leading/trailing underscores verbatim (e.g. @ismailvali_); only strip accidental dots.
+    const body = clean.slice(1).replace(/^\.+|\.+$/g, '');
+    const bare = body.toLowerCase();
     if (bare.length < 2) continue;
     if (GLOBAL_NOISE_HANDLES.has(bare) || EXTRA_GENERIC_HANDLE_NOISE.has(bare)) continue;
+    const truncatedByUnderscore = Array.from(handleMap.keys()).some(
+      (existing) => existing !== bare && existing.replace(/_+$/, '') === bare
+    );
+    if (truncatedByUnderscore) continue;
     if (!handleMap.has(bare)) {
-      handleMap.set(bare, `@${clean.slice(1).replace(/^[._]+|[._]+$/g, '')}`);
+      handleMap.set(bare, `@${body}`);
     }
   }
   return Array.from(handleMap.values());
@@ -1548,19 +1555,20 @@ export function sanitizeCampaignSearchStrategy(
   }
 
   // 3. validHandles: real social handles WITHOUT '@', strictly excluding domain names & URLs
+  // Prioritize deterministic context.requiredHandles so exact punctuation/trailing underscores (e.g. @ismailvali_) take precedence.
   const sanitizedMentions = sanitizeComplianceKitMentions([
-    ...(Array.isArray(raw?.validHandles) ? raw!.validHandles : []),
-    ...(Array.isArray(raw?.complianceKitMentions) ? raw!.complianceKitMentions : []),
     ...(context.requiredHandles || []),
+    ...(Array.isArray(raw?.complianceKitMentions) ? raw!.complianceKitMentions : []),
+    ...(Array.isArray(raw?.validHandles) ? raw!.validHandles : []),
     ...(raw?.creatorInstagramHandle ? [raw.creatorInstagramHandle] : []),
   ]);
   const validHandles = sanitizedMentions.map((h) => h.replace(/^@+/, ''));
 
   // 4. complianceKitMentions: deduplicated @handle list (never domains)
-  const kitMentionInput =
-    Array.isArray(raw?.complianceKitMentions) && raw!.complianceKitMentions.length > 0
-      ? raw!.complianceKitMentions
-      : context.requiredHandles || [];
+  const kitMentionInput = [
+    ...(context.requiredHandles || []),
+    ...(Array.isArray(raw?.complianceKitMentions) ? raw!.complianceKitMentions : []),
+  ];
   const complianceKitMentions = sanitizeComplianceKitMentions(kitMentionInput);
 
   // 5. complianceKitHashtags: case-insensitively deduplicated #tag list
@@ -3640,6 +3648,77 @@ export function buildCrayoProjectPayload(params: {
 // SaaS ROI Radar, Earnings, Economics & Brief Language Helpers
 // ---------------------------------------------------------------------------
 
+export interface CampaignPoolStatus {
+  percent: number | null;
+  remainingUsd: number | null;
+  label: string;
+  tone: 'rose' | 'amber' | 'emerald' | 'neutral';
+  isLowPool: boolean;
+}
+
+export function getCampaignPoolStatus(params: {
+  budgetRemaining?: number | null;
+  budgetRemainingPercent?: number | null;
+  totalBudget?: number | null;
+}): CampaignPoolStatus {
+  const remainingUsd =
+    typeof params.budgetRemaining === 'number' &&
+    Number.isFinite(params.budgetRemaining) &&
+    params.budgetRemaining >= 0
+      ? Math.round(params.budgetRemaining)
+      : null;
+
+  const totalBudget =
+    typeof params.totalBudget === 'number' &&
+    Number.isFinite(params.totalBudget) &&
+    params.totalBudget > 0
+      ? params.totalBudget
+      : null;
+
+  let percent: number | null = null;
+  if (
+    typeof params.budgetRemainingPercent === 'number' &&
+    Number.isFinite(params.budgetRemainingPercent) &&
+    params.budgetRemainingPercent >= 0
+  ) {
+    percent = Math.max(0, Math.min(100, Math.round(params.budgetRemainingPercent)));
+  } else if (remainingUsd !== null && totalBudget !== null) {
+    percent = Math.max(0, Math.min(100, Math.round((remainingUsd / totalBudget) * 100)));
+  }
+
+  if (percent !== null) {
+    const isLowPool = percent < 25;
+    const tone: CampaignPoolStatus['tone'] =
+      percent < 20 ? 'rose' : percent < 45 ? 'amber' : 'emerald';
+    return {
+      percent,
+      remainingUsd,
+      label: `${percent}% left`,
+      tone,
+      isLowPool,
+    };
+  }
+
+  if (remainingUsd !== null) {
+    const isLowPool = remainingUsd <= 50;
+    return {
+      percent: null,
+      remainingUsd,
+      label: isLowPool ? 'Low Pool' : 'Pool Active',
+      tone: remainingUsd <= 0 ? 'rose' : isLowPool ? 'amber' : 'emerald',
+      isLowPool,
+    };
+  }
+
+  return {
+    percent: null,
+    remainingUsd: null,
+    label: 'Unstated',
+    tone: 'neutral',
+    isLowPool: false,
+  };
+}
+
 export function calculateCampaignOpportunityScore(params: {
   budgetRemaining?: number;
   budgetRemainingPercent?: number;
@@ -3647,15 +3726,20 @@ export function calculateCampaignOpportunityScore(params: {
   viewsToBeatTop5?: number;
   aiBanned?: boolean;
 }): number {
-  const budgetUsd = Math.max(0, Number(params.budgetRemaining ?? 2500));
+  const hasBudgetUsd =
+    typeof params.budgetRemaining === 'number' && Number.isFinite(params.budgetRemaining);
+  const budgetUsd = hasBudgetUsd ? Math.max(0, Number(params.budgetRemaining)) : 1000;
   const cpm = Math.max(0.1, Number(params.cpmRate ?? 1.5));
   const viewsToBeat = Math.max(0, Number(params.viewsToBeatTop5 ?? 150_000));
   const budgetPct =
-    typeof params.budgetRemainingPercent === 'number'
+    typeof params.budgetRemainingPercent === 'number' &&
+    Number.isFinite(params.budgetRemainingPercent)
       ? Math.max(0, Math.min(100, params.budgetRemainingPercent))
-      : budgetUsd > 0
-      ? 70
-      : 10;
+      : hasBudgetUsd && budgetUsd <= 50
+      ? 15
+      : hasBudgetUsd
+      ? 60
+      : 50;
 
   // Budget component (0-35 pts)
   const budgetScore =
@@ -3692,8 +3776,8 @@ export function extractCampaignEconomicsFromHtml(html: string): {
   cpmRate: number;
   platformCpms?: { tiktok?: number; instagram?: number; youtube?: number };
   maxPayoutPerClip: number;
-  budgetRemaining: number;
-  budgetRemainingPercent: number;
+  budgetRemaining?: number;
+  budgetRemainingPercent?: number;
   totalBudget?: number;
   spentBudget?: number;
   campaignTotalViews?: number;
@@ -3799,10 +3883,13 @@ export function extractCampaignEconomicsFromHtml(html: string): {
   const totJson = html.match(/"(?:totalBudget|budget|budgetPool)"\s*:\s*(\d+(?:\.\d+)?)/i);
   const totText = cleanText.match(/(?:total\s*)?budget[^$]{0,20}\$\s*([\d,]+(?:\.\d{1,2})?)/i);
 
-  const totalBudget =
+  const parsedTotalBudget =
     (hasValidSlashBudget ? slashTotal! : null) ??
-    parseMoney(totJson?.[1] || totText?.[1]) ??
-    5000;
+    parseMoney(totJson?.[1] || totText?.[1]);
+  const totalBudget =
+    typeof parsedTotalBudget === 'number' && parsedTotalBudget > 0
+      ? parsedTotalBudget
+      : undefined;
 
   const spentBudget =
     parseMoney(spentJson?.[1]) ??
@@ -3813,21 +3900,21 @@ export function extractCampaignEconomicsFromHtml(html: string): {
     parseMoney(remJson?.[1]) ??
     parseMoney(remText?.[1]);
 
-  let budgetRemaining: number;
+  let budgetRemaining: number | undefined;
   if (explicitRemaining !== null) {
     budgetRemaining = explicitRemaining;
   } else if (hasValidSlashBudget) {
     budgetRemaining = Math.max(0, slashTotal! - slashSpent!);
-  } else if (typeof spentBudget === 'number' && totalBudget > 0) {
+  } else if (typeof spentBudget === 'number' && typeof totalBudget === 'number' && totalBudget > 0) {
     budgetRemaining = Math.max(0, totalBudget - spentBudget);
-  } else {
-    budgetRemaining = Math.round(totalBudget * 0.65);
   }
 
   const budgetRemainingPercent =
+    typeof budgetRemaining === 'number' &&
+    typeof totalBudget === 'number' &&
     totalBudget > 0
       ? Math.max(0, Math.min(100, Math.round((budgetRemaining / totalBudget) * 100)))
-      : 65;
+      : undefined;
 
   // Campaign total views (distinguishing explicit 0 views vs absent)
   let campaignTotalViews: number | undefined;
@@ -3899,9 +3986,9 @@ export function extractCampaignEconomicsFromHtml(html: string): {
     cpmRate: Number(cpmRate.toFixed(2)),
     ...(platformCpms && Object.keys(platformCpms).length > 0 ? { platformCpms } : {}),
     maxPayoutPerClip: Math.round(maxPayoutPerClip),
-    budgetRemaining: Math.round(budgetRemaining),
-    budgetRemainingPercent,
-    ...(hasValidSlashBudget || totJson || totText ? { totalBudget: Math.round(totalBudget) } : {}),
+    ...(typeof budgetRemaining === 'number' ? { budgetRemaining: Math.round(budgetRemaining) } : {}),
+    ...(typeof budgetRemainingPercent === 'number' ? { budgetRemainingPercent } : {}),
+    ...(typeof totalBudget === 'number' ? { totalBudget: Math.round(totalBudget) } : {}),
     ...(typeof spentBudget === 'number' ? { spentBudget: Math.round(spentBudget) } : {}),
     ...(typeof campaignTotalViews === 'number' ? { campaignTotalViews } : {}),
     ...(typeof impliedTopClipViews === 'number' ? { impliedTopClipViews } : {}),
@@ -3951,8 +4038,14 @@ export function detectBriefLanguage(text: string): string {
 
 export function buildRadarCampaignSummary(c: Campaign): import('./types').RadarCampaign {
   const viewsToBeatTop5 = c.viewsToBeatTop5 ?? c.kpis?.viewsToBeat5th ?? 0;
-  const budgetRemaining = c.budgetRemaining ?? 2500;
-  const budgetRemainingPercent = c.budgetRemainingPercent ?? 65;
+  const budgetRemaining =
+    typeof c.budgetRemaining === 'number' && Number.isFinite(c.budgetRemaining)
+      ? c.budgetRemaining
+      : undefined;
+  const budgetRemainingPercent =
+    typeof c.budgetRemainingPercent === 'number' && Number.isFinite(c.budgetRemainingPercent)
+      ? c.budgetRemainingPercent
+      : undefined;
   const cpmRate = c.cpmRate ?? 1.5;
   const maxPayoutPerClip = c.maxPayoutPerClip ?? 500;
   const opportunityScore =
@@ -3973,8 +4066,8 @@ export function buildRadarCampaignSummary(c: Campaign): import('./types').RadarC
     title: c.title,
     summary: c.summary,
     opportunityScore,
-    budgetRemaining,
-    budgetRemainingPercent,
+    ...(budgetRemaining !== undefined ? { budgetRemaining } : {}),
+    ...(budgetRemainingPercent !== undefined ? { budgetRemainingPercent } : {}),
     cpmRate,
     maxPayoutPerClip,
     viewsToBeatTop5,
@@ -4019,12 +4112,14 @@ export function computeEnhancedOpportunityScore(
   avgViewsPerDay: number;
   ageDays: number;
 } {
-  const budgetPct =
+  const explicitPct =
     typeof params.budgetRemainingPercent === 'number' && Number.isFinite(params.budgetRemainingPercent)
       ? Math.max(0, Math.min(100, params.budgetRemainingPercent))
-      : typeof params.budgetRemaining === 'number' && params.budgetRemaining > 0
-      ? 65
-      : 50;
+      : undefined;
+  const poolStatus = getCampaignPoolStatus({
+    budgetRemaining: params.budgetRemaining,
+    budgetRemainingPercent: explicitPct,
+  });
 
   let ageDays = 14;
   if (params.startDate) {
@@ -4045,7 +4140,7 @@ export function computeEnhancedOpportunityScore(
 
   const baseScore = calculateCampaignOpportunityScore({
     budgetRemaining: params.budgetRemaining,
-    budgetRemainingPercent: budgetPct,
+    budgetRemainingPercent: explicitPct,
     cpmRate: params.cpmRate,
     viewsToBeatTop5: params.viewsToBeatTop5,
     aiBanned: params.aiBanned,
@@ -4063,12 +4158,21 @@ export function computeEnhancedOpportunityScore(
       : 0;
 
   let score = Math.max(5, Math.min(100, Math.round(baseScore + freshnessBonus + velocityBonus)));
-  if (budgetPct < 15) {
+  if (explicitPct !== undefined && explicitPct < 15) {
+    score = Math.min(score, 44);
+  } else if (
+    explicitPct === undefined &&
+    typeof params.budgetRemaining === 'number' &&
+    params.budgetRemaining <= 50
+  ) {
     score = Math.min(score, 44);
   }
 
   const tier: 'High Opportunity' | 'Competitive' | 'Low Budget' =
-    budgetPct < 20 || (typeof params.budgetRemaining === 'number' && params.budgetRemaining > 0 && params.budgetRemaining < 300)
+    poolStatus.isLowPool ||
+    (typeof params.budgetRemaining === 'number' &&
+      params.budgetRemaining > 0 &&
+      params.budgetRemaining < 300)
       ? 'Low Budget'
       : score >= 70
       ? 'High Opportunity'
@@ -4867,39 +4971,192 @@ export function selectPrimaryRequiredBioUrl(
   return primaryWebsite || normalizedList[0];
 }
 
-export function checkPrimaryBioUrlCompliance(
-  channelDescription: string,
-  campaign: Pick<Campaign, 'rules'> | null | undefined
-): {
-  status: 'compliant' | 'missing' | 'not_required';
-  requiredUrls: string[];
-  missingUrls: string[];
-} {
-  if (!campaign) {
-    return { status: 'not_required', requiredUrls: [], missingUrls: [] };
-  }
-  const primaryUrl = selectPrimaryRequiredBioUrl(campaign.rules?.requiredBioUrls);
-  if (!primaryUrl) {
-    return { status: 'not_required', requiredUrls: [], missingUrls: [] };
+export type BioRequirementMode = 'url' | 'mention' | 'text' | 'none';
+
+export interface CampaignBioRequirement {
+  mode: BioRequirementMode;
+  bioUrl: string | null;
+  bioText: string | null;
+  bioMentions: string[];
+  badgeLabel: string;
+}
+
+const BIO_MENTION_CONTEXT_RX =
+  /\b(?:bio|profile)\b/i;
+
+const BIO_URL_PHRASE_RX =
+  /\b(bio\s+url|bio\s+link|link\s+in\s+bio|website\s+(?:link|url)\s+in\s+bio)\b/i;
+
+export function resolveCampaignBioRequirement(
+  campaign?: (Pick<Campaign, 'rules' | 'searchStrategy'> & { summary?: string }) | null
+): CampaignBioRequirement {
+  const rules = campaign?.rules;
+  if (!rules) {
+    return {
+      mode: 'none',
+      bioUrl: null,
+      bioText: null,
+      bioMentions: [],
+      badgeLabel: 'No Bio Requirement',
+    };
   }
 
-  const descLower = (channelDescription || '').toLowerCase();
-  const normalized = primaryUrl
-    .toLowerCase()
-    .replace(/^https?:\/\//, '')
-    .replace(/^www\./, '')
-    .replace(/\/+$/, '');
-  const domainOnly = normalized.split('/')[0];
-  const isLinkHub = LINK_HUB_HOSTS.has(domainOnly);
+  const primaryUrl =
+    rules.bioRule?.requiredBioUrl?.trim() ||
+    selectPrimaryRequiredBioUrl(rules.requiredBioUrls);
 
-  const matched =
-    descLower.includes(normalized) ||
-    (!isLinkHub && Boolean(domainOnly) && domainOnly.length >= 4 && descLower.includes(domainOnly));
+  const rawBioText = rules.bioRule?.requiredBioText?.trim() || null;
+
+  // Scan explicit bio rules / content rules / other requirements for bio @mention directives
+  const bioLinePool = [
+    rawBioText || '',
+    ...(rules.contentRules || []).map((r) => r.text || ''),
+    ...(rules.otherRequirements || []).map((r) => r.text || ''),
+    ...(rules.requiredPhrases || []).map((r) => r.text || ''),
+    campaign?.summary || '',
+  ].filter(Boolean);
+
+  const collectedBioHandles: string[] = [];
+  for (const line of bioLinePool) {
+    if (!BIO_MENTION_CONTEXT_RX.test(line)) continue;
+    const handleMatches = line.match(/@[A-Za-z0-9][A-Za-z0-9._-]{1,49}/g) || [];
+    for (const h of handleMatches) {
+      collectedBioHandles.push(h);
+    }
+  }
+  const bioMentions = sanitizeComplianceKitMentions(collectedBioHandles);
+
+  if (primaryUrl) {
+    return {
+      mode: 'url',
+      bioUrl: primaryUrl,
+      bioText: rawBioText,
+      bioMentions,
+      badgeLabel: 'Bio URL Required',
+    };
+  }
+
+  if (bioMentions.length > 0) {
+    return {
+      mode: 'mention',
+      bioUrl: null,
+      bioText: rawBioText,
+      bioMentions,
+      badgeLabel: 'Bio @mention Required',
+    };
+  }
+
+  if (rawBioText) {
+    return {
+      mode: 'text',
+      bioUrl: null,
+      bioText: rawBioText,
+      bioMentions: [],
+      badgeLabel: 'Bio Text Required',
+    };
+  }
+
+  const ruleTextCorpus = [
+    ...(rules.contentRules || []).map((r) => r.text || ''),
+    ...(rules.otherRequirements || []).map((r) => r.text || ''),
+    ...(rules.requiredPhrases || []).map((r) => r.text || ''),
+    campaign?.summary || '',
+  ].join('\n');
+
+  if (BIO_URL_PHRASE_RX.test(ruleTextCorpus)) {
+    return {
+      mode: 'url',
+      bioUrl: null,
+      bioText: null,
+      bioMentions: [],
+      badgeLabel: 'Bio URL Required',
+    };
+  }
 
   return {
-    status: matched ? 'compliant' : 'missing',
-    requiredUrls: [primaryUrl],
-    missingUrls: matched ? [] : [primaryUrl],
+    mode: 'none',
+    bioUrl: null,
+    bioText: null,
+    bioMentions: [],
+    badgeLabel: 'No Bio Requirement',
+  };
+}
+
+export function checkPrimaryBioUrlCompliance(
+  channelDescription: string,
+  campaign: (Pick<Campaign, 'rules' | 'searchStrategy'> & { summary?: string }) | null | undefined
+): {
+  status: 'compliant' | 'missing' | 'not_required';
+  mode: BioRequirementMode;
+  requiredUrls: string[];
+  missingUrls: string[];
+  requiredMentions: string[];
+  missingMentions: string[];
+  requiredText?: string | null;
+} {
+  const bioReq = resolveCampaignBioRequirement(campaign);
+  const desc = channelDescription || '';
+  const descLower = desc.toLowerCase();
+
+  if (bioReq.mode === 'url' && bioReq.bioUrl) {
+    const normalized = bioReq.bioUrl
+      .toLowerCase()
+      .replace(/^https?:\/\//, '')
+      .replace(/^www\./, '')
+      .replace(/\/+$/, '');
+    const domainOnly = normalized.split('/')[0];
+    const isLinkHub = LINK_HUB_HOSTS.has(domainOnly);
+
+    const matched =
+      descLower.includes(normalized) ||
+      (!isLinkHub && Boolean(domainOnly) && domainOnly.length >= 4 && descLower.includes(domainOnly));
+
+    return {
+      status: matched ? 'compliant' : 'missing',
+      mode: 'url',
+      requiredUrls: [bioReq.bioUrl],
+      missingUrls: matched ? [] : [bioReq.bioUrl],
+      requiredMentions: [],
+      missingMentions: [],
+    };
+  }
+
+  if (bioReq.mode === 'mention' && bioReq.bioMentions.length > 0) {
+    const missingMentions = bioReq.bioMentions.filter((mention) => {
+      const escaped = mention.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const rx = new RegExp(`(^|[^A-Za-z0-9_])${escaped}(?=$|[^A-Za-z0-9_])`, 'i');
+      return !rx.test(desc);
+    });
+    return {
+      status: missingMentions.length === 0 ? 'compliant' : 'missing',
+      mode: 'mention',
+      requiredUrls: [],
+      missingUrls: [],
+      requiredMentions: bioReq.bioMentions,
+      missingMentions,
+    };
+  }
+
+  if (bioReq.mode === 'text' && bioReq.bioText) {
+    const matched = descLower.includes(bioReq.bioText.toLowerCase());
+    return {
+      status: matched ? 'compliant' : 'missing',
+      mode: 'text',
+      requiredUrls: [],
+      missingUrls: [],
+      requiredMentions: [],
+      missingMentions: [],
+      requiredText: bioReq.bioText,
+    };
+  }
+
+  return {
+    status: 'not_required',
+    mode: bioReq.mode,
+    requiredUrls: [],
+    missingUrls: [],
+    requiredMentions: [],
+    missingMentions: [],
   };
 }
 
@@ -4932,8 +5189,28 @@ export interface RejectionShieldPlatformSpec {
 }
 
 export function getRejectionShieldPlatformSpec(
-  platform: ShieldPlatform
+  platform: ShieldPlatform,
+  bioMode: BioRequirementMode = 'url'
 ): RejectionShieldPlatformSpec {
+  const buildBioSummary = (plat: ShieldPlatform): string => {
+    if (bioMode === 'none') {
+      return `No profile bio link or bio @mention is required by this brief — focus on ${plat} caption tags, required mentions, and edit compliance.`;
+    }
+    if (bioMode === 'mention') {
+      return `Add the required @mention directly in your ${plat} profile bio before submitting this clip.`;
+    }
+    if (bioMode === 'text') {
+      return `Ensure your ${plat} profile bio contains the exact required bio copy before submitting.`;
+    }
+    if (plat === 'YouTube Shorts') {
+      return 'Clickable links in Shorts descriptions/comments are disabled by YouTube — add required bio URL to your YouTube Channel About / Description bio.';
+    }
+    if (plat === 'Instagram Reels') {
+      return 'Links inside Reels captions are not clickable — add the required bio URL in your Instagram Profile Website link field.';
+    }
+    return 'Add the required bio URL directly in your TikTok Profile Bio Link field (verify link visibility before posting).';
+  };
+
   switch (platform) {
     case 'YouTube Shorts':
       return {
@@ -4941,8 +5218,7 @@ export function getRejectionShieldPlatformSpec(
         captionCharLimit: 5000,
         titleCharLimit: 100,
         recommendedTag: '#shorts',
-        bioRuleSummary:
-          'Clickable links in Shorts descriptions/comments are disabled by YouTube — add required bio URL to your YouTube Channel About / Description bio.',
+        bioRuleSummary: buildBioSummary('YouTube Shorts'),
         captionRuleSummary:
           'Shorts Title max 100 chars (Description max 5,000). Include #shorts plus all mandatory campaign tags and @mentions.',
       };
@@ -4951,8 +5227,7 @@ export function getRejectionShieldPlatformSpec(
         platform: 'Instagram Reels',
         captionCharLimit: 2200,
         recommendedTag: '#reels',
-        bioRuleSummary:
-          'Links inside Reels captions are not clickable — add the required bio URL in your Instagram Profile Website link field.',
+        bioRuleSummary: buildBioSummary('Instagram Reels'),
         captionRuleSummary:
           'Reels Caption max 2,200 chars. Include #reels plus all mandatory campaign tags, required phrases, and @mentions.',
       };
@@ -4961,8 +5236,7 @@ export function getRejectionShieldPlatformSpec(
       return {
         platform: 'TikTok',
         captionCharLimit: 2200,
-        bioRuleSummary:
-          'Add the required bio URL directly in your TikTok Profile Bio Link field (verify link visibility before posting).',
+        bioRuleSummary: buildBioSummary('TikTok'),
         captionRuleSummary:
           'TikTok Caption max 2,200 chars. Keep mandatory #hashtags, required phrases, and @mentions visible without truncation.',
       };
@@ -4996,6 +5270,37 @@ export function formatSeasonCountdown(resetIso: string, nowMs = Date.now()): str
   const hours = Math.floor((totalMinutes % (60 * 24)) / 60);
   const minutes = totalMinutes % 60;
   return `${days}d ${hours}h ${minutes}m`;
+}
+
+export function resolveStudioReferralCode(
+  referralCode?: string | null,
+  handleOrName?: string | null
+): string {
+  const rawCode = String(referralCode || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '');
+  if (rawCode.length >= 3) {
+    return rawCode.slice(0, 24);
+  }
+  const fallbackBase = String(handleOrName || '')
+    .trim()
+    .replace(/^@+/, '')
+    .replace(/[^a-zA-Z0-9_-]/g, '')
+    .toUpperCase();
+  return fallbackBase.slice(0, 12) || 'CLIP-PROMO';
+}
+
+export function buildStudioReferralUrl(
+  referralCode?: string | null,
+  handleOrName?: string | null
+): { code: string; url: string; displayUrl: string } {
+  const code = resolveStudioReferralCode(referralCode, handleOrName);
+  return {
+    code,
+    url: `https://clipfy.app/?ref=${code}`,
+    displayUrl: `clipfy.app/?ref=${code}`,
+  };
 }
 
 export function maskLeaderboardHandle(rawNameOrEmail?: string | null): string {

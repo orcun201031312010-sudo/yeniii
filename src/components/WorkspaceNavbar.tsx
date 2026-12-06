@@ -15,8 +15,6 @@ import {
   Settings,
   Shield,
   Trophy,
-  Volume2,
-  VolumeX,
   Zap,
 } from 'lucide-react';
 import type {
@@ -24,18 +22,19 @@ import type {
   GlobalAnnouncement,
   PublicMaintenanceStatus,
   PublicUser,
+  PublishedClip,
   UserNotification,
 } from '../../shared/types';
 import { ClipfyLogo } from './BrandMark';
 import { CreditsPopover } from './CreditsPopover';
 import { StudioInboxPanel } from './StudioInboxPanel';
 import type { SidebarTabId } from './WorkspaceSidebar';
-import { isStudioSoundEnabled, toggleStudioSound } from '../utils/studioSound';
 
 interface WorkspaceNavbarProps {
   user: PublicUser;
   onUserUpdated?: (user: PublicUser) => void;
   campaigns: Campaign[];
+  clips?: PublishedClip[];
   activeCampaign: Campaign | null;
   planStatusLabel: string;
   cookieReady: boolean;
@@ -85,6 +84,7 @@ export function WorkspaceNavbar({
   user,
   onUserUpdated,
   campaigns,
+  clips = [],
   activeCampaign,
   planStatusLabel,
   cookieReady,
@@ -113,7 +113,6 @@ export function WorkspaceNavbar({
   const [campaignMenuOpen, setCampaignMenuOpen] = useState(false);
   const [notifPopoverOpen, setNotifPopoverOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
-  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => isStudioSoundEnabled());
   const navRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -329,26 +328,6 @@ export function WorkspaceNavbar({
 
           {/* Borderless Ghost Icon Buttons with clean hover tooltips */}
           <div className="flex items-center gap-0.5">
-            {/* Studio Sound FX Toggle */}
-            <div className="relative group hidden sm:block">
-              <button
-                type="button"
-                onClick={() => setSoundEnabled(toggleStudioSound())}
-                aria-label={soundEnabled ? 'Mute Studio Sound FX' : 'Enable Studio Sound FX'}
-                aria-pressed={soundEnabled}
-                className="w-8 h-8 rounded-lg inline-flex items-center justify-center text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06] transition-colors cursor-pointer"
-              >
-                {soundEnabled ? (
-                  <Volume2 className="w-4 h-4 text-emerald-400" strokeWidth={1.75} />
-                ) : (
-                  <VolumeX className="w-4 h-4 text-zinc-500" strokeWidth={1.75} />
-                )}
-              </button>
-              <span className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute left-1/2 -translate-x-1/2 top-full mt-1.5 px-2 py-1 rounded-md bg-[#18181B] border border-zinc-800 text-[11px] font-medium text-zinc-200 whitespace-nowrap shadow-xl z-50">
-                {soundEnabled ? 'Studio Sound FX: On' : 'Studio Sound FX: Muted'}
-              </span>
-            </div>
-
             <div className="relative group hidden sm:block">
               <button
                 type="button"
@@ -421,6 +400,7 @@ export function WorkspaceNavbar({
                   <StudioInboxPanel
                     user={user}
                     campaigns={campaigns}
+                    clips={clips}
                     notifications={notifications}
                     unreadNotifCount={unreadNotifCount}
                     announcement={announcement}
@@ -668,20 +648,6 @@ export function WorkspaceNavbar({
           <Zap className="w-3 h-3 text-amber-400" strokeWidth={2} />
           <span>{Math.max(1, user.streakDays ?? 1).toLocaleString('en-US')}d Streak</span>
         </span>
-
-        <button
-          type="button"
-          onClick={() => setSoundEnabled(toggleStudioSound())}
-          aria-pressed={soundEnabled}
-          className="h-7 px-2.5 rounded-md bg-white/[0.03] border border-white/[0.08] text-[11px] font-medium text-zinc-300 inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          {soundEnabled ? (
-            <Volume2 className="w-3 h-3 text-emerald-400" strokeWidth={1.75} />
-          ) : (
-            <VolumeX className="w-3 h-3 text-zinc-500" strokeWidth={1.75} />
-          )}
-          <span>{soundEnabled ? 'Sound On' : 'Muted'}</span>
-        </button>
 
         <button
           type="button"

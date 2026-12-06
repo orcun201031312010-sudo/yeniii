@@ -71,7 +71,7 @@
 .tilt-spotlight-card {
   position: relative;
   transform-style: preserve-3d;
-  transform: perspective(900px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
+  transform: perspective(1000px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
   transition:
     transform 240ms cubic-bezier(0.16, 1, 0.3, 1),
     border-color 180ms ease,
@@ -904,12 +904,229 @@ input[type="range"].clipfy-slider::-moz-range-thumb {
   animation: tab-enter-in 300ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+@keyframes studio-scanner-laser-y {
+  0% {
+    top: -12%;
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.95;
+  }
+  85% {
+    opacity: 0.95;
+  }
+  100% {
+    top: 105%;
+    opacity: 0;
+  }
+}
+
+.animate-scanner-laser-y {
+  animation: studio-scanner-laser-y 2.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@keyframes marquee-scroll-reverse {
+  0% {
+    transform: translateX(-50%);
+  }
+  100% {
+    transform: translateX(0%);
+  }
+}
+
+.animate-marquee-slow {
+  animation: marquee-scroll 46s linear infinite;
+}
+
+.animate-marquee-reverse {
+  animation: marquee-scroll-reverse 52s linear infinite;
+}
+
+@keyframes studio-retention-pulse {
+  0%, 100% {
+    transform: scaleY(0.9);
+    opacity: 0.84;
+  }
+  50% {
+    transform: scaleY(1.06);
+    opacity: 1;
+  }
+}
+
+.animate-retention-pulse {
+  transform-origin: bottom center;
+  animation: studio-retention-pulse 2.2s ease-in-out infinite;
+}
+
+@keyframes studio-signal-travel {
+  0% {
+    stroke-dashoffset: 320;
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 0.35;
+  }
+}
+
+.animate-signal-travel {
+  stroke-dasharray: 48 160;
+  animation: studio-signal-travel 2.6s linear infinite;
+}
+
+@keyframes hero-mesh-drift {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.78;
+  }
+  50% {
+    transform: translate3d(0, 12px, 0) scale(1.04);
+    opacity: 1;
+  }
+}
+
+.animate-hero-mesh {
+  animation: hero-mesh-drift 9s ease-in-out infinite;
+}
+
+/* Studio Workspace Kinetic Animations */
+@keyframes studio-action-shimmer-sweep {
+  0%, 52% {
+    transform: translateX(-140%) skewX(-18deg);
+    opacity: 0;
+  }
+  65% {
+    opacity: 1;
+  }
+  90%, 100% {
+    transform: translateX(360%) skewX(-18deg);
+    opacity: 0;
+  }
+}
+
+.studio-action-shimmer {
+  position: relative;
+  overflow: hidden;
+}
+
+.studio-action-shimmer::after {
+  content: '';
+  position: absolute;
+  top: -30%;
+  bottom: -30%;
+  left: -45%;
+  width: 38%;
+  background: linear-gradient(
+    105deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.22) 50%,
+    transparent 100%
+  );
+  transform: translateX(-140%) skewX(-18deg);
+  animation: studio-action-shimmer-sweep 4.2s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  pointer-events: none;
+}
+
+@keyframes studio-compliance-scanline {
+  0% {
+    top: -6%;
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.9;
+  }
+  88% {
+    opacity: 0.9;
+  }
+  100% {
+    top: 102%;
+    opacity: 0;
+  }
+}
+
+.studio-scanline-sweep {
+  animation: studio-compliance-scanline 3.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@keyframes studio-wave-eq {
+  0%, 100% {
+    transform: scaleY(0.58);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.studio-wave-bar {
+  transform-origin: bottom center;
+  animation: studio-wave-eq 1.9s ease-in-out infinite;
+}
+
+@keyframes studio-stagger-in {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-stagger-enter {
+  animation: studio-stagger-in 380ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-delay: calc(var(--stagger-idx, 0) * 55ms);
+}
+
+/* Cursor-reactive Metallic / Holographic Glare for Flex Card */
+.flex-holo-glare {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background:
+    radial-gradient(
+      340px circle at var(--mx, 50%) var(--my, 50%),
+      rgba(255, 255, 255, 0.22),
+      rgba(52, 211, 153, 0.14) 36%,
+      rgba(34, 211, 238, 0.08) 60%,
+      transparent 78%
+    );
+  mix-blend-mode: screen;
+  opacity: calc(var(--spot-opacity, 0) * 0.95);
+  transition: opacity 220ms ease;
+}
+
+.flex-holo-prism {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(
+    118deg,
+    transparent 20%,
+    rgba(16, 185, 129, 0.14) 42%,
+    rgba(255, 255, 255, 0.16) 50%,
+    rgba(34, 211, 238, 0.12) 58%,
+    transparent 78%
+  );
+  background-size: 200% 200%;
+  background-position: var(--mx, 50%) var(--my, 50%);
+  opacity: calc(var(--spot-opacity, 0) * 0.85);
+  transition: opacity 220ms ease;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-studio-enter,
   .animate-studio-modal,
   .animate-in.fade-in.slide-in-from-bottom-2,
   .animate-shake,
   .animate-marquee,
+  .animate-marquee-slow,
+  .animate-marquee-reverse,
   .animate-confetti-piece,
   .animate-progress-bar,
   .animate-progress-5500,
@@ -925,6 +1142,14 @@ input[type="range"].clipfy-slider::-moz-range-thumb {
   .animate-gold-shimmer,
   .animate-ecosystem-dash,
   .animate-pulse-slide-down,
+  .animate-scanner-laser-y,
+  .animate-retention-pulse,
+  .animate-signal-travel,
+  .animate-hero-mesh,
+  .studio-action-shimmer::after,
+  .studio-scanline-sweep,
+  .studio-wave-bar,
+  .animate-stagger-enter,
   .pricing-pro-beam::before,
   .slice-mascot-float,
   .slice-eye-blink,

@@ -49,12 +49,13 @@ import {
   dedupeNormalizedHandles,
   findSourceFootageAssets,
   getAllowedUiPlatforms,
+  getCampaignPoolStatus,
   inferRecurringHashtagsFromClips,
   isStandaloneSourceLabelNoise,
   normalizeAllowedPlatforms,
+  resolveCampaignBioRequirement,
   sanitizeComplianceKitHashtags,
   sanitizeComplianceKitMentions,
-  selectPrimaryRequiredBioUrl,
   stripTrailingSourceLabel,
 } from '../../shared/engine';
 import { api } from '../lib/api';
@@ -154,6 +155,9 @@ export function CampaignRulesPanel({
   const [kitPlatform, setKitPlatform] = useState<KitPlatform>(
     () => allowedUiPlatforms[0] || 'TikTok'
   );
+  const kitTabListRef = useRef<HTMLDivElement>(null);
+  const kitPillRef = useRef<HTMLSpanElement>(null);
+  const kitTabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const [checklistState, setChecklistState] = useState<Record<string, boolean>>({});
   const [checklistCompleteBurst, setChecklistCompleteBurst] = useState(false);
   const prevAllCheckedRef = useRef(false);
@@ -163,6 +167,15 @@ export function CampaignRulesPanel({
       setKitPlatform(allowedUiPlatforms[0] || 'TikTok');
     }
   }, [campaign.id, allowedUiPlatforms, kitPlatform]);
+
+  useEffect(() => {
+    const activeBtn = kitTabRefs.current[kitPlatform];
+    const pill = kitPillRef.current;
+    if (!activeBtn || !pill) return;
+    pill.style.setProperty('--pill-x', `${activeBtn.offsetLeft}px`);
+    pill.style.setProperty('--pill-w', `${activeBtn.offsetWidth}px`);
+    pill.style.opacity = '1';
+  }, [kitPlatform, allowedUiPlatforms]);
 
   // Raw Folder Inspector state
   const [folderUrlInput, setFolderUrlInput] = useState('');
@@ -229,8 +242,8 @@ export function CampaignRulesPanel({
   );
   const allHandles = sanitizeComplianceKitMentions(
     dedupeNormalizedHandles([
-      ...(campaign.searchStrategy?.complianceKitMentions || []),
       ...(rules.requiredHandles || []),
+      ...(campaign.searchStrategy?.complianceKitMentions || []),
       ...accountMaterials
         .map((m) => {
           const match = m.url.match(/@[A-Za-z0-9._-]+/);
@@ -248,10 +261,15 @@ export function CampaignRulesPanel({
     typeof campaign.budgetRemaining === 'number' &&
     Number.isFinite(campaign.budgetRemaining) &&
     campaign.budgetRemaining > 0;
-  const hasBudgetPercent =
-    typeof campaign.budgetRemainingPercent === 'number' &&
-    Number.isFinite(campaign.budgetRemainingPercent) &&
-    campaign.budgetRemainingPercent > 0;
+  const poolStatus = useMemo(
+    () =>
+      getCampaignPoolStatus({
+        budgetRemaining: campaign.budgetRemaining,
+        budgetRemainingPercent: campaign.budgetRemainingPercent,
+        totalBudget: campaign.totalBudget,
+      }),
+    [campaign.budgetRemaining, campaign.budgetRemainingPercent, campaign.totalBudget]
+  );
   const hasMaxPayout =
     typeof campaign.maxPayoutPerClip === 'number' &&
     Number.isFinite(campaign.maxPayoutPerClip) &&
@@ -314,12 +332,7 @@ export function CampaignRulesPanel({
       combinedRuleCorpus
     );
 
-  const isBioUrlRequired =
-    (rules.requiredBioUrls && rules.requiredBioUrls.length > 0) ||
-    Boolean(rules.bioRule?.requiredBioUrl) ||
-    /\b(bio\s+url|bio\s+link|link\s+in\s+bio|profile\s+link)\b/i.test(
-      combinedRuleCorpus
-    );
+  const bioReq = useMemo(() => resolveCampaignBioRequirement(campaign), [campaign]);
 
   const hasRawFolderLinked =
     (campaign.materials || []).some((m) => isInspectableFolderUrl(m.url)) ||
@@ -349,18 +362,19 @@ export function CampaignRulesPanel({
 
   const readyToPostKit = useMemo(() => {
     const base = buildReadyToPostCaption(campaign, kitPlatform);
+    const hasExactToken = (text: string, token: string) => {
+      const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      return new RegExp(`(^|[^A-Za-z0-9_.])${escaped}(?=$|[^A-Za-z0-9_.])`, 'i').test(text);
+    };
     const trimmedOverride = (customCaptionOverride || '').trim();
-    if (!trimmedOverride) return base;
-    const missingHandles = allHandles.filter(
-      (h) => !trimmedOverride.toLowerCase().includes(h.toLowerCase())
-    );
-    const missingTags = effectiveHashtags.filter(
-      (t) => !trimmedOverride.toLowerCase().includes(t.toLowerCase())
-    );
+    const sourceText = trimmedOverride || base.caption;
+    const missingHandles = allHandles.filter((h) => !hasExactToken(sourceText, h));
+    const missingTags = effectiveHashtags.filter((t) => !hasExactToken(sourceText, t));
     const tail = [...missingHandles, ...missingTags].join(' ').trim();
+    if (!trimmedOverride && !tail) return base;
     return {
       ...base,
-      caption: tail ? `${trimmedOverride}\n${tail}` : trimmedOverride,
+      caption: tail ? `${sourceText}\n${tail}`.trim() : sourceText,
     };
   }, [campaign, kitPlatform, customCaptionOverride, allHandles, effectiveHashtags]);
 
@@ -378,16 +392,24 @@ export function CampaignRulesPanel({
         label: 'Include required exact caption phrase(s)',
       });
     }
-    if (rules.bioRule?.requiredBioText) {
+    if (bioReq.mode === 'text' && bioReq.bioText) {
       items.push({
         id: 'bio_text',
-        label: `Set profile bio text: "${rules.bioRule.requiredBioText}"`,
+        label: `Set profile bio text: "${bioReq.bioText}"`,
       });
     }
-    if (rules.requiredBioUrls.length > 0 || rules.bioRule?.requiredBioUrl) {
+    if (bioReq.mode === 'mention' && bioReq.bioMentions.length > 0) {
+      items.push({
+        id: 'bio_mention',
+        label: `Add ${bioReq.bioMentions.join(' ')} to your profile bio`,
+      });
+    }
+    if (bioReq.mode === 'url') {
       items.push({
         id: 'biolink',
-        label: `Set profile bio link (${rules.bioRule?.requiredBioUrl || rules.requiredBioUrls[0].url})`,
+        label: bioReq.bioUrl
+          ? `Set profile bio link (${bioReq.bioUrl})`
+          : 'Set required profile bio link',
       });
     }
     if (rules.pinnedCommentRule) {
@@ -419,7 +441,7 @@ export function CampaignRulesPanel({
       label: 'Verify clip pacing, watermark-free export, and audio levels',
     });
     return items;
-  }, [rules, allHandles, effectiveHashtags]);
+  }, [rules, bioReq, allHandles, effectiveHashtags]);
 
   const completedChecklistCount = checklistItems.filter(
     (item) => checklistState[item.id]
@@ -465,8 +487,12 @@ export function CampaignRulesPanel({
         ? effectiveHashtags.join(' ')
         : 'None';
     const bioLinksText =
-      rules.requiredBioUrls.length > 0
-        ? rules.requiredBioUrls.map((b) => b.url).join(', ')
+      bioReq.mode === 'url'
+        ? bioReq.bioUrl || 'Bio URL Required'
+        : bioReq.mode === 'mention'
+        ? `Profile bio @mention: ${bioReq.bioMentions.join(' ')}`
+        : bioReq.mode === 'text'
+        ? `Profile bio text: "${bioReq.bioText || ''}"`
         : 'None required';
 
     const dealbreakers: string[] = [
@@ -483,7 +509,7 @@ export function CampaignRulesPanel({
       `Cutoff Date: ${cutoffText}`,
       `Mandatory @mentions: ${mentionsText}`,
       `Mandatory #hashtags: ${hashtagsText}`,
-      `Bio Link: ${bioLinksText}`,
+      `Bio Requirement: ${bioLinksText}`,
       'Dealbreakers:',
       ...dealbreakers.map((d) => `- ${d}`),
     ].join('\n');
@@ -536,15 +562,20 @@ export function CampaignRulesPanel({
 
   async function handleCopyDiscordRulesSummary() {
     const liveUrl = shareUrl || (await ensurePublicBriefUrl());
-    const primaryBioUrl =
-      selectPrimaryRequiredBioUrl(rules.requiredBioUrls) ||
-      rules.requiredBioUrls?.[0]?.url ||
-      null;
+    const bioSummaryLabel =
+      bioReq.mode === 'url'
+        ? bioReq.bioUrl || 'Bio URL Required'
+        : bioReq.mode === 'mention'
+        ? `Profile bio @mention: ${bioReq.bioMentions.join(' ')}`
+        : bioReq.mode === 'text'
+        ? `Profile bio text: "${bioReq.bioText || ''}"`
+        : 'None required';
     const markdown = buildDiscordRulesSummary({
       title: campaign.title,
       cpmRate: campaign.cpmRate,
       cutoffDate: campaign.startDate || null,
-      requiredBioUrl: primaryBioUrl,
+      requiredBioUrl: bioReq.bioUrl,
+      requiredBioLabel: bioSummaryLabel,
       requiredMentions: allHandles,
       mandatoryHashtags: effectiveHashtags,
       publicBriefUrl: liveUrl,
@@ -592,12 +623,6 @@ export function CampaignRulesPanel({
       : opportunity.tier === 'Low Budget'
       ? 'bg-amber-400'
       : 'bg-indigo-400';
-
-  const budgetBarPercent = hasBudgetPercent
-    ? Math.max(4, Math.min(100, Math.round(campaign.budgetRemainingPercent!)))
-    : hasBudget
-    ? 65
-    : 0;
 
   const budgetBurnMetrics = useMemo(() => {
     const topList = topOrAllVideos.slice(0, 5);
@@ -685,44 +710,451 @@ export function CampaignRulesPanel({
       aria-labelledby="campaign-rules-heading"
       className="relative overflow-hidden rounded-xl studio-card p-5 sm:p-6 space-y-6"
     >
-      {/* Ambient 3D Perspective Grid Backdrop */}
+      {/* Ambient 3D Perspective Grid & Emerald/Cyan Studio Glow Backdrop */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 h-[340px] overflow-hidden"
+        className="pointer-events-none absolute inset-x-0 top-0 h-[360px] overflow-hidden"
       >
-        <div className="absolute inset-0 bg-[radial-gradient(ellipse_65%_55%_at_50%_-5%,rgba(16,185,129,0.14),transparent_72%)]" />
-        <div className="studio-perspective-grid absolute -inset-x-[12%] -top-10 h-[300px] opacity-75" />
+        <div className="animate-hero-mesh absolute inset-0 bg-[radial-gradient(ellipse_60%_50%_at_32%_-5%,rgba(16,185,129,0.18),transparent_70%),radial-gradient(ellipse_55%_45%_at_72%_0%,rgba(34,211,238,0.11),transparent_72%)]" />
+        <div className="studio-perspective-grid absolute -inset-x-[12%] -top-10 h-[310px] opacity-80" />
         <div className="absolute inset-0 bg-gradient-to-b from-transparent via-[#111113]/45 to-[#111113]" />
       </div>
 
-      {/* Header: Title, URL, Opportunity Radar, Start Date Cutoff + Payout Strip */}
-      <div className="relative z-10 space-y-5 pb-5 border-b border-zinc-800/80">
-        <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
-          <div className="space-y-2 min-w-0">
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="inline-flex items-center gap-1.5 font-medium text-indigo-400">
-                <FileText className="w-3.5 h-3.5" strokeWidth={1.75} />
-                <span>Campaign Brief &amp; Payouts</span>
-              </span>
-              {campaign.servedFromCache && (
-                <span className="text-[11px] text-zinc-500">
-                  &middot; Served from 6h shared cache
-                </span>
+      {/* Ultra-Clean Hero Title Bar (Title + Action Buttons Only) */}
+      <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-zinc-800/80">
+        <div className="flex items-center gap-3 min-w-0 flex-1">
+          <h2
+            id="campaign-rules-heading"
+            className="text-xl sm:text-2xl font-semibold text-zinc-50 tracking-tight break-words"
+          >
+            {campaign.title}
+          </h2>
+          {campaign.url && (
+            <a
+              href={campaign.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Open original Content Rewards page"
+              className="h-8 w-8 rounded-lg bg-[#18181B] border border-zinc-800 hover:border-zinc-600 text-zinc-400 hover:text-zinc-200 inline-flex items-center justify-center transition-colors shrink-0"
+            >
+              <ExternalLink className="w-4 h-4" strokeWidth={1.75} />
+            </a>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {onToggleWatch && (
+            <button
+              type="button"
+              disabled={watchingBusy}
+              onClick={onToggleWatch}
+              aria-pressed={isWatched}
+              title="Get notified when remaining budget drops below 25%"
+              className={`h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50 shrink-0 ${
+                isWatched
+                  ? 'bg-amber-500/10 border border-amber-500/25 text-amber-400 hover:bg-amber-500/15'
+                  : 'bg-[#18181B] border border-zinc-800 hover:border-zinc-700 text-zinc-200'
+              }`}
+            >
+              {isWatched ? (
+                <BellRing className="w-3.5 h-3.5" strokeWidth={1.75} />
+              ) : (
+                <Bell className="w-3.5 h-3.5 text-zinc-400" strokeWidth={1.75} />
               )}
-              {campaign.adminBudgetStatus && (
-                <span className="px-2 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/20 text-[11px] font-medium text-amber-400">
-                  {campaign.adminBudgetStatus}
-                </span>
+              <span>{isWatched ? 'Watching' : 'Watch Campaign'}</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            disabled={sharingBrief}
+            onClick={() => void handleShareBrief()}
+            aria-expanded={shareBarOpen || Boolean(shareUrl)}
+            title="Generate live read-only brief link and Discord rules summary"
+            className={`relative rounded-lg px-3 py-1.5 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors disabled:opacity-60 ${
+              copiedId === 'share-brief-url' || copiedId === 'share-discord-summary'
+                ? 'bg-emerald-500/15 border border-emerald-500/30 text-emerald-400'
+                : 'bg-[#18181B] border border-zinc-700 hover:border-zinc-500 text-zinc-200'
+            }`}
+          >
+            <CelebrationBurst
+              active={burstId === 'share-brief-url' || burstId === 'share-discord-summary'}
+            />
+            {sharingBrief ? (
+              <>
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-400" strokeWidth={1.75} />
+                <span>Creating Link...</span>
+              </>
+            ) : (
+              <>
+                <Share2 className="w-3.5 h-3.5 text-zinc-400" strokeWidth={1.75} />
+                <span>Share Brief</span>
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+
+      {(shareBarOpen || shareUrl) && (
+        <div className="rounded-xl bg-[#09090B] border border-emerald-500/30 px-4 py-3 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <Link2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" strokeWidth={1.75} />
+            <span className="text-zinc-400 shrink-0">Public Brief URL:</span>
+            <span className="font-code text-emerald-300 truncate">
+              {shareUrl || 'Generating shareable link...'}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={sharingBrief}
+              onClick={() => void handleCopyPublicBriefUrl()}
+              className="h-8 px-3 rounded-lg bg-[#18181B] border border-zinc-800 hover:border-zinc-600 text-[11px] font-medium text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-60 whitespace-nowrap"
+            >
+              {copiedId === 'share-brief-url' ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} />
+                  <span>Brief URL Copied</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5 text-zinc-400" strokeWidth={1.75} />
+                  <span>Copy Public Brief URL</span>
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              disabled={sharingBrief}
+              onClick={() => void handleCopyDiscordRulesSummary()}
+              className="h-8 px-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 hover:bg-emerald-500/20 text-[11px] font-medium text-emerald-300 inline-flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-60 whitespace-nowrap"
+            >
+              {copiedId === 'share-discord-summary' ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} />
+                  <span>Discord Rules Copied</span>
+                </>
+              ) : (
+                <>
+                  <FileText className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} />
+                  <span>Copy Discord Rules Summary</span>
+                </>
+              )}
+            </button>
+            {shareUrl && (
+              <a
+                href={shareUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="h-8 px-3 rounded-lg bg-[#18181B] border border-zinc-800 hover:border-zinc-600 text-[11px] font-medium text-zinc-300 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+              >
+                <span>Preview</span>
+                <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.75} />
+              </a>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Upgraded 3D-Tilt Graphical Cards Row */}
+      <div
+        aria-label="Campaign intelligence and readiness"
+        className="grid grid-cols-1 md:grid-cols-3 gap-4"
+      >
+        {/* Opportunity Score Card */}
+        <TiltSpotlightCard
+          aria-label="Opportunity and Budget Burn Radar"
+          tone={
+            opportunity.tier === 'High Opportunity'
+              ? 'emerald'
+              : opportunity.tier === 'Low Budget'
+              ? 'amber'
+              : 'indigo'
+          }
+          className="rounded-xl bg-[#09090B]/95 border border-zinc-800/80 p-4 space-y-3"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
+              <Gauge className="w-4 h-4 text-indigo-400" strokeWidth={1.75} />
+              <span>Opportunity Score</span>
+            </span>
+            <span
+              className={`px-2 py-0.5 rounded-md border text-[11px] font-medium whitespace-nowrap ${tierTone}`}
+            >
+              {opportunity.tier}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-4">
+            <RadialScoreRing
+              score={opportunity.score}
+              max={100}
+              size={64}
+              strokeWidth={5}
+              resetKey={campaign.id}
+              valueClassName="text-base font-semibold"
+            />
+            <div className="min-w-0 space-y-1">
+              <div className="text-xs font-medium text-zinc-200">
+                <AnimatedNumber
+                  value={opportunity.avgViewsPerDay}
+                  suffix=" views/day"
+                  className="text-zinc-100 font-semibold"
+                />
+              </div>
+              <div className="text-[11px] font-mono-num text-zinc-400">
+                Age {opportunity.ageDays}d &middot; Bar{' '}
+                <AnimatedNumber
+                  value={Number(
+                    campaign.viewsToBeatTop5 ??
+                      campaign.kpis?.viewsToBeat5th ??
+                      0
+                  )}
+                  compact
+                  className="text-zinc-300"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="w-full h-1.5 rounded-full bg-zinc-800 overflow-hidden">
+            <div
+              style={{ width: `${Math.max(8, opportunity.score)}%` }}
+              className={`h-full rounded-full transition-all duration-500 ${oppBarColor}`}
+            />
+          </div>
+        </TiltSpotlightCard>
+
+        {/* Channel Fit Score Card */}
+        <TiltSpotlightCard
+          aria-label="Personal Channel Fit Score"
+          tone={
+            channelFit
+              ? channelFit.score >= 80
+                ? 'emerald'
+                : channelFit.score >= 65
+                ? 'indigo'
+                : 'amber'
+              : 'neutral'
+          }
+          className="rounded-xl bg-[#09090B]/95 border border-zinc-800/80 p-4 space-y-3"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
+              <Fingerprint className="w-4 h-4 text-emerald-400" strokeWidth={1.75} />
+              <span>Channel Fit Score</span>
+            </span>
+            {channelFit ? (
+              <span
+                className={`px-2 py-0.5 rounded-md border text-[11px] font-medium whitespace-nowrap ${
+                  channelFit.tier === 'High Fit'
+                    ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-400'
+                    : channelFit.tier === 'Solid Fit'
+                    ? 'bg-indigo-500/10 border-indigo-500/25 text-indigo-300'
+                    : 'bg-amber-500/10 border-amber-500/25 text-amber-400'
+                }`}
+              >
+                {channelFit.tier}
+              </span>
+            ) : (
+              <span className="px-2 py-0.5 rounded-md border border-zinc-800 bg-zinc-900 text-[10px] font-medium text-zinc-400">
+                Uncalibrated
+              </span>
+            )}
+          </div>
+
+          {channelFit ? (
+            <div className="space-y-2">
+              <div className="flex items-center gap-3">
+                <RadialScoreRing
+                  score={channelFit.score}
+                  max={100}
+                  size={52}
+                  strokeWidth={5}
+                  suffix="%"
+                  resetKey={campaign.id}
+                  valueClassName="text-sm font-semibold"
+                />
+                <p className="text-[11px] text-zinc-400 leading-snug line-clamp-2">
+                  {channelFit.reason}
+                </p>
+              </div>
+              <div className="w-full h-1.5 rounded-full bg-zinc-800 overflow-hidden">
+                <div
+                  style={{ width: `${channelFit.score}%` }}
+                  className={`h-full rounded-full transition-all duration-500 ${
+                    channelFit.score >= 80
+                      ? 'bg-emerald-400'
+                      : channelFit.score >= 65
+                      ? 'bg-indigo-400'
+                      : 'bg-amber-400'
+                  }`}
+                />
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-2 pt-0.5">
+              <p className="text-[11px] text-zinc-500 leading-snug">
+                Build your Clipper DNA from Connected Channels to score audience alignment.
+              </p>
+              {onOpenChannels && (
+                <button
+                  type="button"
+                  onClick={onOpenChannels}
+                  className="h-7 px-2.5 rounded-md bg-[#18181B] border border-zinc-700 hover:border-zinc-500 text-[11px] font-medium text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <Fingerprint className="w-3 h-3 text-emerald-400" strokeWidth={1.75} />
+                  <span>Build Clipper DNA</span>
+                </button>
               )}
             </div>
+          )}
+        </TiltSpotlightCard>
 
-            <div
-              aria-label="Allowed Platforms"
-              className="flex flex-wrap items-center gap-1.5 pt-0.5"
-            >
-              <span className="text-[11px] font-medium text-zinc-400 mr-0.5">
-                Allowed Platforms:
-              </span>
+        {/* Start Date Cutoff Card */}
+        <TiltSpotlightCard
+          tone="neutral"
+          className="rounded-xl bg-[#09090B]/95 border border-zinc-800/80 p-4 space-y-3"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
+              <Calendar className="w-4 h-4 text-zinc-400" strokeWidth={1.75} />
+              <span>Start Date Cutoff</span>
+            </span>
+            <span className="px-2 py-0.5 rounded-md border border-zinc-800 bg-zinc-900 text-[10px] font-medium text-zinc-400">
+              Validation Gate
+            </span>
+          </div>
+
+          <div className="space-y-1">
+            <div className="text-xl font-semibold font-mono-num text-zinc-100">
+              {campaign.startDate || 'Not detected'}
+            </div>
+            <p className="text-[11px] text-zinc-500">
+              {campaign.startDate
+                ? 'Clips published prior to this cutoff are disqualified.'
+                : 'No launch cutoff date found in brief.'}
+            </p>
+          </div>
+
+          <div className="w-full h-1.5 rounded-full bg-zinc-800 overflow-hidden flex">
+            <div className="h-full bg-emerald-400/80 w-[70%]" />
+            <div className="h-full bg-zinc-700 w-[30%]" />
+          </div>
+        </TiltSpotlightCard>
+      </div>
+
+      {/* Primary Payouts & Allowed Platforms Strip */}
+      <div
+        aria-label="Campaign payout and allowed platforms"
+        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"
+      >
+        <TiltSpotlightCard
+          tone="emerald"
+          className="rounded-lg bg-[#09090B]/95 border border-zinc-800/80 px-4 py-3.5"
+        >
+          <div className="h-full flex items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-2 text-xs font-medium text-zinc-400">
+                <DollarSign className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
+                <span>CPM Rate</span>
+              </div>
+              <div className="text-[11px] text-zinc-500">Per 1,000 views</div>
+            </div>
+            <span className="font-mono-num text-base font-semibold text-emerald-400">
+              {hasCpm ? (
+                <AnimatedNumber
+                  value={Number(campaign.cpmRate!)}
+                  prefix="$"
+                  suffix=" / 1K"
+                  minimumFractionDigits={2}
+                  maximumFractionDigits={2}
+                />
+              ) : (
+                'Not stated'
+              )}
+            </span>
+          </div>
+        </TiltSpotlightCard>
+
+        <TiltSpotlightCard
+          tone={
+            poolStatus.isLowPool ||
+            poolStatus.tone === 'amber' ||
+            poolStatus.tone === 'rose'
+              ? 'amber'
+              : 'emerald'
+          }
+          className="rounded-lg bg-[#09090B]/95 border border-zinc-800/80 px-4 py-3.5"
+        >
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-3">
+              <div className="space-y-0.5 min-w-0">
+                <div className="flex items-center gap-2 text-xs font-medium text-zinc-400">
+                  <Wallet className="w-4 h-4 text-zinc-400 shrink-0" strokeWidth={1.75} />
+                  <span>Remaining Budget</span>
+                </div>
+                <div className="font-mono-num text-base font-semibold text-zinc-100">
+                  {hasBudget ? (
+                    <AnimatedNumber
+                      value={Math.round(Number(campaign.budgetRemaining!))}
+                      prefix="$"
+                    />
+                  ) : (
+                    'Not stated'
+                  )}
+                </div>
+              </div>
+              {poolStatus.percent !== null ? (
+                <RadialScoreRing
+                  score={poolStatus.percent}
+                  max={100}
+                  size={46}
+                  strokeWidth={4}
+                  suffix="%"
+                  resetKey={campaign.id}
+                  valueClassName="text-[11px] font-semibold"
+                />
+              ) : null}
+            </div>
+          </div>
+        </TiltSpotlightCard>
+
+        <TiltSpotlightCard
+          tone="indigo"
+          className="rounded-lg bg-[#09090B]/95 border border-zinc-800/80 px-4 py-3.5"
+        >
+          <div className="h-full flex items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-2 text-xs font-medium text-zinc-400">
+                <Trophy className="w-4 h-4 text-indigo-400 shrink-0" strokeWidth={1.75} />
+                <span>Max Payout / Clip</span>
+              </div>
+              <div className="text-[11px] text-zinc-500">Single-clip cap</div>
+            </div>
+            <span className="font-mono-num text-base font-semibold text-zinc-100">
+              {hasMaxPayout ? (
+                <AnimatedNumber
+                  value={Math.round(Number(campaign.maxPayoutPerClip!))}
+                  prefix="$"
+                />
+              ) : (
+                'No cap'
+              )}
+            </span>
+          </div>
+        </TiltSpotlightCard>
+
+        <TiltSpotlightCard
+          tone="emerald"
+          className="rounded-lg bg-[#09090B]/95 border border-zinc-800/80 px-4 py-3.5 flex flex-col justify-between"
+        >
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 text-xs font-medium text-zinc-400">
+              <FileText className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
+              <span>Allowed Platforms</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
               {allowedUiPlatforms.map((plat) => (
                 <span
                   key={plat}
@@ -731,499 +1163,10 @@ export function CampaignRulesPanel({
                   {plat}
                 </span>
               ))}
-              {allowedUiPlatforms.length < KIT_PLATFORMS.length && (
-                <span className="text-[11px] text-zinc-500 ml-1">
-                  Platform-scoped scraping active
-                </span>
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-3">
-              <h2
-                id="campaign-rules-heading"
-                className="text-xl sm:text-2xl font-semibold text-zinc-50 tracking-tight break-words"
-              >
-                {campaign.title}
-              </h2>
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                {onToggleWatch && (
-                  <button
-                    type="button"
-                    disabled={watchingBusy}
-                    onClick={onToggleWatch}
-                    aria-pressed={isWatched}
-                    title="Get notified when remaining budget drops below 25%"
-                    className={`h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50 shrink-0 ${
-                      isWatched
-                        ? 'bg-amber-500/10 border border-amber-500/25 text-amber-400 hover:bg-amber-500/15'
-                        : 'bg-[#18181B] border border-zinc-800 hover:border-zinc-700 text-zinc-200'
-                    }`}
-                  >
-                    {isWatched ? (
-                      <BellRing className="w-3.5 h-3.5" strokeWidth={1.75} />
-                    ) : (
-                      <Bell className="w-3.5 h-3.5 text-zinc-400" strokeWidth={1.75} />
-                    )}
-                    <span>{isWatched ? 'Watching' : 'Watch Campaign'}</span>
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  disabled={sharingBrief}
-                  onClick={() => void handleShareBrief()}
-                  aria-expanded={shareBarOpen || Boolean(shareUrl)}
-                  title="Generate live read-only brief link and Discord rules summary"
-                  className={`relative rounded-lg px-3 py-1.5 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors disabled:opacity-60 ${
-                    copiedId === 'share-brief-url' || copiedId === 'share-discord-summary'
-                      ? 'bg-emerald-500/15 border border-emerald-500/30 text-emerald-400'
-                      : 'bg-[#18181B] border border-zinc-700 hover:border-zinc-500 text-zinc-200'
-                  }`}
-                >
-                  <CelebrationBurst
-                    active={burstId === 'share-brief-url' || burstId === 'share-discord-summary'}
-                  />
-                  {sharingBrief ? (
-                    <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-400" strokeWidth={1.75} />
-                      <span>Creating Link...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Share2 className="w-3.5 h-3.5 text-zinc-400" strokeWidth={1.75} />
-                      <span>Share Brief</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </div>
-
-            {campaign.summary && (
-              <p className="text-xs sm:text-sm text-zinc-400 max-w-3xl leading-relaxed">
-                {campaign.summary}
-              </p>
-            )}
-
-            {campaign.adminPinnedNote && (
-              <div className="rounded-lg bg-indigo-500/10 border border-indigo-500/20 px-3.5 py-2.5 text-xs text-zinc-200 flex items-start gap-2">
-                <BookmarkCheck className="w-4 h-4 text-indigo-400 shrink-0 mt-0.5" strokeWidth={1.75} />
-                <div>
-                  <span className="font-medium text-indigo-300">Moderator Tip: </span>
-                  {campaign.adminPinnedNote}
-                </div>
-              </div>
-            )}
-
-            {campaign.url && (
-              <a
-                href={campaign.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 text-xs font-code text-zinc-400 hover:text-zinc-200 transition-colors break-all"
-              >
-                <ExternalLink className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
-                <span>{campaign.url}</span>
-              </a>
-            )}
-          </div>
-
-          <div className="flex flex-col sm:flex-row lg:flex-col xl:flex-row gap-3 shrink-0">
-            {/* Opportunity Score Card */}
-            <TiltSpotlightCard
-              aria-label="Opportunity and Budget Burn Radar"
-              tone={
-                opportunity.tier === 'High Opportunity'
-                  ? 'emerald'
-                  : opportunity.tier === 'Low Budget'
-                  ? 'amber'
-                  : 'indigo'
-              }
-              className="rounded-lg bg-[#09090B]/95 border border-zinc-800/80 px-4 py-3.5 min-w-[255px]"
-            >
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-400">
-                    <Gauge className="w-3.5 h-3.5 text-indigo-400" strokeWidth={1.75} />
-                    <span>Opportunity Score</span>
-                  </span>
-                  <span
-                    className={`px-2 py-0.5 rounded-md border text-[11px] font-medium whitespace-nowrap ${tierTone}`}
-                  >
-                    {opportunity.tier}
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-3.5">
-                  <RadialScoreRing
-                    score={opportunity.score}
-                    max={100}
-                    size={58}
-                    strokeWidth={5}
-                    valueClassName="text-sm font-semibold"
-                  />
-                  <div className="min-w-0 space-y-1">
-                    <div className="text-xs font-medium text-zinc-200">
-                      <AnimatedNumber
-                        value={opportunity.avgViewsPerDay}
-                        suffix=" views/day"
-                        className="text-zinc-100 font-semibold"
-                      />
-                    </div>
-                    <div className="text-[11px] font-mono-num text-zinc-400">
-                      Age {opportunity.ageDays}d &middot; Bar{' '}
-                      <AnimatedNumber
-                        value={Number(
-                          campaign.viewsToBeatTop5 ??
-                            campaign.kpis?.viewsToBeat5th ??
-                            0
-                        )}
-                        compact
-                        className="text-zinc-300"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                <div className="w-full h-1 rounded-full bg-zinc-800 overflow-hidden">
-                  <div
-                    style={{ width: `${Math.max(8, opportunity.score)}%` }}
-                    className={`h-full rounded-full transition-all duration-500 ${oppBarColor}`}
-                  />
-                </div>
-              </div>
-            </TiltSpotlightCard>
-
-            {/* Channel Fit Score Card */}
-            <TiltSpotlightCard
-              aria-label="Personal Channel Fit Score"
-              tone={
-                channelFit
-                  ? channelFit.score >= 80
-                    ? 'emerald'
-                    : channelFit.score >= 65
-                    ? 'indigo'
-                    : 'amber'
-                  : 'neutral'
-              }
-              className="rounded-lg bg-[#09090B]/95 border border-zinc-800/80 px-4 py-3.5 min-w-[245px] max-w-[290px]"
-            >
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-400">
-                    <Fingerprint className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} />
-                    <span>Channel Fit Score</span>
-                  </span>
-                  {channelFit ? (
-                    <span
-                      className={`px-2 py-0.5 rounded-md border text-[11px] font-medium whitespace-nowrap ${
-                        channelFit.tier === 'High Fit'
-                          ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-400'
-                          : channelFit.tier === 'Solid Fit'
-                          ? 'bg-indigo-500/10 border-indigo-500/25 text-indigo-300'
-                          : 'bg-amber-500/10 border-amber-500/25 text-amber-400'
-                      }`}
-                    >
-                      {channelFit.tier}
-                    </span>
-                  ) : (
-                    <span className="px-2 py-0.5 rounded-md border border-zinc-800 bg-zinc-900 text-[10px] font-medium text-zinc-400">
-                      Uncalibrated
-                    </span>
-                  )}
-                </div>
-
-                {channelFit ? (
-                  <>
-                    <div className="flex items-center gap-3.5">
-                      <RadialScoreRing
-                        score={channelFit.score}
-                        max={100}
-                        size={58}
-                        strokeWidth={5}
-                        suffix="%"
-                        valueClassName="text-sm font-semibold"
-                      />
-                      <p className="text-[11px] text-zinc-400 leading-snug line-clamp-3">
-                        {channelFit.reason}
-                      </p>
-                    </div>
-                    <div className="w-full h-1 rounded-full bg-zinc-800 overflow-hidden">
-                      <div
-                        style={{ width: `${channelFit.score}%` }}
-                        className={`h-full rounded-full transition-all duration-500 ${
-                          channelFit.score >= 80
-                            ? 'bg-emerald-400'
-                            : channelFit.score >= 65
-                            ? 'bg-indigo-400'
-                            : 'bg-amber-400'
-                        }`}
-                      />
-                    </div>
-                  </>
-                ) : (
-                  <div className="space-y-2 pt-0.5">
-                    <p className="text-[11px] text-zinc-500 leading-snug">
-                      Build your Clipper DNA from Connected Channels to score how well this brief matches your audience.
-                    </p>
-                    {onOpenChannels && (
-                      <button
-                        type="button"
-                        onClick={onOpenChannels}
-                        className="h-7 px-2.5 rounded-md bg-[#18181B] border border-zinc-700 hover:border-zinc-500 text-[11px] font-medium text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-                      >
-                        <Fingerprint className="w-3 h-3 text-emerald-400" strokeWidth={1.75} />
-                        <span>Build Clipper DNA</span>
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
-            </TiltSpotlightCard>
-
-            {/* Start Date Cutoff Card */}
-            <TiltSpotlightCard
-              tone="neutral"
-              className="rounded-lg bg-[#09090B]/95 border border-zinc-800/80 px-4 py-3.5 min-w-[195px]"
-            >
-              <div className="space-y-1.5">
-                <div className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-400">
-                  <Calendar className="w-3.5 h-3.5 text-zinc-400" strokeWidth={1.75} />
-                  <span>Start Date Cutoff</span>
-                </div>
-                <div className="text-lg font-semibold font-mono-num text-zinc-100">
-                  {campaign.startDate || 'Not detected'}
-                </div>
-                <p className="text-[11px] text-zinc-500">
-                  {campaign.startDate
-                    ? 'Clips posted earlier are excluded.'
-                    : 'No launch date found on page.'}
-                </p>
-              </div>
-            </TiltSpotlightCard>
-          </div>
-        </div>
-
-        {(shareBarOpen || shareUrl) && (
-          <div className="rounded-xl bg-[#09090B] border border-emerald-500/30 px-4 py-3 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs">
-            <div className="flex items-center gap-2 min-w-0 flex-1">
-              <Link2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" strokeWidth={1.75} />
-              <span className="text-zinc-400 shrink-0">Public Brief URL:</span>
-              <span className="font-code text-emerald-300 truncate">
-                {shareUrl || 'Generating shareable link...'}
-              </span>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
-                disabled={sharingBrief}
-                onClick={() => void handleCopyPublicBriefUrl()}
-                className="h-8 px-3 rounded-lg bg-[#18181B] border border-zinc-800 hover:border-zinc-600 text-[11px] font-medium text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-60 whitespace-nowrap"
-              >
-                {copiedId === 'share-brief-url' ? (
-                  <>
-                    <Check className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} />
-                    <span>Brief URL Copied</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-3.5 h-3.5 text-zinc-400" strokeWidth={1.75} />
-                    <span>Copy Public Brief URL</span>
-                  </>
-                )}
-              </button>
-              <button
-                type="button"
-                disabled={sharingBrief}
-                onClick={() => void handleCopyDiscordRulesSummary()}
-                className="h-8 px-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 hover:bg-emerald-500/20 text-[11px] font-medium text-emerald-300 inline-flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-60 whitespace-nowrap"
-              >
-                {copiedId === 'share-discord-summary' ? (
-                  <>
-                    <Check className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} />
-                    <span>Discord Rules Copied</span>
-                  </>
-                ) : (
-                  <>
-                    <FileText className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} />
-                    <span>Copy Discord Rules Summary</span>
-                  </>
-                )}
-              </button>
-              {shareUrl && (
-                <a
-                  href={shareUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="h-8 px-3 rounded-lg bg-[#18181B] border border-zinc-800 hover:border-zinc-600 text-[11px] font-medium text-zinc-300 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
-                >
-                  <span>Preview</span>
-                  <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.75} />
-                </a>
-              )}
             </div>
           </div>
-        )}
-
-        {/* 3-Column Metric Row */}
-        <div
-          aria-label="Campaign payout and budget"
-          className="grid grid-cols-1 sm:grid-cols-3 gap-3"
-        >
-          <TiltSpotlightCard
-            tone="emerald"
-            className="rounded-lg bg-[#09090B]/95 border border-zinc-800/80 px-4 py-3.5"
-          >
-            <div className="h-full flex items-center justify-between gap-3">
-              <div className="space-y-0.5">
-                <div className="flex items-center gap-2 text-xs font-medium text-zinc-400">
-                  <DollarSign className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.75} />
-                  <span>CPM Rate</span>
-                </div>
-                <div className="text-[11px] text-zinc-500">Per 1,000 qualifying views</div>
-              </div>
-              <span className="font-mono-num text-base font-semibold text-emerald-400">
-                {hasCpm ? (
-                  <AnimatedNumber
-                    value={Number(campaign.cpmRate!)}
-                    prefix="$"
-                    suffix=" / 1K"
-                    minimumFractionDigits={2}
-                    maximumFractionDigits={2}
-                  />
-                ) : (
-                  'Not stated'
-                )}
-              </span>
-            </div>
-            {campaign.platformCpms && (campaign.platformCpms.tiktok !== undefined || campaign.platformCpms.instagram !== undefined || campaign.platformCpms.youtube !== undefined) && (
-              <div className="mt-2 pt-2 border-t border-zinc-800/60 flex items-center gap-2 text-[11px] font-mono text-zinc-400">
-                {campaign.platformCpms.tiktok !== undefined && (
-                  <span>TikTok ${campaign.platformCpms.tiktok.toFixed(2)}</span>
-                )}
-                {campaign.platformCpms.instagram !== undefined && (
-                  <span>IG ${campaign.platformCpms.instagram.toFixed(2)}</span>
-                )}
-                {campaign.platformCpms.youtube !== undefined && (
-                  <span>YT ${campaign.platformCpms.youtube.toFixed(2)}</span>
-                )}
-              </div>
-            )}
-          </TiltSpotlightCard>
-
-          <TiltSpotlightCard
-            tone={budgetBarPercent < 25 ? 'amber' : 'emerald'}
-            className="rounded-lg bg-[#09090B]/95 border border-zinc-800/80 px-4 py-3.5"
-          >
-            <div className="space-y-2">
-              <div className="flex items-center justify-between gap-3">
-                <div className="space-y-0.5 min-w-0">
-                  <div className="flex items-center gap-2 text-xs font-medium text-zinc-400">
-                    <Wallet className="w-4 h-4 text-zinc-400 shrink-0" strokeWidth={1.75} />
-                    <span>Remaining Budget</span>
-                  </div>
-                  <div className="font-mono-num text-base font-semibold text-zinc-100">
-                    {hasBudget ? (
-                      <AnimatedNumber
-                        value={Math.round(Number(campaign.budgetRemaining!))}
-                        prefix="$"
-                      />
-                    ) : (
-                      'Not stated'
-                    )}
-                  </div>
-                </div>
-                {(hasBudgetPercent || hasBudget) && (
-                  <RadialScoreRing
-                    score={
-                      hasBudgetPercent
-                        ? Math.round(Number(campaign.budgetRemainingPercent!))
-                        : budgetBarPercent
-                    }
-                    max={100}
-                    size={46}
-                    strokeWidth={4}
-                    suffix="%"
-                    valueClassName="text-[11px] font-semibold"
-                  />
-                )}
-              </div>
-              {(() => {
-                if (!hasBudget) return null;
-                const { burn } = budgetBurnMetrics;
-                const isUrgent =
-                  burn.estimatedHoursLeft !== null && burn.estimatedHoursLeft < 24;
-                const formattedRate =
-                  burn.dollarsPerHour >= 10
-                    ? Math.round(burn.dollarsPerHour).toLocaleString('en-US')
-                    : burn.dollarsPerHour.toFixed(1);
-                const hoursLabel =
-                  burn.estimatedHoursLeft === null
-                    ? null
-                    : burn.estimatedHoursLeft < 1
-                    ? '<1h left'
-                    : `~${Math.round(burn.estimatedHoursLeft).toLocaleString('en-US')}h left`;
-                return (
-                  <div className="flex flex-wrap items-center justify-between gap-1.5 pt-0.5 text-[11px] font-mono-num">
-                    <span
-                      className={`inline-flex items-center gap-1 ${
-                        isUrgent
-                          ? 'text-amber-400 font-medium'
-                          : burn.dollarsPerHour > 0
-                          ? 'text-zinc-300'
-                          : 'text-zinc-500'
-                      }`}
-                    >
-                      {isUrgent && (
-                        <Flame className="w-3 h-3 text-amber-400 shrink-0" strokeWidth={1.75} />
-                      )}
-                      <span>
-                        {burn.dollarsPerHour > 0
-                          ? `-$${formattedRate}/hr${hoursLabel ? ` · ${hoursLabel}` : ''}`
-                          : '$0/hr burn · Steady'}
-                      </span>
-                    </span>
-                    <span
-                      className={`text-[10px] ${
-                        isUrgent
-                          ? 'text-amber-400'
-                          : burn.source === 'live'
-                          ? 'text-emerald-400'
-                          : 'text-zinc-500'
-                      }`}
-                    >
-                      {burn.source === 'live' ? 'Live Burn' : 'Est. Burn'}
-                    </span>
-                  </div>
-                );
-              })()}
-            </div>
-          </TiltSpotlightCard>
-
-          <TiltSpotlightCard
-            tone="indigo"
-            className="rounded-lg bg-[#09090B]/95 border border-zinc-800/80 px-4 py-3.5"
-          >
-            <div className="h-full flex items-center justify-between gap-3">
-              <div className="space-y-0.5">
-                <div className="flex items-center gap-2 text-xs font-medium text-zinc-400">
-                  <Trophy className="w-4 h-4 text-indigo-400 shrink-0" strokeWidth={1.75} />
-                  <span>Max Payout / Clip</span>
-                </div>
-                <div className="text-[11px] text-zinc-500">Single-clip cap</div>
-              </div>
-              <span className="font-mono-num text-base font-semibold text-zinc-100">
-                {hasMaxPayout ? (
-                  <AnimatedNumber
-                    value={Math.round(Number(campaign.maxPayoutPerClip!))}
-                    prefix="$"
-                  />
-                ) : (
-                  'No cap'
-                )}
-              </span>
-            </div>
-          </TiltSpotlightCard>
-        </div>
+        </TiltSpotlightCard>
+      </div>
 
         {/* 7-Day Campaign Velocity & Budget Burn Chart */}
         <div
@@ -1273,6 +1216,7 @@ export function CampaignRulesPanel({
             valueFormat="compact"
             valueSuffix=" views"
             height={148}
+            showLiveEndpointPulse
             emptyLabel="Analyze clips to visualize 7-day campaign momentum."
           />
         </div>
@@ -1383,16 +1327,16 @@ export function CampaignRulesPanel({
               </div>
 
               <div className="bg-[#18181B] border border-zinc-800 rounded-md px-2.5 py-1.5 text-xs flex items-center justify-between gap-2">
-                <span className="text-zinc-400">Bio Link</span>
+                <span className="text-zinc-400">
+                  {bioReq.mode === 'mention' ? 'Profile Bio' : 'Bio Link'}
+                </span>
                 <span
                   className={`inline-flex items-center gap-1.5 font-medium whitespace-nowrap ${
-                    isBioUrlRequired ? 'text-indigo-300' : 'text-zinc-300'
+                    bioReq.mode !== 'none' ? 'text-indigo-300' : 'text-zinc-300'
                   }`}
                 >
                   <Link2 className="w-3 h-3 shrink-0" strokeWidth={1.75} />
-                  <span>
-                    {isBioUrlRequired ? 'Bio URL Required' : 'No Bio Link Needed'}
-                  </span>
+                  <span>{bioReq.badgeLabel}</span>
                 </span>
               </div>
 
@@ -1436,7 +1380,7 @@ export function CampaignRulesPanel({
               <button
                 type="button"
                 onClick={() => onGenerateViralHooks?.()}
-                className="w-full h-9 px-3.5 rounded-lg bg-zinc-100 text-zinc-950 hover:bg-white text-xs font-medium inline-flex items-center justify-center gap-2 shadow-sm cursor-pointer whitespace-nowrap transition-colors"
+                className="studio-action-shimmer w-full h-9 px-3.5 rounded-lg bg-zinc-100 text-zinc-950 hover:bg-white text-xs font-medium inline-flex items-center justify-center gap-2 shadow-sm cursor-pointer whitespace-nowrap transition-colors"
               >
                 <Wand2 className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
                 <span>Generate Viral Hooks</span>
@@ -1453,7 +1397,7 @@ export function CampaignRulesPanel({
                     ? `X-Ray #1 clip (${Number(topHighestViewedClip.views || 0).toLocaleString('en-US')} views)`
                     : 'No qualifying top clip available to X-Ray yet'
                 }
-                className="w-full h-9 px-3.5 rounded-lg bg-[#18181B] border border-zinc-700 hover:border-zinc-500 disabled:opacity-50 disabled:cursor-not-allowed text-zinc-200 text-xs font-medium inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap transition-colors"
+                className="studio-action-shimmer w-full h-9 px-3.5 rounded-lg bg-[#18181B] border border-zinc-700 hover:border-indigo-400/50 disabled:opacity-50 disabled:cursor-not-allowed text-zinc-200 text-xs font-medium inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap transition-colors"
               >
                 <ScanSearch className="w-3.5 h-3.5 text-indigo-400 shrink-0" strokeWidth={1.75} />
                 <span>X-Ray #1 Top Clip</span>
@@ -1461,7 +1405,6 @@ export function CampaignRulesPanel({
             </div>
           </div>
         </div>
-      </div>
 
       {/* Warning only when cookieBlocked is true AND core rules/description failed or linked doc returned 401/403 */}
       {(() => {
@@ -1529,22 +1472,31 @@ export function CampaignRulesPanel({
           </div>
 
           <div
+            ref={kitTabListRef}
             role="tablist"
             aria-label="Select platform for Ready-to-Post Kit"
-            className="inline-flex rounded-lg bg-[#111113] border border-zinc-800 p-1 gap-1 self-start sm:self-auto"
+            className="relative inline-flex rounded-lg bg-[#111113] border border-zinc-800 p-1 gap-1 self-start sm:self-auto"
           >
+            <span
+              ref={kitPillRef}
+              aria-hidden="true"
+              className="studio-sliding-pill pointer-events-none absolute top-1 bottom-1 left-0 rounded-md bg-zinc-800 border border-zinc-700/70 shadow-sm opacity-0"
+            />
             {allowedUiPlatforms.map((plat) => {
               const active = kitPlatform === plat;
               return (
                 <button
                   key={plat}
+                  ref={(el) => {
+                    kitTabRefs.current[plat] = el;
+                  }}
                   type="button"
                   role="tab"
                   aria-selected={active}
                   onClick={() => setKitPlatform(plat)}
-                  className={`h-7 px-3 rounded-md text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                  className={`relative z-10 h-7 px-3 rounded-md text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                     active
-                      ? 'bg-zinc-800 text-zinc-100'
+                      ? 'text-zinc-100'
                       : 'text-zinc-400 hover:text-zinc-200'
                   }`}
                 >
@@ -1619,6 +1571,26 @@ export function CampaignRulesPanel({
                     )}
                   </button>
                 )}
+                {bioReq.mode === 'mention' && bioReq.bioMentions.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => copyValue('kit-bio-mention', bioReq.bioMentions.join(' '))}
+                    className="relative h-8 px-3 rounded-lg bg-[#18181B] border border-zinc-800 hover:border-zinc-700 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                  >
+                    <CelebrationBurst active={burstId === 'kit-bio-mention'} />
+                    {copiedId === 'kit-bio-mention' ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} />
+                        <span className="text-emerald-400">Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5 text-zinc-400" strokeWidth={1.75} />
+                        <span>Copy Bio @mention</span>
+                      </>
+                    )}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => copyValue('kit-caption', readyToPostKit.caption)}
@@ -1658,6 +1630,17 @@ export function CampaignRulesPanel({
                 </p>
               </div>
             )}
+
+            {bioReq.mode === 'mention' && bioReq.bioMentions.length > 0 && !readyToPostKit.bioText && (
+              <div className="rounded-lg bg-[#09090B] border border-zinc-800/80 p-3 space-y-1">
+                <span className="text-[11px] font-medium text-zinc-400">
+                  Required Profile Bio @mention
+                </span>
+                <p className="text-xs font-code text-zinc-200 break-words">
+                  {bioReq.bioMentions.join(' ')}
+                </p>
+              </div>
+            )}
           </div>
 
           {/* Persistent Pre-Post Checklist */}
@@ -1668,15 +1651,57 @@ export function CampaignRulesPanel({
                 <ListChecks className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} />
                 <span>Pre-Post Checklist</span>
               </span>
-              <span
-                className={`text-xs font-mono-num font-medium ${
-                  allChecklistDone ? 'text-emerald-400' : 'text-zinc-400'
-                }`}
-              >
-                {allChecklistDone
-                  ? `${completedChecklistCount}/${checklistItems.length} complete`
-                  : `${completedChecklistCount}/${checklistItems.length} checked`}
-              </span>
+              <div className="inline-flex items-center gap-2">
+                {checklistItems.length > 0 && (() => {
+                  const ringSize = 22;
+                  const stroke = 2.4;
+                  const r = (ringSize - stroke) / 2;
+                  const c = 2 * Math.PI * r;
+                  const ratio = completedChecklistCount / checklistItems.length;
+                  const off = c * (1 - ratio);
+                  return (
+                    <svg
+                      width={ringSize}
+                      height={ringSize}
+                      viewBox={`0 0 ${ringSize} ${ringSize}`}
+                      className="-rotate-90 shrink-0"
+                      aria-hidden="true"
+                    >
+                      <circle
+                        cx={ringSize / 2}
+                        cy={ringSize / 2}
+                        r={r}
+                        fill="none"
+                        stroke="rgba(255,255,255,0.1)"
+                        strokeWidth={stroke}
+                      />
+                      <circle
+                        cx={ringSize / 2}
+                        cy={ringSize / 2}
+                        r={r}
+                        fill="none"
+                        stroke={allChecklistDone ? '#34D399' : '#10B981'}
+                        strokeWidth={stroke}
+                        strokeLinecap="round"
+                        strokeDasharray={c}
+                        strokeDashoffset={off}
+                        style={{
+                          transition: 'stroke-dashoffset 420ms cubic-bezier(0.16, 1, 0.3, 1)',
+                        }}
+                      />
+                    </svg>
+                  );
+                })()}
+                <span
+                  className={`text-xs font-mono-num font-medium tabular-nums ${
+                    allChecklistDone ? 'text-emerald-400' : 'text-zinc-400'
+                  }`}
+                >
+                  {allChecklistDone
+                    ? `${completedChecklistCount}/${checklistItems.length} complete`
+                    : `${completedChecklistCount}/${checklistItems.length} checked`}
+                </span>
+              </div>
             </div>
 
             <div className="space-y-2">

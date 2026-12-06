@@ -12,6 +12,7 @@ import {
   Users,
 } from 'lucide-react';
 import type { PublicUser } from '../../shared/types';
+import { buildStudioReferralUrl } from '../../shared/engine';
 import { api } from '../lib/api';
 import {
   buildDiscordReferralInvite,
@@ -37,12 +38,10 @@ export function WorkspaceReferralsView({
   const [claimingPro, setClaimingPro] = useState(false);
   const [claimingAgency, setClaimingAgency] = useState(false);
 
-  const referralCode = user.referralCode || 'CLIP-PROMO';
-  const origin =
-    typeof window !== 'undefined' && window.location?.origin
-      ? window.location.origin
-      : 'https://clipfy.app';
-  const referralUrl = `${origin}/?ref=${referralCode}`;
+  const { code: referralCode, url: referralUrl } = buildStudioReferralUrl(
+    user.referralCode,
+    user.handle || user.name || user.email?.split('@')[0]
+  );
   const referredUsers = Array.isArray(user.referredUsers) ? user.referredUsers : [];
   const referredCount = Number(user.referredCount ?? referredUsers.length ?? 0);
 

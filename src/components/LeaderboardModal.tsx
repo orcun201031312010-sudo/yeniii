@@ -17,6 +17,7 @@ import type {
   PublicUser,
 } from '../../shared/types';
 import {
+  buildStudioReferralUrl,
   computeLeaderboardStanding,
   formatSeasonCountdown,
   getNextSundayResetIso,
@@ -49,169 +50,6 @@ interface LeaderboardModalProps {
 }
 
 type PlatformFilter = 'all' | LeaderboardPlatform;
-
-const FALLBACK_CLIPPERS: LeaderboardEntry[] = [
-  {
-    id: 'b1',
-    name: 'Mert Clips',
-    planTier: 'pro',
-    primaryPlatform: 'TikTok',
-    niche: 'Podcasts',
-    weeklyViews: 1420500,
-    weeklyEarnings: 2130.75,
-    totalViews: 4890500,
-    estimatedEarnings: 7335.75,
-    clipsCount: 38,
-    referredCount: 12,
-    referralRewardsUsd: 180,
-    avgCpm: 1.5,
-    rankDelta: 2,
-  },
-  {
-    id: 'b2',
-    name: 'Sarah Viral',
-    planTier: 'agency',
-    primaryPlatform: 'YouTube Shorts',
-    niche: 'UGC Apps',
-    weeklyViews: 980200,
-    weeklyEarnings: 2107.43,
-    totalViews: 3640200,
-    estimatedEarnings: 7826.43,
-    clipsCount: 29,
-    referredCount: 15,
-    referralRewardsUsd: 225,
-    avgCpm: 2.15,
-    rankDelta: -1,
-  },
-  {
-    id: 'b3',
-    name: 'Alex TikToks',
-    planTier: 'pro',
-    primaryPlatform: 'Instagram Reels',
-    niche: 'Comedy',
-    weeklyViews: 745000,
-    weeklyEarnings: 1341.0,
-    totalViews: 2915000,
-    estimatedEarnings: 5247.0,
-    clipsCount: 24,
-    referredCount: 8,
-    referralRewardsUsd: 120,
-    avgCpm: 1.8,
-    rankDelta: 1,
-  },
-  {
-    id: 'b4',
-    name: 'Jordan Reels',
-    planTier: 'free',
-    primaryPlatform: 'Instagram Reels',
-    niche: 'UGC Apps',
-    weeklyViews: 512000,
-    weeklyEarnings: 998.4,
-    totalViews: 1940000,
-    estimatedEarnings: 3783.0,
-    clipsCount: 19,
-    referredCount: 5,
-    referralRewardsUsd: 75,
-    avgCpm: 1.95,
-    rankDelta: 3,
-  },
-  {
-    id: 'b5',
-    name: 'Chloe Shorts',
-    planTier: 'pro',
-    primaryPlatform: 'YouTube Shorts',
-    niche: 'Gaming',
-    weeklyViews: 429000,
-    weeklyEarnings: 793.65,
-    totalViews: 2180000,
-    estimatedEarnings: 4033.0,
-    clipsCount: 22,
-    referredCount: 6,
-    referralRewardsUsd: 90,
-    avgCpm: 1.85,
-    rankDelta: 0,
-  },
-  {
-    id: 'b6',
-    name: 'Devon Cuts',
-    planTier: 'agency',
-    primaryPlatform: 'TikTok',
-    niche: 'Finance',
-    weeklyViews: 356000,
-    weeklyEarnings: 747.6,
-    totalViews: 1720000,
-    estimatedEarnings: 3612.0,
-    clipsCount: 18,
-    referredCount: 9,
-    referralRewardsUsd: 135,
-    avgCpm: 2.1,
-    rankDelta: 2,
-  },
-  {
-    id: 'b7',
-    name: 'Nadia Edits',
-    planTier: 'pro',
-    primaryPlatform: 'TikTok',
-    niche: 'UGC Apps',
-    weeklyViews: 284500,
-    weeklyEarnings: 597.45,
-    totalViews: 1290000,
-    estimatedEarnings: 2709.0,
-    clipsCount: 15,
-    referredCount: 4,
-    referralRewardsUsd: 60,
-    avgCpm: 2.1,
-    rankDelta: -2,
-  },
-  {
-    id: 'b8',
-    name: 'Liam Podcasts',
-    planTier: 'pro',
-    primaryPlatform: 'YouTube Shorts',
-    niche: 'Podcasts',
-    weeklyViews: 218000,
-    weeklyEarnings: 414.2,
-    totalViews: 1140000,
-    estimatedEarnings: 2166.0,
-    clipsCount: 14,
-    referredCount: 3,
-    referralRewardsUsd: 45,
-    avgCpm: 1.9,
-    rankDelta: 1,
-  },
-  {
-    id: 'b9',
-    name: 'Maya UGC',
-    planTier: 'free',
-    primaryPlatform: 'Instagram Reels',
-    niche: 'Comedy',
-    weeklyViews: 164000,
-    weeklyEarnings: 295.2,
-    totalViews: 845000,
-    estimatedEarnings: 1521.0,
-    clipsCount: 11,
-    referredCount: 2,
-    referralRewardsUsd: 30,
-    avgCpm: 1.8,
-    rankDelta: -1,
-  },
-  {
-    id: 'b10',
-    name: 'Kai Finance',
-    planTier: 'pro',
-    primaryPlatform: 'YouTube Shorts',
-    niche: 'Finance',
-    weeklyViews: 112400,
-    weeklyEarnings: 247.28,
-    totalViews: 690000,
-    estimatedEarnings: 1518.0,
-    clipsCount: 9,
-    referredCount: 7,
-    referralRewardsUsd: 105,
-    avgCpm: 2.2,
-    rankDelta: 0,
-  },
-];
 
 const LEAGUE_TABS: Array<{ id: LeaderboardLeague; label: string }> = [
   { id: 'weekly', label: 'Weekly' },
@@ -319,7 +157,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
   const { pushToast } = useToast();
   const [league, setLeague] = useState<LeaderboardLeague>('weekly');
   const [platformFilter, setPlatformFilter] = useState<PlatformFilter>('all');
-  const [rawEntries, setRawEntries] = useState<LeaderboardEntry[]>(FALLBACK_CLIPPERS);
+  const [rawEntries, setRawEntries] = useState<LeaderboardEntry[]>([]);
   const [seasonResetAt, setSeasonResetAt] = useState<string>(() =>
     getNextSundayResetIso()
   );
@@ -356,19 +194,19 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
     setLoading(true);
     try {
       const res = await api.getLeaderboard({ league: 'weekly', platform: 'all' });
-      if (Array.isArray(res?.leaderboard) && res.leaderboard.length > 0) {
+      if (Array.isArray(res?.leaderboard)) {
         const sanitized = res.leaderboard.filter(
           (item) => item.isCurrentUser || !isSyntheticTestHandle(item.name || '')
         );
-        setRawEntries(sanitized.length > 0 ? sanitized : FALLBACK_CLIPPERS);
+        setRawEntries(sanitized);
       } else {
-        setRawEntries(FALLBACK_CLIPPERS);
+        setRawEntries([]);
       }
       if (res?.seasonResetAt) {
         setSeasonResetAt(res.seasonResetAt);
       }
     } catch {
-      setRawEntries(FALLBACK_CLIPPERS);
+      setRawEntries([]);
     } finally {
       setLoading(false);
     }
@@ -553,8 +391,10 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
   const [flexCardOpen, setFlexCardOpen] = useState(false);
 
   const handleCopyInviteLink = async () => {
-    const referralCode = user?.referralCode || 'CLIP-PROMO';
-    const inviteUrl = `${window.location.origin}/?ref=${referralCode}`;
+    const { url: inviteUrl } = buildStudioReferralUrl(
+      user?.referralCode,
+      userRawHandle
+    );
     try {
       await navigator.clipboard.writeText(inviteUrl);
       playCopyTick();
@@ -1104,6 +944,19 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
             weeklyRank={liveStanding.rank}
             streakDays={user.streakDays ?? 0}
             referralCode={user.referralCode}
+            shieldPassRate={
+              (tracker?.clips?.length ?? 0) === 0
+                ? null
+                : Number(
+                    (
+                      ((tracker?.clips || []).filter(
+                        (c) => String(c.status || '').toLowerCase() !== 'rejected'
+                      ).length /
+                        (tracker?.clips?.length || 1)) *
+                      100
+                    ).toFixed(1)
+                  )
+            }
           />
         </div>
       )}

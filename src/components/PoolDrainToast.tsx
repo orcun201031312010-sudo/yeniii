@@ -1,6 +1,7 @@
 import React from 'react';
 import { ArrowRight, Radar, X } from 'lucide-react';
 import type { Campaign } from '../../shared/types';
+import { getCampaignPoolStatus } from '../../shared/engine';
 
 interface PoolDrainToastProps {
   campaign: Campaign | null;
@@ -15,15 +16,21 @@ export function PoolDrainToast({
 }: PoolDrainToastProps) {
   if (!campaign) return null;
 
-  const pct =
-    typeof campaign.budgetRemainingPercent === 'number'
-      ? Math.max(0, Math.min(100, Math.round(campaign.budgetRemainingPercent)))
-      : 0;
+  const poolStatus = getCampaignPoolStatus({
+    budgetRemaining: campaign.budgetRemaining,
+    budgetRemainingPercent: campaign.budgetRemainingPercent,
+    totalBudget: campaign.totalBudget,
+  });
 
   const remainingDollars =
-    typeof campaign.budgetRemaining === 'number' && campaign.budgetRemaining > 0
-      ? `$${Math.round(campaign.budgetRemaining).toLocaleString('en-US')}`
+    poolStatus.remainingUsd !== null
+      ? `$${poolStatus.remainingUsd.toLocaleString('en-US')}`
       : campaign.adminBudgetStatus?.trim() || 'Low pool liquidity';
+
+  const thresholdLabel =
+    poolStatus.percent !== null
+      ? 'Watched pool under 25% threshold'
+      : 'Watched pool at $50 or less';
 
   return (
     <aside
@@ -52,7 +59,7 @@ export function PoolDrainToast({
               {campaign.title}
             </div>
             <div className="text-[11px] font-mono-num text-zinc-400">
-              {pct}% left &middot; {remainingDollars} remaining
+              {poolStatus.label} &middot; {remainingDollars} remaining
             </div>
           </div>
         </div>
@@ -69,7 +76,7 @@ export function PoolDrainToast({
 
       <div className="flex items-center justify-between gap-2 pt-0.5">
         <span className="text-[11px] text-zinc-500">
-          Watched pool under 25% threshold
+          {thresholdLabel}
         </span>
         <button
           type="button"

@@ -5,6 +5,7 @@ import {
   buildCrayoProjectPayload,
   buildDiscoveryQueries,
   buildReadyToPostCaption,
+  buildStudioReferralUrl,
   checkPrimaryBioUrlCompliance,
   classifyMaterialUrl,
   cleanDiscoveryKeyword,
@@ -16,6 +17,7 @@ import {
   computeVideoViewsPerDay,
   dedupeNormalizedHandles,
   DEFAULT_CRAYO_BASE_URL,
+  extractCampaignEconomicsFromHtml,
   extractInstagramEmbedMp4Url,
   extractInstagramShortcode,
   extractMaterialsFromHtml,
@@ -24,6 +26,7 @@ import {
   extractYouTubeVideoId,
   findSourceFootageAssets,
   formatSeasonCountdown,
+  getCampaignPoolStatus,
   getNextSundayResetIso,
   getRejectionShieldPlatformSpec,
   inferRecurringHashtagsFromClips,
@@ -44,8 +47,11 @@ import {
   pickBestApifyMp4Url,
   pickProgressiveMp4FromYoutubePlayer,
   pickTikwmMp4Url,
+  resolveCampaignBioRequirement,
+  resolveStudioReferralCode,
   resolveVideoThumbnailUrl,
   runPreflightCheck,
+  sanitizeComplianceKitMentions,
   selectPrimaryRequiredBioUrl,
   shouldUseCrayoAutoClip,
   sortLeaderboardEntries,
@@ -1179,4 +1185,160 @@ test('leaderboard helpers compute Sunday 23:59 UTC countdown, mask handles, sort
   assert.equal(refStanding?.referralsToOvertake, 6);
   assert.equal(refStanding?.progressPercent, 50);
 });
+
+test('trailing underscores in @handles are preserved across rules, compliance kit sanitization, and ready-to-post captions', () => {
+  const rulesText = 'Tag @ismailvali_ in every caption and put @ismailvali_ in your profile bio.';
+  const extracted = extractRulesDeterministically(rulesText, 'Campaign page');
+  assert.ok(extracted.requiredHandles?.includes('@ismailvali_'));
+  assert.equal(extracted.requiredHandles?.includes('@ismailvali'), false);
+
+  const sanitized = sanitizeComplianceKitMentions(['@ismailvali_', '@ismailvali']);
+  assert.deepEqual(sanitized, ['@ismailvali_']);
+
+  const kit = buildReadyToPostCaption(
+    {
+      id: 'cmp_handle_underscore',
+      userId: 'u_1',
+      crCampaignId: 'handle-underscore',
+      url: 'https://contentrewards.com/c/campaigns/handle-underscore',
+      title: 'Handle Underscore Test',
+      summary: rulesText,
+      status: 'done',
+      startDateIsApprox: false,
+      materialsLocked: false,
+      diagnostics: [],
+      materials: [],
+      platformStats: [],
+      videos: [],
+      kpis: { viewsToBeat5th: 0, medianViews: 0, bestVideoViews: 0, avgEngagement: 0 },
+      updatedAt: '2026-12-01T00:00:00.000Z',
+      rules: {
+        aiBanned: false,
+        aiBanReasons: [],
+        mandatoryHashtags: extracted.mandatoryHashtags || [],
+        requiredHandles: extracted.requiredHandles || [],
+        requiredBioUrls: extracted.requiredBioUrls || [],
+        requiredPhrases: extracted.requiredPhrases || [],
+        contentRules: extracted.contentRules || [],
+        prohibitedContent: extracted.prohibitedContent || [],
+        otherRequirements: extracted.otherRequirements || [],
+      },
+    },
+    'TikTok'
+  );
+  assert.ok(kit.caption.includes('@ismailvali_'));
+  assert.equal(/\B@ismailvali(?!_)\b/.test(kit.caption), false);
+});
+
+test('getCampaignPoolStatus and extractCampaignEconomicsFromHtml never invent 65% or fake totals', () => {
+  const econ = extractCampaignEconomicsFromHtml('<div>CPM $2.50 | Remaining Pool $42</div>');
+  assert.equal(econ.budgetRemaining, 42);
+  assert.equal(econ.totalBudget, undefined);
+  assert.equal(econ.budgetRemainingPercent, undefined);
+
+  const lowPool = getCampaignPoolStatus({ budgetRemaining: 42 });
+  assert.equal(lowPool.percent, null);
+  assert.equal(lowPool.isLowPool, true);
+  assert.equal(lowPool.label, 'Low Pool');
+
+  const activePool = getCampaignPoolStatus({ budgetRemaining: 320 });
+  assert.equal(activePool.percent, null);
+  assert.equal(activePool.isLowPool, false);
+  assert.equal(activePool.label, 'Pool Active');
+
+  const exactRatio = getCampaignPoolStatus({ budgetRemaining: 250, totalBudget: 1000 });
+  assert.equal(exactRatio.percent, 25);
+  assert.equal(exactRatio.label, '25% left');
+});
+
+test('resolveCampaignBioRequirement distinguishes bio @mention vs bio URL vs none and checks bio compliance', () => {
+  const baseMeta = {
+    userId: 'u_1',
+    url: 'https://contentrewards.com/c/campaigns/bio-check',
+    crCampaignId: 'bio-check',
+    status: 'done' as const,
+    startDateIsApprox: false,
+    materialsLocked: false,
+    diagnostics: [],
+    materials: [],
+    platformStats: [],
+    videos: [],
+    kpis: { viewsToBeat5th: 0, medianViews: 0, bestVideoViews: 0, avgEngagement: 0 },
+    updatedAt: '2026-12-01T00:00:00.000Z',
+  };
+
+  const mentionCampaign: Campaign = {
+    ...baseMeta,
+    id: 'cmp_bio_mention',
+    title: 'Bio Mention Campaign',
+    summary: 'Add @ismailvali_ in your profile bio. No URL required.',
+    rules: {
+      mandatoryHashtags: ['#clip'],
+      requiredHandles: ['@ismailvali_'],
+      requiredBioUrls: [],
+      requiredPhrases: [],
+      contentRules: [],
+      prohibitedContent: [],
+      otherRequirements: [],
+      aiBanned: false,
+      aiBanReasons: [],
+    },
+  };
+  const mentionReq = resolveCampaignBioRequirement(mentionCampaign);
+  assert.equal(mentionReq.mode, 'mention');
+  assert.deepEqual(mentionReq.bioMentions, ['@ismailvali_']);
+  assert.equal(mentionReq.bioUrl, null);
+  assert.equal(checkPrimaryBioUrlCompliance('@ismailvali_ clipping page', mentionCampaign).status, 'compliant');
+  assert.equal(checkPrimaryBioUrlCompliance('@ismailvali clipping page', mentionCampaign).status, 'missing');
+
+  const urlCampaign: Campaign = {
+    ...baseMeta,
+    id: 'cmp_bio_url',
+    title: 'Bio URL Campaign',
+    summary: 'Must put link in bio: https://example.com/offer',
+    rules: {
+      mandatoryHashtags: [],
+      requiredHandles: [],
+      requiredBioUrls: [{ url: 'https://example.com/offer', source: 'Brief' }],
+      requiredPhrases: [],
+      contentRules: [],
+      prohibitedContent: [],
+      otherRequirements: [],
+      aiBanned: false,
+      aiBanReasons: [],
+    },
+  };
+  const urlReq = resolveCampaignBioRequirement(urlCampaign);
+  assert.equal(urlReq.mode, 'url');
+  assert.equal(urlReq.bioUrl, 'https://example.com/offer');
+
+  const noneCampaign: Campaign = {
+    ...baseMeta,
+    id: 'cmp_bio_none',
+    title: 'No Bio Campaign',
+    summary: 'Post a 15s clip with #test.',
+    rules: {
+      mandatoryHashtags: ['#test'],
+      requiredHandles: [],
+      requiredBioUrls: [],
+      requiredPhrases: [],
+      contentRules: [],
+      prohibitedContent: [],
+      otherRequirements: [],
+      aiBanned: false,
+      aiBanReasons: [],
+    },
+  };
+  assert.equal(resolveCampaignBioRequirement(noneCampaign).mode, 'none');
+});
+
+test('maskLeaderboardHandle and buildStudioReferralUrl produce consistent dynamic masking and clipfy.app links', () => {
+  assert.equal(maskLeaderboardHandle('@viral_clipping_pro'), 'v****');
+  assert.equal(maskLeaderboardHandle('Agency Owner'), 'a****');
+  const code = resolveStudioReferralCode('Clipper_42');
+  assert.equal(code, 'CLIPPER_42');
+  assert.equal(buildStudioReferralUrl('Clipper_42').url, 'https://clipfy.app/?ref=CLIPPER_42');
+  assert.equal(buildStudioReferralUrl('Clipper_42').displayUrl, 'clipfy.app/?ref=CLIPPER_42');
+});
+
 

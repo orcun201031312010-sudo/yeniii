@@ -2252,8 +2252,8 @@ export interface CampaignScrapeResult {
       youtube?: number;
     };
     maxPayoutPerClip: number;
-    budgetRemaining: number;
-    budgetRemainingPercent: number;
+    budgetRemaining?: number;
+    budgetRemainingPercent?: number;
     totalBudget?: number;
     spentBudget?: number;
     campaignTotalViews?: number;
@@ -3209,6 +3209,17 @@ export async function fetchAndParseCampaign(params: {
     isolated.nextjsEconomics.impliedTopClipViews > 0
       ? isolated.nextjsEconomics.impliedTopClipViews
       : htmlEconomics.impliedTopClipViews;
+  const budgetRemainingVal =
+    isolated.nextjsEconomics?.budgetRemaining !== undefined &&
+    isolated.nextjsEconomics.budgetRemaining >= 0
+      ? isolated.nextjsEconomics.budgetRemaining
+      : htmlEconomics.budgetRemaining;
+  const budgetRemainingPercentVal =
+    isolated.nextjsEconomics?.budgetRemainingPercent !== undefined &&
+    isolated.nextjsEconomics.budgetRemainingPercent >= 0
+      ? isolated.nextjsEconomics.budgetRemainingPercent
+      : htmlEconomics.budgetRemainingPercent;
+
   const economics = {
     cpmRate:
       isolated.nextjsEconomics?.cpmRate !== undefined && isolated.nextjsEconomics.cpmRate > 0
@@ -3219,16 +3230,10 @@ export async function fetchAndParseCampaign(params: {
       isolated.nextjsEconomics.maxPayoutPerClip > 0
         ? isolated.nextjsEconomics.maxPayoutPerClip
         : htmlEconomics.maxPayoutPerClip,
-    budgetRemaining:
-      isolated.nextjsEconomics?.budgetRemaining !== undefined &&
-      isolated.nextjsEconomics.budgetRemaining >= 0
-        ? isolated.nextjsEconomics.budgetRemaining
-        : htmlEconomics.budgetRemaining,
-    budgetRemainingPercent:
-      isolated.nextjsEconomics?.budgetRemainingPercent !== undefined &&
-      isolated.nextjsEconomics.budgetRemainingPercent >= 0
-        ? isolated.nextjsEconomics.budgetRemainingPercent
-        : htmlEconomics.budgetRemainingPercent,
+    ...(budgetRemainingVal !== undefined ? { budgetRemaining: budgetRemainingVal } : {}),
+    ...(budgetRemainingPercentVal !== undefined
+      ? { budgetRemainingPercent: budgetRemainingPercentVal }
+      : {}),
     ...(totalBudget !== undefined ? { totalBudget } : {}),
     ...(spentBudget !== undefined ? { spentBudget } : {}),
     ...(campaignTotalViews !== undefined ? { campaignTotalViews } : {}),
@@ -3984,15 +3989,18 @@ export function extractDiscoveredCatalogFromHtml(
       const parsedTotal = totalMatch?.[1]
         ? Number(totalMatch[1].replace(/,/g, ''))
         : 0;
-      const remainingBudget = economics.budgetRemaining || 0;
+      const remainingBudget = economics.budgetRemaining ?? 0;
       const totalBudget =
         Number.isFinite(parsedTotal) && parsedTotal > 0
           ? Math.max(parsedTotal, remainingBudget)
-          : remainingBudget;
+          : economics.totalBudget && economics.totalBudget > 0
+          ? economics.totalBudget
+          : 0;
       const budgetLeftPct =
-        economics.budgetRemainingPercent > 0
+        typeof economics.budgetRemainingPercent === 'number' &&
+        economics.budgetRemainingPercent >= 0
           ? economics.budgetRemainingPercent
-          : totalBudget > 0
+          : totalBudget > 0 && remainingBudget > 0
           ? Math.round((remainingBudget / totalBudget) * 100)
           : 0;
 
@@ -4194,8 +4202,12 @@ export async function discoverPublicContentRewardsCampaigns(
           viewsToBeatTop5: 120_000,
           aiBanned,
         }),
-        budgetRemaining: economics.budgetRemaining,
-        budgetRemainingPercent: economics.budgetRemainingPercent,
+        ...(typeof economics.budgetRemaining === 'number'
+          ? { budgetRemaining: economics.budgetRemaining }
+          : {}),
+        ...(typeof economics.budgetRemainingPercent === 'number'
+          ? { budgetRemainingPercent: economics.budgetRemainingPercent }
+          : {}),
         cpmRate: economics.cpmRate,
         maxPayoutPerClip: economics.maxPayoutPerClip,
         viewsToBeatTop5: 120_000,

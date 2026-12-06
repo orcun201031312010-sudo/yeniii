@@ -480,6 +480,54 @@ export function HookCapCutStudioTab({
                 </span>
               </div>
 
+              {/* Animated Retention Audio Waveform + Glowing Cut Markers */}
+              <div
+                aria-label="Opening 3-second audio retention waveform"
+                className="rounded-lg bg-[#09090B]/95 border border-zinc-800/80 px-3.5 py-2.5 space-y-2"
+              >
+                <div className="flex items-center justify-between text-[10px] font-mono-num text-zinc-400">
+                  <span className="inline-flex items-center gap-1.5 text-emerald-400 font-medium">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                    <span>0.0s – 3.0s Retention Waveform</span>
+                  </span>
+                  <span className="text-zinc-500">
+                    Cut Markers: 0.4s &middot; 1.6s &middot; 2.8s
+                  </span>
+                </div>
+                <div className="relative h-9 flex items-end gap-[3px] px-1">
+                  {[
+                    38, 62, 85, 96, 74, 52, 68, 91, 100, 88, 64, 48, 72, 94, 82, 58, 76, 95,
+                    86, 61, 49, 78, 92, 84, 67, 54, 81, 90, 69, 55, 73, 88,
+                  ].map((pct, barIdx) => {
+                    const isCutMarker = barIdx === 3 || barIdx === 13 || barIdx === 26;
+                    return (
+                      <div key={barIdx} className="relative flex-1 h-full flex items-end">
+                        {isCutMarker && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute -top-0.5 left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,0.95)]"
+                          />
+                        )}
+                        <span
+                          aria-hidden="true"
+                          className={`studio-wave-bar w-full rounded-t-sm ${
+                            isCutMarker
+                              ? 'bg-gradient-to-t from-emerald-500 to-cyan-300 shadow-[0_0_10px_rgba(34,211,238,0.45)]'
+                              : barIdx < 12
+                              ? 'bg-emerald-500/75'
+                              : 'bg-indigo-400/65'
+                          }`}
+                          style={{
+                            height: `${pct}%`,
+                            animationDelay: `${(barIdx % 8) * 140}ms`,
+                          }}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {studio.hooks.map((hook, idx) => {
                   const key = `hook-${hook.id}-${idx}`;
@@ -809,6 +857,39 @@ export function HookCapCutStudioTab({
               <span className="px-2 py-0.5 rounded-md bg-indigo-500/10 border border-indigo-500/20 text-[11px] font-mono-num font-medium text-indigo-300 shrink-0">
                 {timestampsResult.clips.length} high-retention cuts
               </span>
+            </div>
+
+            {/* Retention Cut Map Waveform */}
+            <div className="rounded-lg bg-[#09090B]/90 border border-zinc-800/80 px-4 py-2.5 space-y-1.5">
+              <div className="flex items-center justify-between text-[10px] font-mono-num text-zinc-400">
+                <span>Retention Energy Curve</span>
+                <span className="text-cyan-400">
+                  {timestampsResult.clips.length} Peak Cut Points Highlighted
+                </span>
+              </div>
+              <div className="h-7 flex items-end gap-[3px]">
+                {[
+                  28, 44, 68, 92, 56, 40, 72, 95, 84, 48, 35, 62, 88, 96, 65, 42, 58, 91,
+                  78, 46, 64, 89, 71, 39, 55, 86, 94, 62, 45, 74,
+                ].map((h, i) => {
+                  const isCutPeak = h >= 88;
+                  return (
+                    <span
+                      key={i}
+                      aria-hidden="true"
+                      className={`studio-wave-bar flex-1 rounded-t-sm ${
+                        isCutPeak
+                          ? 'bg-gradient-to-t from-indigo-500 to-cyan-300 shadow-[0_0_8px_rgba(34,211,238,0.55)]'
+                          : 'bg-zinc-700/80'
+                      }`}
+                      style={{
+                        height: `${h}%`,
+                        animationDelay: `${(i % 7) * 160}ms`,
+                      }}
+                    />
+                  );
+                })}
+              </div>
             </div>
 
             {(() => {

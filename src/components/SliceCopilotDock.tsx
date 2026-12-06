@@ -18,6 +18,7 @@ import type {
   SliceOnboardingProfile,
   SliceSuggestedAction,
 } from '../../shared/types';
+import { resolveCampaignBioRequirement } from '../../shared/engine';
 import { SliceMascot3D } from './BrandMark';
 import { api, type TrackerPayload } from '../lib/api';
 import { playCopyTick } from '../utils/studioSound';
@@ -319,7 +320,7 @@ export function SliceCopilotDock({
               ].filter(Boolean)
             : [],
           requiredTags: activeCampaign.rules?.mandatoryHashtags || [],
-          bioUrl: activeCampaign.rules?.requiredBioUrls?.[0]?.url,
+          bioUrl: resolveCampaignBioRequirement(activeCampaign).bioUrl || undefined,
         }
       : null;
 

@@ -57,10 +57,19 @@ function enrichTrackerPayload(
     const camp =
       byCampId.get(clip.campaignId) ||
       campaigns.find((c) => c.crCampaignId === clip.campaignId);
-    const budgetPercent = camp?.budgetRemainingPercent ?? 100;
-    const budgetRemaining = camp?.budgetRemaining ?? null;
+    const budgetPercent =
+      typeof camp?.budgetRemainingPercent === 'number' &&
+      Number.isFinite(camp.budgetRemainingPercent)
+        ? camp.budgetRemainingPercent
+        : null;
+    const budgetRemaining =
+      typeof camp?.budgetRemaining === 'number' &&
+      Number.isFinite(camp.budgetRemaining)
+        ? camp.budgetRemaining
+        : null;
     const budgetBurnWarning =
-      budgetPercent < 15 ||
+      (budgetPercent !== null && budgetPercent < 20) ||
+      (budgetPercent === null && budgetRemaining !== null && budgetRemaining <= 50) ||
       (camp?.adminBudgetStatus || '').toLowerCase().includes('low') ||
       (camp?.adminBudgetStatus || '').toLowerCase().includes('exhaust');
 

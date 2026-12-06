@@ -22,6 +22,9 @@ interface ActivationChecklistCardProps {
   sidebarCollapsed: boolean;
   onNavigateTab: (tab: SidebarTabId) => void;
   onUserUpdated: (user: PublicUser) => void;
+  hideFloatingTrigger?: boolean;
+  expanded?: boolean;
+  onExpandedChange?: (open: boolean) => void;
 }
 
 interface StepDefinition {
@@ -32,7 +35,7 @@ interface StepDefinition {
   targetTab: SidebarTabId;
 }
 
-const CHECKLIST_STEPS: StepDefinition[] = [
+export const CHECKLIST_STEPS: StepDefinition[] = [
   {
     id: 'audit_first_brief',
     label: 'Audit your first campaign brief',
@@ -75,8 +78,20 @@ export function ActivationChecklistCard({
   sidebarCollapsed,
   onNavigateTab,
   onUserUpdated,
+  hideFloatingTrigger = false,
+  expanded: controlledExpanded,
+  onExpandedChange,
 }: ActivationChecklistCardProps) {
-  const [expanded, setExpanded] = useState(false);
+  const [internalExpanded, setInternalExpanded] = useState(false);
+  const isControlled = typeof controlledExpanded === 'boolean';
+  const expanded = isControlled ? controlledExpanded : internalExpanded;
+  const setExpanded = (next: boolean | ((prev: boolean) => boolean)) => {
+    const resolved = typeof next === 'function' ? next(expanded) : next;
+    if (!isControlled) {
+      setInternalExpanded(resolved);
+    }
+    onExpandedChange?.(resolved);
+  };
   const [dismissing, setDismissing] = useState(false);
 
   const checklist: ActivationChecklistState = user.activationChecklist || {
@@ -137,9 +152,13 @@ export function ActivationChecklistCard({
     }
   }
 
+  if (hideFloatingTrigger && !expanded) {
+    return null;
+  }
+
   return (
     <div
-      className={`fixed bottom-3 left-3 sm:bottom-4 sm:left-4 ${desktopLeftClass} z-40 transition-all duration-200`}
+      className={`fixed bottom-3 left-3 sm:bottom-4 sm:left-4 ${desktopLeftClass} z-50 transition-all duration-200`}
     >
       {expanded && (
         <div
@@ -291,62 +310,64 @@ export function ActivationChecklistCard({
         </div>
       )}
 
-      {/* Collapsed Bottom Pill */}
-      <button
-        type="button"
-        onClick={() => setExpanded((prev) => !prev)}
-        aria-expanded={expanded}
-        className="group inline-flex items-center gap-2.5 pl-3 pr-3 py-1.5 rounded-full bg-[#111113]/95 border border-zinc-800 hover:border-emerald-500/45 shadow-2xl backdrop-blur-md text-xs font-medium text-zinc-100 cursor-pointer transition-all"
-      >
-        <span className="w-6 h-6 rounded-full bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-center text-emerald-400 shrink-0">
-          <Gift className="w-3.5 h-3.5" strokeWidth={1.8} />
-        </span>
-
-        <span className="whitespace-nowrap tracking-tight">
-          {allCompleted ? '$5 Studio Credits Earned' : 'Earn $5 in Studio Credits'}
-        </span>
-
-        {/* Circular SVG Ring Progress */}
-        <span className="relative inline-flex items-center justify-center shrink-0" style={{ width: ringSize, height: ringSize }}>
-          <svg
-            width={ringSize}
-            height={ringSize}
-            viewBox={`0 0 ${ringSize} ${ringSize}`}
-            className="-rotate-90"
-            aria-hidden="true"
-          >
-            <circle
-              cx={ringSize / 2}
-              cy={ringSize / 2}
-              r={radius}
-              fill="none"
-              stroke="rgba(255,255,255,0.1)"
-              strokeWidth={strokeWidth}
-            />
-            <circle
-              cx={ringSize / 2}
-              cy={ringSize / 2}
-              r={radius}
-              fill="none"
-              stroke="#10B981"
-              strokeWidth={strokeWidth}
-              strokeLinecap="round"
-              strokeDasharray={circumference}
-              strokeDashoffset={dashOffset}
-              style={{ transition: 'stroke-dashoffset 450ms ease' }}
-            />
-          </svg>
-          <span className="absolute inset-0 flex items-center justify-center text-[9px] font-mono-num font-semibold text-zinc-100 tabular-nums">
-            {completedCount}/{totalSteps}
+      {/* Collapsed Bottom Pill (only rendered when not docked in sidebar) */}
+      {!hideFloatingTrigger && (
+        <button
+          type="button"
+          onClick={() => setExpanded((prev) => !prev)}
+          aria-expanded={expanded}
+          className="group inline-flex items-center gap-2.5 pl-3 pr-3 py-1.5 rounded-full bg-[#111113]/95 border border-zinc-800 hover:border-emerald-500/45 shadow-2xl backdrop-blur-md text-xs font-medium text-zinc-100 cursor-pointer transition-all"
+        >
+          <span className="w-6 h-6 rounded-full bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-center text-emerald-400 shrink-0">
+            <Gift className="w-3.5 h-3.5" strokeWidth={1.8} />
           </span>
-        </span>
 
-        {expanded ? (
-          <ChevronDown className="w-3.5 h-3.5 text-zinc-400 shrink-0" strokeWidth={1.75} />
-        ) : (
-          <ChevronUp className="w-3.5 h-3.5 text-zinc-400 group-hover:text-emerald-400 shrink-0 transition-colors" strokeWidth={1.75} />
-        )}
-      </button>
+          <span className="whitespace-nowrap tracking-tight">
+            {allCompleted ? '$5 Studio Credits Earned' : 'Earn $5 in Studio Credits'}
+          </span>
+
+          {/* Circular SVG Ring Progress */}
+          <span className="relative inline-flex items-center justify-center shrink-0" style={{ width: ringSize, height: ringSize }}>
+            <svg
+              width={ringSize}
+              height={ringSize}
+              viewBox={`0 0 ${ringSize} ${ringSize}`}
+              className="-rotate-90"
+              aria-hidden="true"
+            >
+              <circle
+                cx={ringSize / 2}
+                cy={ringSize / 2}
+                r={radius}
+                fill="none"
+                stroke="rgba(255,255,255,0.1)"
+                strokeWidth={strokeWidth}
+              />
+              <circle
+                cx={ringSize / 2}
+                cy={ringSize / 2}
+                r={radius}
+                fill="none"
+                stroke="#10B981"
+                strokeWidth={strokeWidth}
+                strokeLinecap="round"
+                strokeDasharray={circumference}
+                strokeDashoffset={dashOffset}
+                style={{ transition: 'stroke-dashoffset 450ms ease' }}
+              />
+            </svg>
+            <span className="absolute inset-0 flex items-center justify-center text-[9px] font-mono-num font-semibold text-zinc-100 tabular-nums">
+              {completedCount}/{totalSteps}
+            </span>
+          </span>
+
+          {expanded ? (
+            <ChevronDown className="w-3.5 h-3.5 text-zinc-400 shrink-0" strokeWidth={1.75} />
+          ) : (
+            <ChevronUp className="w-3.5 h-3.5 text-zinc-400 group-hover:text-emerald-400 shrink-0 transition-colors" strokeWidth={1.75} />
+          )}
+        </button>
+      )}
     </div>
   );
 }

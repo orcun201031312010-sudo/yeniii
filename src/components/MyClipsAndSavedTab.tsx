@@ -773,9 +773,14 @@ export function MyClipsAndSavedTab({
                 width={levelRingSize}
                 height={levelRingSize}
                 viewBox={`0 0 ${levelRingSize} ${levelRingSize}`}
-                className="-rotate-90"
+                className="-rotate-90 overflow-visible"
                 aria-hidden="true"
               >
+                <defs>
+                  <filter id="clipperLevelGlow" x="-30%" y="-30%" width="160%" height="160%">
+                    <feDropShadow dx="0" dy="0" stdDeviation="2.2" floodColor="rgba(16, 185, 129, 0.55)" />
+                  </filter>
+                </defs>
                 <circle
                   cx={levelRingSize / 2}
                   cy={levelRingSize / 2}
@@ -794,6 +799,10 @@ export function MyClipsAndSavedTab({
                   strokeLinecap="round"
                   strokeDasharray={levelRingCircumference}
                   strokeDashoffset={levelRingOffset}
+                  filter="url(#clipperLevelGlow)"
+                  style={{
+                    transition: 'stroke-dashoffset 720ms cubic-bezier(0.16, 1, 0.3, 1)',
+                  }}
                 />
               </svg>
               <span className="absolute inset-0 flex items-center justify-center text-xs font-mono-num font-bold text-emerald-400">
@@ -915,6 +924,8 @@ export function MyClipsAndSavedTab({
             valueFormat={momentumMetric === 'earnings' ? 'currency' : 'compact'}
             valueSuffix={momentumMetric === 'earnings' ? '' : ' views'}
             height={165}
+            showLiveEndpointPulse
+            showMilestoneMarkers
             emptyLabel="Log your first clip below to chart portfolio view and payout momentum."
           />
 
@@ -1467,7 +1478,9 @@ export function MyClipsAndSavedTab({
                         </span>
                         {clip.budgetBurnWarning && (
                           <span className="px-2 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/20 text-[11px] font-medium text-amber-400">
-                            Low Budget ({clip.campaignBudgetPercent}%)
+                            {typeof clip.campaignBudgetPercent === 'number'
+                              ? `Low Budget (${clip.campaignBudgetPercent}%)`
+                              : 'Low Pool'}
                           </span>
                         )}
                       </div>
@@ -1882,6 +1895,19 @@ export function MyClipsAndSavedTab({
           clipCount={clips.length}
           streakDays={user?.streakDays ?? 0}
           referralCode={user?.referralCode}
+          shieldPassRate={
+            clips.length === 0
+              ? null
+              : Number(
+                  (
+                    (clips.filter(
+                      (c) => String(c.status || '').toLowerCase() !== 'rejected'
+                    ).length /
+                      clips.length) *
+                    100
+                  ).toFixed(1)
+                )
+          }
         />
       )}
     </div>

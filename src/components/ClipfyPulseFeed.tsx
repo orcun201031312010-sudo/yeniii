@@ -102,7 +102,6 @@ export function ClipfyPulseFeed({ className = '' }: ClipfyPulseFeedProps) {
   const [events, setEvents] = useState<PulseEvent[]>(FALLBACK_PULSE_EVENTS);
   const [headIndex, setHeadIndex] = useState(0);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
-  const [paused, setPaused] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -127,12 +126,12 @@ export function ClipfyPulseFeed({ className = '' }: ClipfyPulseFeedProps) {
   }, []);
 
   useEffect(() => {
-    if (paused || events.length <= 1) return;
+    if (events.length <= 1) return;
     const timer = window.setInterval(() => {
       setHeadIndex((prev) => (prev - 1 + events.length) % events.length);
-    }, 3800);
+    }, 2200);
     return () => window.clearInterval(timer);
-  }, [paused, events.length]);
+  }, [events.length]);
 
   const visibleEvents = useMemo(() => {
     if (events.length === 0) return [];
@@ -146,11 +145,7 @@ export function ClipfyPulseFeed({ className = '' }: ClipfyPulseFeedProps) {
 
   return (
     <div
-      onMouseEnter={() => setPaused(true)}
-      onMouseLeave={() => {
-        setPaused(false);
-        setHoveredId(null);
-      }}
+      onMouseLeave={() => setHoveredId(null)}
       className={`rounded-2xl bg-[#111113] border border-zinc-800 p-5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)] flex flex-col justify-between gap-4 ${className}`}
     >
       {/* Header */}
@@ -168,8 +163,8 @@ export function ClipfyPulseFeed({ className = '' }: ClipfyPulseFeedProps) {
           </span>
         </div>
 
-        <span className="text-[11px] font-mono-num text-zinc-500 whitespace-nowrap shrink-0">
-          {paused ? 'Paused' : 'Real-time'}
+        <span className="text-[11px] font-mono-num text-emerald-400/90 whitespace-nowrap shrink-0">
+          Streaming
         </span>
       </div>
 

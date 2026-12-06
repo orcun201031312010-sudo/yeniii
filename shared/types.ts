@@ -254,7 +254,7 @@ export interface RadarCampaign {
   title: string;
   summary: string;
   opportunityScore: number;
-  budgetRemaining: number;
+  budgetRemaining?: number;
   budgetRemainingPercent?: number;
   cpmRate: number;
   maxPayoutPerClip: number;
@@ -1064,6 +1064,7 @@ export interface LeaderboardEntry {
   referredCount: number;
   referralRewardsUsd: number;
   avgCpm: number;
+  approvalRate?: number | null;
   rankDelta: number;
 }
 

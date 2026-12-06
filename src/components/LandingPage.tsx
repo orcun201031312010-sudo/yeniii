@@ -10,6 +10,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Command,
   Copy,
   EyeOff,
   FileText,
@@ -29,6 +30,7 @@ import {
   UserCheck,
   Users,
   X,
+  Zap,
 } from 'lucide-react';
 import type {
   PublicAuditFeedItem,
@@ -126,8 +128,7 @@ const CURATED_REVIEWS_FALLBACK: PublicVerifiedReview[] = [
     planTier: 'pro',
     rating: 5,
     platformNiche: 'YouTube Shorts · Podcast Clipping',
-    quote:
-      'YouTube Timestamp Finder slices 2-hour podcasts into four high-retention hooks in under 3 minutes. Pair that with CapCut SRT exports and my daily output tripled.',
+    quote: 'Timestamp Finder slices 2-hour podcasts into four high-retention hooks in under 3 minutes.',
     resultTag: 'Saved 2.5 hrs / brief',
     verifiedAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString(),
     relativeTimeLabel: 'Verified 2d ago',
@@ -140,8 +141,7 @@ const CURATED_REVIEWS_FALLBACK: PublicVerifiedReview[] = [
     planTier: 'pro',
     rating: 5,
     platformNiche: 'TikTok · UGC App Campaigns',
-    quote:
-      'Clipfy pulled a hidden primary bio-link requirement and two mandatory hashtags buried on page 3 of a linked Google Doc before I uploaded a single clip.',
+    quote: 'Extracted a hidden bio-link rule from page 3 of a linked Google Doc before my first upload.',
     resultTag: '+$420.00 Verified Payout',
     verifiedAt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString(),
     relativeTimeLabel: 'Verified 3d ago',
@@ -154,8 +154,7 @@ const CURATED_REVIEWS_FALLBACK: PublicVerifiedReview[] = [
     planTier: 'agency',
     rating: 5,
     platformNiche: 'Multi-Platform · Comedy & Pods',
-    quote:
-      'We run 4 editors inside the 5-seat Agency plan using Share Brief links. Everyone gets the exact post-cutoff winners, required mentions, and CapCut pacing without Slack back-and-forth.',
+    quote: 'Four editors run inside one 5-seat Agency pool with shared brief links and zero Slack clutter.',
     resultTag: '5-Seat Agency Pod',
     verifiedAt: new Date(Date.now() - 4 * 24 * 60 * 60 * 1000).toISOString(),
     relativeTimeLabel: 'Verified 4d ago',
@@ -168,8 +167,7 @@ const CURATED_REVIEWS_FALLBACK: PublicVerifiedReview[] = [
     planTier: 'pro',
     rating: 5,
     platformNiche: 'Instagram Reels · Creator Clips',
-    quote:
-      'Posting identical captions across three theme pages used to tank reach. The Anti-Shadowban Caption Spinner rewrites fresh angles while locking mandatory tags in place.',
+    quote: 'Caption Spinner rewrites fresh angles across pages while locking mandatory tags in place.',
     resultTag: '41 Clips · 0 Rejections',
     verifiedAt: new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString(),
     relativeTimeLabel: 'Verified 5d ago',
@@ -182,8 +180,7 @@ const CURATED_REVIEWS_FALLBACK: PublicVerifiedReview[] = [
     planTier: 'pro',
     rating: 5,
     platformNiche: 'TikTok · Streamer Marathons',
-    quote:
-      'Winner X-Ray broke down the exact 2-second visual hook on a #1 leaderboard clip, and Rejection Shield caught a missed @mention before I submitted for payout.',
+    quote: 'Winner X-Ray broke down the #1 2-second visual hook and Rejection Shield caught a missed tag.',
     resultTag: '+$1,180.00 Verified Payout',
     verifiedAt: new Date(Date.now() - 6 * 24 * 60 * 60 * 1000).toISOString(),
     relativeTimeLabel: 'Verified 6d ago',
@@ -196,14 +193,113 @@ const CURATED_REVIEWS_FALLBACK: PublicVerifiedReview[] = [
     planTier: 'agency',
     rating: 5,
     platformNiche: 'YouTube Shorts · Brand Bounties',
-    quote:
-      'Campaign Radar burn velocity alerts warn our pod whenever a pool drops under 25% remaining so editors never waste a full render on an almost-empty campaign.',
+    quote: 'Burn velocity alerts warn our pod below 25% pool remaining so we never edit on empty briefs.',
     resultTag: '98.6% Approval Rate',
     verifiedAt: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString(),
     relativeTimeLabel: 'Verified 1w ago',
     source: 'curated',
   },
 ];
+
+type HeroNicheFilter = 'all' | 'podcasts' | 'gaming' | 'ugc' | 'high_cpm';
+
+const HERO_NICHE_FILTERS: Array<{ id: HeroNicheFilter; label: string }> = [
+  { id: 'all', label: 'All Pools' },
+  { id: 'podcasts', label: 'Podcasts' },
+  { id: 'gaming', label: 'Gaming' },
+  { id: 'ugc', label: 'UGC Apps' },
+  { id: 'high_cpm', label: 'High CPM $2+' },
+];
+
+const CARD01_BRIEF_ARCHETYPES = [
+  {
+    niche: 'Podcast Clipping',
+    source: 'YouTube + Google Doc',
+    cpm: '$2.00 CPM',
+    ruleBadge: 'Bio Tag',
+    cutoff: 'Post-May 08 Cutoff',
+    tags: '@tomsegura · #podcast',
+  },
+  {
+    niche: 'Gaming Bounty',
+    source: 'Content Rewards Brief',
+    cpm: '$2.50 CPM',
+    ruleBadge: '10s Min',
+    cutoff: 'Post-May 14 Cutoff',
+    tags: '@foltyn · #gta6',
+  },
+  {
+    niche: 'UGC App',
+    source: 'App Brief + Notion Spec',
+    cpm: '$3.00 CPM',
+    ruleBadge: 'Pinned CTA',
+    cutoff: 'Post-May 17 Cutoff',
+    tags: '@apexhabits · #ugc',
+  },
+  {
+    niche: 'Creator Clips',
+    source: 'Drive Sync + Brief',
+    cpm: '$1.50 CPM',
+    ruleBadge: 'Drive Sync',
+    cutoff: 'Post-May 11 Cutoff',
+    tags: '@creatoreconomy · #whop',
+  },
+] as const;
+
+const EMOJI_STRIP_REGEX = /\p{Extended_Pictographic}/gu;
+
+function stripEmojiText(raw: string): string {
+  return String(raw || '').replace(EMOJI_STRIP_REGEX, '').replace(/\s+/g, ' ').trim();
+}
+
+function sanitizeDisplayReviews(
+  incoming: PublicVerifiedReview[],
+  fallback: PublicVerifiedReview[]
+): PublicVerifiedReview[] {
+  const cleaned: PublicVerifiedReview[] = incoming
+    .map((r): PublicVerifiedReview => {
+      const quote = stripEmojiText(r.quote);
+      const displayName = stripEmojiText(r.displayName) || 'c****';
+      const platformNiche = stripEmojiText(r.platformNiche) || 'Short-Form Creator';
+      const resultTag = r.resultTag ? stripEmojiText(r.resultTag) : undefined;
+      return { ...r, quote, displayName, platformNiche, resultTag };
+    })
+    .filter((r) => {
+      if (r.quote.length < 16) return false;
+      if (/(.)\1{4,}/i.test(r.quote)) return false;
+      return true;
+    })
+    .map((r) => ({
+      ...r,
+      quote: r.quote.length > 118 ? `${r.quote.slice(0, 115).trimEnd()}...` : r.quote,
+    }));
+
+  if (cleaned.length >= 6) return cleaned;
+  const seenIds = new Set(cleaned.map((r) => r.id));
+  const merged = [...cleaned];
+  for (const fb of fallback) {
+    if (!seenIds.has(fb.id)) {
+      merged.push(fb);
+    }
+  }
+  return merged;
+}
+
+function matchesHeroNicheFilter(item: PublicAuditFeedItem, filter: HeroNicheFilter): boolean {
+  if (filter === 'all') return true;
+  if (filter === 'high_cpm') return item.cpmRate >= 2.0;
+  const hay = `${item.campaignTitle} ${item.campaignSlug}`.toLowerCase();
+  if (filter === 'podcasts') {
+    return /podcast|segura|impaulsive|creator|preposterous|comedy|koy/.test(hay);
+  }
+  if (filter === 'gaming') {
+    return /gta|foltyn|gattouz|gaming|kai|stream|marathon/.test(hay);
+  }
+  if (filter === 'ugc') {
+    return /biz2gig|ugc|apex|habit|app|danny/.test(hay);
+  }
+  return true;
+}
 
 function maskPreviewHandle(raw?: string | null): string {
   const cleaned = String(raw || '').trim();
@@ -293,6 +389,21 @@ export function LandingPage({
   const [copiedShowcaseKey, setCopiedShowcaseKey] = useState<string | null>(null);
   const laserTimerRef = useRef<number | null>(null);
 
+  const [heroNicheFilter, setHeroNicheFilter] = useState<HeroNicheFilter>('all');
+  const [commandOpen, setCommandOpen] = useState(false);
+  const [commandQuery, setCommandQuery] = useState('');
+  const commandInputRef = useRef<HTMLInputElement>(null);
+
+  // Interactive 3D tilt refs for Hero preview card & Workspace showcase
+  const heroCardTiltRef = useRef<HTMLDivElement>(null);
+  const showcaseFrameTiltRef = useRef<HTMLDivElement>(null);
+
+  // Dynamic 2.8s Card 01 scanner index
+  const [scannerArchetypeIdx, setScannerArchetypeIdx] = useState(0);
+
+  // Comparison batch toggle ("Simulate 10 Clips")
+  const [simulateTenClips, setSimulateTenClips] = useState(false);
+
   // Pricing 3D & Live Launch Window state
   const [pricingInView, setPricingInView] = useState<boolean>(false);
   const [storedRefCode, setStoredRefCode] = useState<string | null>(() =>
@@ -303,10 +414,10 @@ export function LandingPage({
   );
   const [countdownNowMs, setCountdownNowMs] = useState<number>(() => Date.now());
 
-  // Free Clipper Mini-Tools state
+  // Zero-typing mouse-interactive Mini-Tools state
   const [miniToolTab, setMiniToolTab] = useState<'cpm' | 'precheck'>('cpm');
-  const [toolTargetPayout, setToolTargetPayout] = useState<string>('500');
-  const [toolCpmRate, setToolCpmRate] = useState<string>('2.00');
+  const [toolTargetPayoutUsd, setToolTargetPayoutUsd] = useState<number>(1000);
+  const [toolCpmRateNum, setToolCpmRateNum] = useState<number>(2.0);
   const [toolCaptionDraft, setToolCaptionDraft] = useState<string>(
     'Watch how this mindset shift works @cashonlyjon #CrawfordLegacyGroup'
   );
@@ -360,10 +471,10 @@ export function LandingPage({
   const cpmCalcResult = useMemo(
     () =>
       calculateCpmViewTarget({
-        targetPayoutUsd: Number(toolTargetPayout),
-        cpmUsd: Number(toolCpmRate),
+        targetPayoutUsd: toolTargetPayoutUsd,
+        cpmUsd: toolCpmRateNum,
       }),
-    [toolTargetPayout, toolCpmRate]
+    [toolTargetPayoutUsd, toolCpmRateNum]
   );
 
   const preCheckResult = useMemo(
@@ -374,6 +485,36 @@ export function LandingPage({
       }),
     [toolCaptionDraft, toolRequiredTags]
   );
+
+  // Global Cmd+K / Ctrl+K shortcut for Landing Command Palette
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandOpen((prev) => !prev);
+      } else if (e.key === 'Escape' && commandOpen) {
+        setCommandOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [commandOpen]);
+
+  useEffect(() => {
+    if (!commandOpen) return;
+    const raf = window.requestAnimationFrame(() => {
+      commandInputRef.current?.focus();
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [commandOpen]);
+
+  // Card 01: Dynamic multi-brief scanner cycling every 2.8 seconds
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setScannerArchetypeIdx((prev) => (prev + 1) % CARD01_BRIEF_ARCHETYPES.length);
+    }, 2800);
+    return () => window.clearInterval(timer);
+  }, []);
 
   // Wall of Proof (Verified Reviews) state
   const [reviews, setReviews] = useState<PublicVerifiedReview[]>(CURATED_REVIEWS_FALLBACK);
@@ -476,13 +617,32 @@ export function LandingPage({
     return [...liveAudits, ...curated];
   }, [liveAuditFeed]);
 
-  const showcaseItems = useMemo(() => auditOnlyFeed.slice(0, 5), [auditOnlyFeed]);
-  const quickTryChips = useMemo(
-    () => auditOnlyFeed.filter((item) => Boolean(item.campaignUrl)).slice(0, 3),
-    [auditOnlyFeed]
-  );
+  const showcaseItems = useMemo(() => auditOnlyFeed.slice(0, 6), [auditOnlyFeed]);
+  const quickTryChips = useMemo(() => {
+    const withUrls = auditOnlyFeed.filter((item) => Boolean(item.campaignUrl));
+    const filtered = withUrls.filter((item) => matchesHeroNicheFilter(item, heroNicheFilter));
+    return (filtered.length > 0 ? filtered : withUrls).slice(0, 3);
+  }, [auditOnlyFeed, heroNicheFilter]);
   const activeShowcaseIndex = showcaseItems.length > 0 ? showcaseIndex % showcaseItems.length : 0;
   const currentShowcase = showcaseItems[activeShowcaseIndex] || showcaseItems[0];
+
+  const matchingPoolCount = useMemo(
+    () => auditOnlyFeed.filter((c) => c.cpmRate >= toolCpmRateNum).length,
+    [auditOnlyFeed, toolCpmRateNum]
+  );
+
+  const displayReviews = useMemo(
+    () => sanitizeDisplayReviews(reviews, CURATED_REVIEWS_FALLBACK),
+    [reviews]
+  );
+  const topMarqueeReviews = useMemo(
+    () => displayReviews.filter((_, idx) => idx % 2 === 0),
+    [displayReviews]
+  );
+  const bottomMarqueeReviews = useMemo(() => {
+    const odds = displayReviews.filter((_, idx) => idx % 2 === 1);
+    return odds.length > 0 ? odds : displayReviews;
+  }, [displayReviews]);
 
   useEffect(() => {
     const captured = captureReferralCodeFromUrl();
@@ -571,9 +731,51 @@ export function LandingPage({
     }, 1600);
   }
 
+  function apply3DTilt(
+    el: HTMLDivElement | null,
+    e: React.MouseEvent<HTMLDivElement>,
+    maxDeg = 4.2
+  ) {
+    if (!el) return;
+    if (
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return;
+    }
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const px = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const py = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+    const rx = (0.5 - py) * maxDeg * 2;
+    const ry = (px - 0.5) * maxDeg * 2;
+    el.style.transform = `perspective(1000px) rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg)`;
+  }
+
+  function reset3DTilt(el: HTMLDivElement | null) {
+    if (!el) return;
+    el.style.transform = 'perspective(1000px) rotateX(0deg) rotateY(0deg)';
+  }
+
   function handleSelectAuditedCampaign(item: PublicAuditFeedItem) {
     setHeroUrl(item.campaignUrl);
     setHeroError(null);
+    const matchingIdx = showcaseItems.findIndex(
+      (s) => s.campaignSlug === item.campaignSlug || s.id === item.id
+    );
+    if (matchingIdx >= 0) {
+      setShowcaseIndex(matchingIdx);
+    }
+    const detail = getShowcaseDetailForItem(item);
+    setQuickTryCompanionPreview({
+      slug: item.campaignSlug,
+      title: item.campaignTitle,
+      cpmRate: item.cpmRate,
+      budgetRemaining: detail.budgetRemaining,
+      budgetPercent: detail.budgetPercent,
+      rulesCount: item.rulesCount,
+    });
+    triggerShowcaseTransition();
     setHighlightAnalyze(true);
     if (highlightTimerRef.current) {
       window.clearTimeout(highlightTimerRef.current);
@@ -587,26 +789,64 @@ export function LandingPage({
 
   function handleHeroSubmit(e: React.FormEvent) {
     e.preventDefault();
-    const cleaned = heroUrl.trim();
-    if (!cleaned) {
-      setHeroError('Paste a contentrewards.com campaign link to continue.');
+    const raw = heroUrl.trim();
+    if (!raw) {
+      setHeroError('Paste a contentrewards.com campaign link or type a keyword to search pools.');
       return;
     }
+
+    const normalizedUrl = /^contentrewards\.com\//i.test(raw) ? `https://${raw}` : raw;
+    const looksLikeUrl =
+      /^https?:\/\//i.test(normalizedUrl) || /\.(com|co|io|app|org|net)\//i.test(normalizedUrl);
+
+    if (!looksLikeUrl) {
+      // Treat plain text as a fast pool search query inside the Command Palette
+      setHeroError(null);
+      setCommandQuery(raw);
+      setCommandOpen(true);
+      return;
+    }
+
     try {
-      const parsed = new URL(cleaned);
+      const parsed = new URL(normalizedUrl);
       if (!/^https?:$/i.test(parsed.protocol)) {
         throw new Error('Invalid URL protocol');
       }
     } catch {
-      setHeroError('Enter a valid URL starting with https://');
+      setHeroError('Enter a valid URL starting with https:// or search by keyword.');
       return;
     }
 
     setHeroError(null);
     if (user?.id) {
-      onAnalyzeFromHero(cleaned);
+      onAnalyzeFromHero(normalizedUrl);
     } else {
-      onOpenAuth('register', cleaned);
+      onOpenAuth('register', normalizedUrl);
+    }
+  }
+
+  function handleSelectNicheFilter(filter: HeroNicheFilter) {
+    playCopyTick();
+    setHeroNicheFilter(filter);
+    const matches = auditOnlyFeed.filter((item) => matchesHeroNicheFilter(item, filter));
+    const firstMatch = matches[0];
+    if (firstMatch) {
+      const idx = showcaseItems.findIndex(
+        (s) => s.campaignSlug === firstMatch.campaignSlug || s.id === firstMatch.id
+      );
+      if (idx >= 0) {
+        setShowcaseIndex(idx);
+        triggerShowcaseTransition();
+      }
+      const detail = getShowcaseDetailForItem(firstMatch);
+      setQuickTryCompanionPreview({
+        slug: firstMatch.campaignSlug,
+        title: firstMatch.campaignTitle,
+        cpmRate: firstMatch.cpmRate,
+        budgetRemaining: detail.budgetRemaining,
+        budgetPercent: detail.budgetPercent,
+        rulesCount: firstMatch.rulesCount,
+      });
     }
   }
 
@@ -765,14 +1005,15 @@ export function LandingPage({
 
   return (
     <div className="relative min-h-screen bg-[#09090B] text-zinc-100 flex flex-col overflow-x-hidden">
+      {/* Ambient Radial Emerald / Cyan Studio Mesh & 3D Depth Floor */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 h-[620px] studio-spotlight"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 h-[540px] studio-grid-bg"
-      />
+        className="pointer-events-none absolute inset-x-0 top-0 h-[760px] overflow-hidden"
+      >
+        <div className="absolute inset-0 studio-spotlight animate-hero-mesh" />
+        <div className="absolute -top-24 left-1/2 -translate-x-1/2 w-[920px] h-[460px] rounded-full bg-[radial-gradient(ellipse_at_center,rgba(16,185,129,0.16),rgba(6,182,212,0.08)_46%,transparent_74%)] blur-3xl animate-hero-mesh" />
+        <div className="absolute inset-x-[-10%] top-12 h-[560px] studio-perspective-grid opacity-60" />
+      </div>
       <PWAInstallBanner />
       {maintenanceStatus?.mode === 'full' && user?.is_admin && (
         <AdminMaintenanceBypassBar
@@ -853,8 +1094,8 @@ export function LandingPage({
         </div>
       </div>
 
-      {/* Slim 56px Studio Header */}
-      <header className="relative h-14 border-b border-zinc-800/80 bg-[#09090B]/90 backdrop-blur-md sticky top-0 z-40">
+      {/* Slim 56px Glassmorphism Studio Header */}
+      <header className="relative h-14 border-b border-white/[0.08] bg-[#09090B]/75 backdrop-blur-xl sticky top-0 z-40 shadow-[0_8px_32px_rgba(0,0,0,0.35)]">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-full flex items-center justify-between gap-6">
           <a
             href="#top"
@@ -870,32 +1111,32 @@ export function LandingPage({
           <nav className="hidden md:flex items-center gap-7 text-xs font-medium text-zinc-400">
             <a
               href="#preview"
-              className="hover:text-zinc-100 transition-colors whitespace-nowrap shrink-0"
+              className="relative py-1 hover:text-zinc-100 transition-colors whitespace-nowrap shrink-0 after:absolute after:inset-x-0 after:bottom-0 after:h-[1.5px] after:bg-emerald-400 after:shadow-[0_0_8px_rgba(52,211,153,0.7)] after:scale-x-0 hover:after:scale-x-100 after:transition-transform after:origin-center"
             >
               Preview
             </a>
             <a
               href="#workflow"
-              className="hover:text-zinc-100 transition-colors whitespace-nowrap shrink-0"
+              className="relative py-1 hover:text-zinc-100 transition-colors whitespace-nowrap shrink-0 after:absolute after:inset-x-0 after:bottom-0 after:h-[1.5px] after:bg-emerald-400 after:shadow-[0_0_8px_rgba(52,211,153,0.7)] after:scale-x-0 hover:after:scale-x-100 after:transition-transform after:origin-center"
             >
               Workflow
             </a>
             <a
               href="#compare"
-              className="hover:text-zinc-100 transition-colors whitespace-nowrap shrink-0"
+              className="relative py-1 hover:text-zinc-100 transition-colors whitespace-nowrap shrink-0 after:absolute after:inset-x-0 after:bottom-0 after:h-[1.5px] after:bg-emerald-400 after:shadow-[0_0_8px_rgba(52,211,153,0.7)] after:scale-x-0 hover:after:scale-x-100 after:transition-transform after:origin-center"
             >
               Why Clipfy
             </a>
             <a
               href="#pricing"
-              className="hover:text-zinc-100 transition-colors whitespace-nowrap shrink-0"
+              className="relative py-1 hover:text-zinc-100 transition-colors whitespace-nowrap shrink-0 after:absolute after:inset-x-0 after:bottom-0 after:h-[1.5px] after:bg-emerald-400 after:shadow-[0_0_8px_rgba(52,211,153,0.7)] after:scale-x-0 hover:after:scale-x-100 after:transition-transform after:origin-center"
             >
               Pricing
             </a>
             <button
               type="button"
               onClick={() => setLeaderboardOpen(true)}
-              className="hover:text-zinc-100 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              className="relative py-1 hover:text-zinc-100 transition-colors cursor-pointer whitespace-nowrap shrink-0 after:absolute after:inset-x-0 after:bottom-0 after:h-[1.5px] after:bg-emerald-400 after:shadow-[0_0_8px_rgba(52,211,153,0.7)] after:scale-x-0 hover:after:scale-x-100 after:transition-transform after:origin-center"
             >
               Leaderboard
             </button>
@@ -903,7 +1144,7 @@ export function LandingPage({
               <button
                 type="button"
                 onClick={() => setReferralOpen(true)}
-                className="hover:text-zinc-100 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                className="relative py-1 hover:text-zinc-100 transition-colors cursor-pointer whitespace-nowrap shrink-0 after:absolute after:inset-x-0 after:bottom-0 after:h-[1.5px] after:bg-emerald-400 after:shadow-[0_0_8px_rgba(52,211,153,0.7)] after:scale-x-0 hover:after:scale-x-100 after:transition-transform after:origin-center"
               >
                 Referrals
               </button>
@@ -914,13 +1155,13 @@ export function LandingPage({
             <button
               type="button"
               onClick={() => {
-                const trig = document.getElementById('studio-command-palette-trigger');
-                trig?.click();
+                playCopyTick();
+                setCommandOpen(true);
               }}
-              className="h-9 px-2.5 rounded-lg bg-[#111113] border border-zinc-800 hover:border-zinc-600 text-xs font-medium text-zinc-400 hover:text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-              title="Open Command Palette (⌘K)"
+              className="h-9 px-3 rounded-lg bg-white/[0.04] border border-white/10 hover:border-emerald-500/45 hover:shadow-[0_0_16px_rgba(16,185,129,0.2)] text-xs font-medium text-zinc-300 hover:text-zinc-100 inline-flex items-center gap-2 cursor-pointer transition-all whitespace-nowrap"
+              title="Open Command Search (⌘K)"
             >
-              <Search className="w-3.5 h-3.5" strokeWidth={1.75} />
+              <Search className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} />
               <span className="hidden sm:inline">Search ⌘K</span>
             </button>
 
@@ -1005,38 +1246,52 @@ export function LandingPage({
             Audit Content Rewards briefs, surface post-cutoff winners, pinpoint YouTube timestamps, and verify caption compliance before you publish.
           </p>
 
-          {/* Integrated Command-Style URL Input Bar */}
-          <div className="pt-2 max-w-2xl mx-auto">
+          {/* Integrated Glowing Center Hero Command & Campaign Bar */}
+          <div className="pt-2 max-w-3xl mx-auto">
             <form
               onSubmit={handleHeroSubmit}
-              className="flex flex-col sm:flex-row gap-1.5 bg-[#111113] border border-zinc-800 focus-within:border-zinc-600 rounded-xl p-1.5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06),0_20px_50px_rgba(0,0,0,0.45)] transition-colors"
+              className="relative flex flex-col sm:flex-row gap-2 bg-[#111113]/95 backdrop-blur-xl border border-emerald-500/30 focus-within:border-emerald-400/75 rounded-2xl p-2 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08),0_0_45px_rgba(16,185,129,0.14),0_20px_50px_rgba(0,0,0,0.55)] transition-all"
             >
-              <div className="relative flex-1">
-                <Link2
-                  className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                  strokeWidth={1.75}
+              <div className="relative flex-1 flex items-center">
+                <Search
+                  className="w-4 h-4 text-emerald-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                  strokeWidth={1.85}
                 />
                 <input
                   ref={heroInputRef}
-                  type="url"
-                  required
+                  type="text"
                   value={heroUrl}
-                  onChange={(e) => setHeroUrl(e.target.value)}
-                  placeholder="https://contentrewards.com/c/campaigns/..."
-                  aria-label="Content Rewards campaign URL"
-                  className="w-full h-11 pl-10 pr-3.5 rounded-lg bg-transparent text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+                  onChange={(e) => {
+                    setHeroUrl(e.target.value);
+                    if (heroError) setHeroError(null);
+                  }}
+                  placeholder="Paste any Content Rewards link or search active pools (⌘K)..."
+                  aria-label="Paste any Content Rewards link or search active pools"
+                  className="w-full h-12 pl-10 pr-16 rounded-xl bg-transparent text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
                 />
+                <button
+                  type="button"
+                  onClick={() => {
+                    playCopyTick();
+                    setCommandQuery(heroUrl.trim());
+                    setCommandOpen(true);
+                  }}
+                  className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-md bg-zinc-900/90 border border-zinc-700/80 hover:border-emerald-500/50 text-[11px] font-code text-zinc-400 hover:text-zinc-200 absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer transition-colors"
+                  title="Search active campaign pools (⌘K)"
+                >
+                  <span>⌘K</span>
+                </button>
               </div>
               <button
                 type="submit"
-                className={`h-11 px-5 rounded-lg text-sm font-medium inline-flex items-center justify-center gap-2 shadow-sm transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`h-12 px-5 rounded-xl text-sm font-semibold inline-flex items-center justify-center gap-2 shadow-sm transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                   highlightAnalyze
-                    ? 'bg-white text-zinc-950 ring-2 ring-emerald-400/75 ring-offset-2 ring-offset-[#111113]'
+                    ? 'bg-emerald-400 text-zinc-950 ring-2 ring-emerald-300/80 ring-offset-2 ring-offset-[#111113]'
                     : 'bg-zinc-100 text-zinc-950 hover:bg-white'
                 }`}
               >
-                <span>Analyze Campaign</span>
-                <ArrowRight className="w-4 h-4" strokeWidth={1.75} />
+                <span>Analyze Brief</span>
+                <ArrowRight className="w-4 h-4" strokeWidth={2} />
               </button>
             </form>
 
@@ -1046,10 +1301,32 @@ export function LandingPage({
               </p>
             )}
 
-            {/* Scrollbar-Free 3-Chip Quick-Try Bar */}
+            {/* Quick-Filter Niche Chips */}
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-1.5">
+              {HERO_NICHE_FILTERS.map((chip) => {
+                const active = heroNicheFilter === chip.id;
+                return (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => handleSelectNicheFilter(chip.id)}
+                    className={`px-3 py-1 rounded-lg text-xs font-medium border transition-all cursor-pointer whitespace-nowrap ${
+                      active
+                        ? 'bg-emerald-500/15 border-emerald-500/45 text-emerald-300 shadow-[0_0_14px_rgba(16,185,129,0.2)]'
+                        : 'bg-[#111113]/80 border-zinc-800 hover:border-zinc-600 text-zinc-400 hover:text-zinc-100'
+                    }`}
+                  >
+                    {chip.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Filtered Live Brief Quick-Try Row */}
             {quickTryChips.length > 0 && (
-              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-                <span className="text-xs text-zinc-500">Try a live brief:</span>
+              <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+                <span className="text-xs text-zinc-500">Live pools:</span>
                 {quickTryChips.map((item) => {
                   const isPreviewSelected =
                     quickTryCompanionPreview?.slug === item.campaignSlug;
@@ -1058,9 +1335,9 @@ export function LandingPage({
                       key={item.id}
                       type="button"
                       onClick={() => handleQuickTryChip(item)}
-                      className={`bg-[#111113] border rounded-full px-3 py-1.5 text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                      className={`bg-[#111113] border rounded-lg px-3 py-1.5 text-xs inline-flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
                         isPreviewSelected
-                          ? 'border-emerald-500/60 text-zinc-100'
+                          ? 'border-emerald-500/60 text-zinc-100 shadow-[0_0_16px_rgba(16,185,129,0.18)]'
                           : 'border-zinc-800 hover:border-zinc-600 text-zinc-300 hover:text-zinc-100'
                       }`}
                     >
@@ -1075,6 +1352,92 @@ export function LandingPage({
               </div>
             )}
           </div>
+
+          {/* Interactive 3D Perspective Hero Studio Preview Card */}
+          {currentShowcase && (
+            <div className="pt-3 max-w-3xl mx-auto">
+              {(() => {
+                const heroDetail = getShowcaseDetailForItem(currentShowcase);
+                return (
+                  <div
+                    ref={heroCardTiltRef}
+                    onMouseMove={(e) => apply3DTilt(heroCardTiltRef.current, e, 3.8)}
+                    onMouseLeave={() => reset3DTilt(heroCardTiltRef.current)}
+                    style={{
+                      transform: 'perspective(1000px) rotateX(0deg) rotateY(0deg)',
+                      transition: 'transform 200ms cubic-bezier(0.16, 1, 0.3, 1)',
+                    }}
+                    className="rounded-2xl bg-gradient-to-b from-[#151519]/95 to-[#0D0D10]/95 border border-white/[0.09] p-4 sm:p-5 text-left shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08),0_24px_64px_rgba(0,0,0,0.65)]"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-zinc-800/80">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 text-[11px] font-mono-num text-emerald-400">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                          <span>3D Studio Live Signal</span>
+                          <span className="text-zinc-600">&middot;</span>
+                          <span className="text-zinc-400">{heroDetail.cutoffDate}</span>
+                        </div>
+                        <div className="text-sm font-semibold text-zinc-100 truncate mt-0.5">
+                          {currentShowcase.campaignTitle}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-4 shrink-0 font-mono-num text-xs">
+                        <div>
+                          <div className="text-[10px] text-zinc-500">Rate</div>
+                          <div className="font-semibold text-emerald-400">
+                            ${currentShowcase.cpmRate.toFixed(2)} CPM
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-zinc-500">Pool Left</div>
+                          <div className="font-semibold text-zinc-100">
+                            {heroDetail.budgetRemaining} ({heroDetail.budgetPercent}%)
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 pt-3 items-center">
+                      <div className="sm:col-span-7 space-y-1.5 text-xs">
+                        <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-400">
+                          <span>Mandatory Brief Rules</span>
+                          <span className="font-mono-num text-emerald-400">
+                            {currentShowcase.rulesCount} rules synced
+                          </span>
+                        </div>
+                        <div className="rounded-lg bg-[#09090B]/90 border border-zinc-800/90 px-3 py-2 font-code text-[11px] text-zinc-200 truncate">
+                          {heroDetail.requiredMention} &middot; {heroDetail.mandatoryHashtags}
+                        </div>
+                      </div>
+
+                      <div className="sm:col-span-5 space-y-1.5">
+                        <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                          <span>Hook Retention Waveform</span>
+                          <span className="font-mono-num text-emerald-400">
+                            {heroDetail.peakVelocityLabel}
+                          </span>
+                        </div>
+                        <div className="h-9 rounded-lg bg-[#09090B]/90 border border-zinc-800/90 px-2 py-1.5 flex items-end gap-1">
+                          {RETENTION_BARS.slice(0, 12).map((barH, idx) => (
+                            <div
+                              key={idx}
+                              style={{
+                                height: `${barH}%`,
+                                animationDelay: `${idx * 110}ms`,
+                              }}
+                              className={`flex-1 rounded-t-sm animate-retention-pulse ${
+                                idx >= 5 && idx <= 8 ? 'bg-emerald-400' : 'bg-cyan-400/45'
+                              }`}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+          )}
 
           {/* Compact Single-Row SLICE Studio Companion Bar */}
           <div
@@ -1223,7 +1586,16 @@ export function LandingPage({
             className="pointer-events-none absolute -inset-x-6 -top-6 bottom-6 rounded-3xl bg-[radial-gradient(ellipse_65%_50%_at_50%_20%,rgba(16,185,129,0.16),transparent_75%)] blur-2xl"
           />
 
-          <div className="showcase-perspective-frame relative rounded-xl bg-[#111113] border border-zinc-800/90 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06),0_32px_90px_rgba(0,0,0,0.65)] overflow-hidden">
+          <div
+            ref={showcaseFrameTiltRef}
+            onMouseMove={(e) => apply3DTilt(showcaseFrameTiltRef.current, e, 2.2)}
+            onMouseLeave={() => reset3DTilt(showcaseFrameTiltRef.current)}
+            style={{
+              transform: 'perspective(1000px) rotateX(0deg) rotateY(0deg)',
+              transition: 'transform 220ms cubic-bezier(0.16, 1, 0.3, 1)',
+            }}
+            className="showcase-perspective-frame relative rounded-xl bg-[#111113] border border-zinc-800/90 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06),0_32px_90px_rgba(0,0,0,0.65)] overflow-hidden"
+          >
             {/* Synchronized 5.5s Progress Bar */}
             <div className="absolute top-0 inset-x-0 h-0.5 bg-zinc-800 z-20 overflow-hidden">
               <div
@@ -1673,46 +2045,73 @@ export function LandingPage({
           </div>
         </section>
 
-        {/* 2B. Animated 5-Node Clipper Stack & Ecosystem Strip */}
+        {/* 2B. Animated SVG Data-Flow Ecosystem Pipeline */}
         <section
           aria-label="Works Natively With Your Clipping Stack"
-          className="max-w-5xl mx-auto mt-10 bg-[#111113]/80 border border-zinc-800 rounded-2xl p-4 sm:p-5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)]"
+          className="max-w-5xl mx-auto mt-10 bg-[#111113]/85 border border-zinc-800 rounded-2xl p-5 sm:p-6 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)]"
         >
-          <div className="text-center mb-4 space-y-1">
-            <div className="text-[11px] uppercase tracking-widest text-zinc-500">
-              END-TO-END ECOSYSTEM COMPATIBILITY
+          <div className="text-center mb-5 space-y-1">
+            <div className="text-[11px] uppercase tracking-widest text-emerald-400 font-medium">
+              END-TO-END ECOSYSTEM PIPELINE
             </div>
-            <h3 className="text-sm font-medium text-zinc-200">
+            <h3 className="text-sm font-semibold text-zinc-100">
               Works Natively With Your Clipping Stack
             </h3>
           </div>
 
           <div className="relative grid grid-cols-2 sm:grid-cols-5 gap-3">
-            {/* Animated Dashed Flow Connector Line (Desktop) */}
+            {/* Animated SVG Signal Pipeline with Continuous Left-to-Right Light Pulses */}
             <svg
               aria-hidden="true"
-              viewBox="0 0 1000 4"
+              viewBox="0 0 1000 8"
               preserveAspectRatio="none"
-              className="hidden sm:block pointer-events-none absolute left-[10%] right-[10%] top-[28px] w-[80%] h-1 z-0 overflow-visible"
+              className="hidden sm:block pointer-events-none absolute left-[10%] right-[10%] top-[28px] w-[80%] h-2 z-0 overflow-visible"
             >
+              <defs>
+                <linearGradient id="clipfySignalLine" x1="0%" y1="0%" x2="100%" y2="0%">
+                  <stop offset="0%" stopColor="#10B981" />
+                  <stop offset="50%" stopColor="#34D399" />
+                  <stop offset="100%" stopColor="#22D3EE" />
+                </linearGradient>
+                <filter id="clipfySignalGlow" x="-20%" y="-200%" width="140%" height="500%">
+                  <feGaussianBlur stdDeviation="2.5" result="blur" />
+                  <feMerge>
+                    <feMergeNode in="blur" />
+                    <feMergeNode in="SourceGraphic" />
+                  </feMerge>
+                </filter>
+              </defs>
               <line
                 x1="0"
-                y1="2"
+                y1="4"
                 x2="1000"
-                y2="2"
+                y2="4"
                 stroke="rgba(63, 63, 70, 0.55)"
                 strokeWidth="1.5"
               />
               <line
                 x1="0"
-                y1="2"
+                y1="4"
                 x2="1000"
-                y2="2"
-                stroke="rgba(52, 211, 153, 0.5)"
-                strokeWidth="1.5"
-                strokeDasharray="6 6"
-                className="animate-ecosystem-dash"
+                y2="4"
+                stroke="url(#clipfySignalLine)"
+                strokeWidth="2.5"
+                strokeLinecap="round"
+                filter="url(#clipfySignalGlow)"
+                className="animate-signal-travel"
               />
+              <circle r="4" cy="4" fill="#34D399" filter="url(#clipfySignalGlow)">
+                <animate attributeName="cx" values="0;1000" dur="2.8s" repeatCount="indefinite" />
+              </circle>
+              <circle r="3" cy="4" fill="#22D3EE" filter="url(#clipfySignalGlow)">
+                <animate
+                  attributeName="cx"
+                  values="0;1000"
+                  dur="2.8s"
+                  begin="1.4s"
+                  repeatCount="indefinite"
+                />
+              </circle>
             </svg>
 
             {[
@@ -1746,11 +2145,11 @@ export function LandingPage({
               return (
                 <div
                   key={node.title}
-                  className={`relative z-10 flex flex-col items-center text-center gap-2 rounded-xl bg-[#09090B]/95 border border-zinc-800/90 hover:border-zinc-700 px-3 py-3 transition-colors ${
+                  className={`group/node relative z-10 flex flex-col items-center text-center gap-2 rounded-xl bg-[#09090B]/95 border border-zinc-800/90 hover:border-emerald-500/45 hover:-translate-y-1.5 hover:shadow-[0_14px_30px_rgba(16,185,129,0.14)] px-3 py-3.5 transition-all duration-300 ${
                     nodeIdx === 4 ? 'col-span-2 sm:col-span-1' : ''
                   }`}
                 >
-                  <div className="w-8 h-8 rounded-lg bg-[#111113] border border-zinc-800 flex items-center justify-center shrink-0">
+                  <div className="w-9 h-9 rounded-lg bg-[#111113] border border-zinc-800 group-hover/node:border-emerald-500/40 group-hover/node:shadow-[0_0_16px_rgba(16,185,129,0.28)] flex items-center justify-center shrink-0 transition-all">
                     <IconComp className="w-4 h-4 text-emerald-400" strokeWidth={1.75} />
                   </div>
                   <div className="space-y-0.5">
@@ -1775,258 +2174,391 @@ export function LandingPage({
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {/* Card 01: Ingest Briefs & Linked Docs */}
-            <div className="bg-[#111113] border border-zinc-800 hover:border-zinc-600 rounded-xl p-6 transition-all duration-300 hover:-translate-y-1 shadow-xl flex flex-col justify-between space-y-5">
-              {/* Animated Mini Node Schematic */}
-              <div className="rounded-lg bg-[#09090B] border border-zinc-800/80 p-3.5 space-y-3">
-                <div className="flex items-center justify-between gap-2 text-[11px]">
-                  <div className="space-y-1.5 shrink-0">
-                    <div className="px-2 py-1 rounded bg-[#18181B] border border-zinc-800 text-zinc-300 font-code flex items-center gap-1.5">
-                      <Link2 className="w-3 h-3 text-indigo-400" strokeWidth={1.75} />
-                      <span>contentrewards.com</span>
-                    </div>
-                    <div className="px-2 py-1 rounded bg-[#18181B] border border-zinc-800 text-zinc-300 font-code flex items-center gap-1.5">
-                      <FileText className="w-3 h-3 text-zinc-400" strokeWidth={1.75} />
-                      <span>Google Doc</span>
-                    </div>
-                  </div>
+            {/* Card 01: Dynamic 2.8s Multi-Brief Scanner */}
+            <TiltSpotlightCard
+              tone="emerald"
+              maxTiltDeg={3}
+              className="rounded-xl bg-[#111113] border border-zinc-800 hover:border-emerald-500/40 p-6 shadow-xl"
+            >
+              <div className="h-full flex flex-col justify-between space-y-5">
+                {(() => {
+                  const activeArchetype =
+                    CARD01_BRIEF_ARCHETYPES[scannerArchetypeIdx % CARD01_BRIEF_ARCHETYPES.length];
+                  return (
+                    <div className="relative rounded-lg bg-[#09090B] border border-zinc-800/90 p-3.5 overflow-hidden">
+                      {/* Sweeping Vertical Laser Scanline */}
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-x-0 h-8 bg-gradient-to-b from-transparent via-emerald-400/20 to-emerald-400/45 border-b border-emerald-400/80 shadow-[0_4px_14px_rgba(52,211,153,0.45)] animate-scanner-laser-y z-10"
+                      />
 
-                  {/* Animated Connector Track */}
-                  <div className="relative flex-1 h-px bg-zinc-800 mx-1 overflow-visible">
-                    <span className="absolute -top-[3px] left-0 w-2 h-2 rounded-full bg-emerald-400 animate-packet-flow" />
-                  </div>
+                      <div className="relative z-0 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className="font-mono-num uppercase tracking-wider text-emerald-400 font-semibold">
+                            Scanning Live Brief
+                          </span>
+                          <div className="flex items-center gap-1" aria-hidden="true">
+                            {CARD01_BRIEF_ARCHETYPES.map((arch, dotIdx) => (
+                              <span
+                                key={arch.niche}
+                                className={`h-1.5 rounded-full transition-all duration-300 ${
+                                  dotIdx === scannerArchetypeIdx
+                                    ? 'w-3.5 bg-emerald-400'
+                                    : 'w-1.5 bg-zinc-700'
+                                }`}
+                              />
+                            ))}
+                          </div>
+                        </div>
 
-                  {/* Verified Output Chips */}
-                  <div className="space-y-1.5 shrink-0 text-right">
-                    <div className="px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 font-mono-num font-medium">
-                      $2.00 CPM
+                        <div
+                          key={activeArchetype.niche}
+                          className="rounded-md bg-[#131317] border border-zinc-800 p-2.5 space-y-2 animate-studio-enter"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold text-zinc-100 truncate">
+                                {activeArchetype.niche}
+                              </div>
+                              <div className="text-[10px] font-code text-zinc-400 truncate">
+                                {activeArchetype.source}
+                              </div>
+                            </div>
+                            <span className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-[11px] font-mono-num font-semibold text-emerald-300 shrink-0">
+                              {activeArchetype.cpm}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-zinc-800/80 text-[10px] font-code">
+                            <span className="text-cyan-300 truncate">{activeArchetype.tags}</span>
+                            <span className="text-emerald-400 font-semibold shrink-0">
+                              {activeArchetype.ruleBadge}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
                     </div>
-                    <div className="px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 font-code">
-                      #mandatory
-                    </div>
-                    <div className="px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 font-mono-num">
-                      Cutoff Date
-                    </div>
+                  );
+                })()}
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-mono-num font-medium text-emerald-400">01</span>
+                    <span className="text-[11px] font-mono-num text-zinc-500">Multi-Brief Scanner</span>
                   </div>
+                  <h3 className="text-base font-semibold text-zinc-100">
+                    Ingest Briefs &amp; Linked Docs
+                  </h3>
+                  <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
+                    Extracts Content Rewards pages and Google Docs to isolate hashtags, bio links, CPM rates, and start-date cutoffs.
+                  </p>
                 </div>
               </div>
-
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-mono-num font-medium text-indigo-400">01</span>
-                  <span className="text-[11px] font-mono-num text-zinc-500">Brief Parser</span>
-                </div>
-                <h3 className="text-base font-semibold text-zinc-100">
-                  Ingest Briefs &amp; Linked Docs
-                </h3>
-                <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
-                  Extracts Content Rewards pages and Google Docs to isolate hashtags, bio links, CPM rates, and start-date cutoffs.
-                </p>
-              </div>
-            </div>
+            </TiltSpotlightCard>
 
             {/* Card 02: Pinpoint Viral Cuts & Hooks */}
-            <div className="bg-[#111113] border border-zinc-800 hover:border-zinc-600 rounded-xl p-6 transition-all duration-300 hover:-translate-y-1 shadow-xl flex flex-col justify-between space-y-5">
-              {/* Animated Mini Video-Timeline Scrubber */}
-              <div className="rounded-lg bg-[#09090B] border border-zinc-800/80 p-3.5 space-y-3">
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="font-code text-zinc-200 flex items-center gap-1.5">
-                    <Scissors className="w-3 h-3 text-indigo-400" strokeWidth={1.75} />
-                    <span>14:22 — 15:08</span>
-                  </span>
-                  <span className="px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30 font-mono-num font-semibold text-emerald-400">
-                    94/100 Hook Score
-                  </span>
-                </div>
+            <TiltSpotlightCard
+              tone="indigo"
+              maxTiltDeg={3}
+              className="rounded-xl bg-[#111113] border border-zinc-800 hover:border-indigo-500/40 p-6 shadow-xl"
+            >
+              <div className="h-full flex flex-col justify-between space-y-5">
+                <div className="rounded-lg bg-[#09090B] border border-zinc-800/80 p-3.5 space-y-3">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-code text-zinc-200 flex items-center gap-1.5">
+                      <Scissors className="w-3 h-3 text-indigo-400" strokeWidth={1.75} />
+                      <span>14:22 — 15:08</span>
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30 font-mono-num font-semibold text-emerald-400">
+                      94/100 Hook Score
+                    </span>
+                  </div>
 
-                {/* Retention Waveform + Moving Playhead */}
-                <div className="relative h-12 rounded bg-[#141417] border border-zinc-800/70 px-2 py-1.5 flex items-end gap-1 overflow-hidden">
-                  {RETENTION_BARS.map((height, idx) => {
-                    const isPeak = idx >= 5 && idx <= 9;
-                    return (
-                      <div
-                        key={idx}
-                        className={`flex-1 rounded-t-sm transition-colors ${
-                          isPeak ? 'bg-emerald-400/80' : 'bg-zinc-700/70'
-                        }`}
-                        style={{ height: `${height}%` }}
-                      />
-                    );
-                  })}
-                  <div className="absolute inset-y-0 left-0 right-0 pointer-events-none">
-                    <div className="h-full w-full animate-playhead-sweep">
-                      <div className="w-0.5 h-full bg-white shadow-[0_0_8px_rgba(255,255,255,0.9)]" />
+                  {/* Continuously Animated Retention Waveform + Scanning Playhead */}
+                  <div className="relative h-12 rounded bg-[#141417] border border-zinc-800/70 px-2 py-1.5 flex items-end gap-1 overflow-hidden">
+                    {RETENTION_BARS.map((height, idx) => {
+                      const isPeak = idx >= 5 && idx <= 9;
+                      return (
+                        <div
+                          key={idx}
+                          className={`flex-1 rounded-t-sm animate-retention-pulse ${
+                            isPeak ? 'bg-emerald-400/85' : 'bg-zinc-600/75'
+                          }`}
+                          style={{
+                            height: `${height}%`,
+                            animationDelay: `${idx * 95}ms`,
+                          }}
+                        />
+                      );
+                    })}
+                    <div className="absolute inset-y-0 left-0 right-0 pointer-events-none">
+                      <div className="h-full w-full animate-playhead-sweep">
+                        <div className="w-0.5 h-full bg-white shadow-[0_0_8px_rgba(255,255,255,0.9)]" />
+                      </div>
                     </div>
                   </div>
                 </div>
-              </div>
 
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-mono-num font-medium text-indigo-400">02</span>
-                  <span className="text-[11px] font-mono-num text-zinc-500">Retention Scan</span>
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-mono-num font-medium text-indigo-400">02</span>
+                    <span className="text-[11px] font-mono-num text-zinc-500">Retention Scan</span>
+                  </div>
+                  <h3 className="text-base font-semibold text-zinc-100">
+                    Pinpoint Viral Cuts &amp; Hooks
+                  </h3>
+                  <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
+                    Scan long YouTube podcasts and VODs for 4–5 high-retention timestamps, paired with CapCut beat-sync blueprints.
+                  </p>
                 </div>
-                <h3 className="text-base font-semibold text-zinc-100">
-                  Pinpoint Viral Cuts &amp; Hooks
-                </h3>
-                <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
-                  Scan long YouTube podcasts and VODs for 4–5 high-retention timestamps, paired with CapCut beat-sync blueprints.
-                </p>
               </div>
-            </div>
+            </TiltSpotlightCard>
 
             {/* Card 03: Track Payouts & Budget Burn */}
-            <div className="bg-[#111113] border border-zinc-800 hover:border-zinc-600 rounded-xl p-6 transition-all duration-300 hover:-translate-y-1 shadow-xl flex flex-col justify-between space-y-5">
-              {/* Animated Live Budget Burn + Climbing Sparkline */}
-              <div className="rounded-lg bg-[#09090B] border border-zinc-800/80 p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between text-[11px] font-mono-num">
-                  <span className="text-emerald-400 font-semibold">+$420.00 Verified</span>
-                  <span className="text-amber-400 inline-flex items-center gap-1 animate-burn-pulse">
-                    <Flame className="w-3 h-3" strokeWidth={1.75} />
-                    <span>-$380/hr Burn</span>
-                  </span>
-                </div>
+            <TiltSpotlightCard
+              tone="emerald"
+              maxTiltDeg={3}
+              className="rounded-xl bg-[#111113] border border-zinc-800 hover:border-emerald-500/40 p-6 shadow-xl"
+            >
+              <div className="h-full flex flex-col justify-between space-y-5">
+                <div className="rounded-lg bg-[#09090B] border border-zinc-800/80 p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between text-[11px] font-mono-num">
+                    <span className="text-emerald-400 font-semibold">+$420.00 Verified</span>
+                    <span className="text-amber-400 inline-flex items-center gap-1 animate-burn-pulse">
+                      <Flame className="w-3 h-3" strokeWidth={1.75} />
+                      <span>-$380/hr Burn</span>
+                    </span>
+                  </div>
 
-                {/* Climbing Emerald Sparkline */}
-                <svg
-                  viewBox="0 0 220 44"
-                  className="w-full h-10 overflow-visible"
-                  aria-hidden="true"
-                >
-                  <defs>
-                    <linearGradient id="clipfySparkFill" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="rgba(16, 185, 129, 0.25)" />
-                      <stop offset="100%" stopColor="rgba(16, 185, 129, 0)" />
-                    </linearGradient>
-                  </defs>
-                  <path
-                    d="M0 38 L32 34 L62 35 L92 25 L125 27 L158 14 L188 16 L220 4 L220 44 L0 44 Z"
-                    fill="url(#clipfySparkFill)"
-                  />
-                  <path
-                    d="M0 38 L32 34 L62 35 L92 25 L125 27 L158 14 L188 16 L220 4"
-                    fill="none"
-                    stroke="#34D399"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    className="animate-spark-draw"
-                  />
-                </svg>
+                  {/* Climbing Emerald Sparkline */}
+                  <svg
+                    viewBox="0 0 220 44"
+                    className="w-full h-10 overflow-visible"
+                    aria-hidden="true"
+                  >
+                    <defs>
+                      <linearGradient id="clipfySparkFill" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="rgba(16, 185, 129, 0.25)" />
+                        <stop offset="100%" stopColor="rgba(16, 185, 129, 0)" />
+                      </linearGradient>
+                    </defs>
+                    <path
+                      d="M0 38 L32 34 L62 35 L92 25 L125 27 L158 14 L188 16 L220 4 L220 44 L0 44 Z"
+                      fill="url(#clipfySparkFill)"
+                    />
+                    <path
+                      d="M0 38 L32 34 L62 35 L92 25 L125 27 L158 14 L188 16 L220 4"
+                      fill="none"
+                      stroke="#34D399"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      className="animate-spark-draw"
+                    />
+                  </svg>
 
-                {/* Live Budget Burn Progress Track */}
-                <div className="space-y-1">
-                  <div className="h-1.5 w-full rounded-full bg-zinc-800 overflow-hidden">
-                    <div className="h-full w-[68%] rounded-full bg-gradient-to-r from-emerald-400 to-amber-400 animate-burn-pulse" />
+                  {/* Live Budget Burn Progress Track */}
+                  <div className="space-y-1">
+                    <div className="h-1.5 w-full rounded-full bg-zinc-800 overflow-hidden">
+                      <div className="h-full w-[68%] rounded-full emerald-liquid-bar" />
+                    </div>
                   </div>
                 </div>
-              </div>
 
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-mono-num font-medium text-indigo-400">03</span>
-                  <span className="text-[11px] font-mono-num text-zinc-500">Burn Predictor</span>
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-mono-num font-medium text-emerald-400">03</span>
+                    <span className="text-[11px] font-mono-num text-zinc-500">Burn Predictor</span>
+                  </div>
+                  <h3 className="text-base font-semibold text-zinc-100">
+                    Track Payouts &amp; Budget Burn
+                  </h3>
+                  <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
+                    Monitor live earnings across published clips and get watchlist alerts when campaign pools burn fast or drop below 25%.
+                  </p>
                 </div>
-                <h3 className="text-base font-semibold text-zinc-100">
-                  Track Payouts &amp; Budget Burn
-                </h3>
-                <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
-                  Monitor live earnings across published clips and get watchlist alerts when campaign pools burn fast or drop below 25%.
-                </p>
               </div>
-            </div>
+            </TiltSpotlightCard>
           </div>
         </section>
 
-        {/* 4. Two-Column Comparison Block: Manual Grind vs. Clipfy Pro */}
+        {/* 4. Interactive 3D Before-vs-After Comparison with "Simulate 10 Clips" */}
         <section id="compare" className="mt-20 space-y-8">
-          <div className="max-w-2xl space-y-1.5">
-            <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight text-zinc-100">
-              Stop guessing rules. Start scaling verified payouts.
-            </h2>
-            <p className="text-sm text-zinc-400 leading-relaxed">
-              Replace hours of manual podcast scrubbing and rejected submissions with an end-to-end clipping workflow built for speed and compliance.
-            </p>
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+            <div className="max-w-2xl space-y-1.5">
+              <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight text-zinc-100">
+                Stop guessing rules. Start scaling verified payouts.
+              </h2>
+              <p className="text-sm text-zinc-400 leading-relaxed">
+                Replace hours of manual podcast scrubbing and rejected submissions with an end-to-end clipping workflow built for speed and compliance.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              aria-pressed={simulateTenClips}
+              onClick={() => {
+                playCopyTick();
+                setSimulateTenClips((prev) => !prev);
+              }}
+              className={`h-10 px-4 rounded-xl border text-xs font-semibold inline-flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap shrink-0 self-start sm:self-auto ${
+                simulateTenClips
+                  ? 'bg-emerald-500/15 border-emerald-400/60 text-emerald-300 shadow-[0_0_24px_rgba(16,185,129,0.22)]'
+                  : 'bg-[#111113] border-zinc-800 hover:border-emerald-500/45 text-zinc-200 hover:text-white'
+              }`}
+            >
+              <Zap
+                className={`w-3.5 h-3.5 ${simulateTenClips ? 'text-emerald-400' : 'text-zinc-400'}`}
+                strokeWidth={2}
+              />
+              <span>{simulateTenClips ? 'Simulating 10 Clips Batch' : 'Simulate 10 Clips'}</span>
+            </button>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch">
-            {/* Left Column: Without Clipfy */}
-            <div className="rounded-xl bg-zinc-900/50 border border-zinc-800 p-6 sm:p-7 flex flex-col justify-between space-y-6">
-              <div className="space-y-5">
-                <div className="flex items-center justify-between gap-3 pb-4 border-b border-zinc-800/80">
-                  <div>
-                    <span className="text-[11px] font-mono-num uppercase tracking-wider text-zinc-500">
-                      Without Clipfy
+            {/* Left Column: Manual Clipping (with Warning Pulse Indicators) */}
+            <TiltSpotlightCard
+              tone="neutral"
+              maxTiltDeg={3}
+              className="rounded-xl bg-zinc-900/55 border border-zinc-800 p-6 sm:p-7"
+            >
+              <div className="h-full flex flex-col justify-between space-y-6">
+                <div className="space-y-5">
+                  <div className="flex items-center justify-between gap-3 pb-4 border-b border-zinc-800/80">
+                    <div>
+                      <span className="text-[11px] font-mono-num uppercase tracking-wider text-zinc-500">
+                        Without Clipfy
+                      </span>
+                      <h3 className="text-lg font-semibold text-zinc-200 mt-0.5">
+                        Manual Clipping — Slow &amp; Risky
+                      </h3>
+                    </div>
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-rose-500/10 border border-rose-500/25 text-[11px] font-medium text-rose-400 shrink-0">
+                      <span className="relative flex h-2 w-2" aria-hidden="true">
+                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75" />
+                        <span className="relative inline-flex rounded-full h-2 w-2 bg-rose-400" />
+                      </span>
+                      <span>{simulateTenClips ? 'High Rejection Risk' : 'Rejection Risk'}</span>
                     </span>
-                    <h3 className="text-lg font-semibold text-zinc-200 mt-0.5">
-                      Manual Clipping — Slow &amp; Risky
-                    </h3>
                   </div>
-                  <span className="px-2.5 py-1 rounded-md bg-rose-500/10 border border-rose-500/20 text-[11px] font-medium text-rose-400">
-                    High Rejection Risk
-                  </span>
+
+                  <div className="grid grid-cols-2 gap-3 rounded-lg bg-[#09090B]/80 border border-rose-500/20 p-3.5 font-mono-num">
+                    <div>
+                      <div className="text-[10px] uppercase tracking-wider text-zinc-500">
+                        {simulateTenClips ? '10-Clip Time Cost' : 'Per-Clip Time'}
+                      </div>
+                      <div className="text-base font-semibold text-rose-300 mt-0.5">
+                        {simulateTenClips ? '24 hrs manual work' : '2–3 hrs manual grind'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] uppercase tracking-wider text-zinc-500">
+                        Audit Outcome
+                      </div>
+                      <div className="text-base font-semibold text-rose-400 mt-0.5">
+                        {simulateTenClips ? 'High rejection risk' : 'Missed cutoffs / tags'}
+                      </div>
+                    </div>
+                  </div>
+
+                  <ul className="space-y-3.5 text-sm">
+                    {MANUAL_FRUSTRATIONS.map((item) => (
+                      <li key={item} className="flex items-start gap-3 text-zinc-400">
+                        <span className="w-5 h-5 rounded-md bg-rose-500/10 border border-rose-500/25 flex items-center justify-center shrink-0 mt-0.5 animate-burn-pulse">
+                          <X className="w-3.5 h-3.5 text-rose-400" strokeWidth={2} />
+                        </span>
+                        <span className="leading-relaxed">{item}</span>
+                      </li>
+                    ))}
+                  </ul>
                 </div>
 
-                <ul className="space-y-3.5 text-sm">
-                  {MANUAL_FRUSTRATIONS.map((item) => (
-                    <li key={item} className="flex items-start gap-3 text-zinc-400">
-                      <span className="w-5 h-5 rounded-md bg-rose-500/10 border border-rose-500/20 flex items-center justify-center shrink-0 mt-0.5">
-                        <X className="w-3.5 h-3.5 text-rose-400" strokeWidth={2} />
+                <div className="pt-4 border-t border-zinc-800/70 text-xs text-zinc-500">
+                  {simulateTenClips
+                    ? 'Batching 10 manual clips wastes ~24 hours of scrubbing with zero pre-submit guarantee.'
+                    : 'Average manual workflow burns 2–3 hours per brief before a single Short goes live.'}
+                </div>
+              </div>
+            </TiltSpotlightCard>
+
+            {/* Right Column: Clipfy Pro Studio (3D Tilt + Animated Rotating Emerald Border Beam) */}
+            <TiltSpotlightCard
+              tone="emerald"
+              maxTiltDeg={3.5}
+              className="relative rounded-xl bg-[#111113] border border-emerald-500/35 p-6 sm:p-7 shadow-[inset_0_1px_0_0_rgba(16,185,129,0.16),0_20px_50px_rgba(0,0,0,0.5)] overflow-hidden"
+            >
+              <div className="pointer-events-none absolute inset-0 rounded-[inherit] overflow-hidden">
+                <div aria-hidden="true" className="pricing-pro-beam" />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-emerald-400 to-transparent animate-pro-glow"
+                />
+              </div>
+
+              <div className="relative h-full flex flex-col justify-between space-y-6">
+                <div className="space-y-5">
+                  <div className="flex items-center justify-between gap-3 pb-4 border-b border-zinc-800/80">
+                    <div>
+                      <span className="text-[11px] font-mono-num uppercase tracking-wider text-emerald-400">
+                        With Clipfy Pro
                       </span>
-                      <span className="leading-relaxed">{item}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-
-              <div className="pt-4 border-t border-zinc-800/70 text-xs text-zinc-500">
-                Average manual workflow burns 2–3 hours per brief before a single Short goes live.
-              </div>
-            </div>
-
-            {/* Right Column: With Clipfy Pro */}
-            <div className="rounded-xl bg-[#111113] border border-emerald-500/40 p-6 sm:p-7 flex flex-col justify-between space-y-6 shadow-[inset_0_1px_0_0_rgba(16,185,129,0.16),0_20px_50px_rgba(0,0,0,0.45)]">
-              <div className="space-y-5">
-                <div className="flex items-center justify-between gap-3 pb-4 border-b border-zinc-800/80">
-                  <div>
-                    <span className="text-[11px] font-mono-num uppercase tracking-wider text-emerald-400">
-                      With Clipfy Pro
+                      <h3 className="text-lg font-semibold text-zinc-50 mt-0.5">
+                        Clipfy Pro Studio — Built to Scale
+                      </h3>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-md bg-emerald-500/10 border border-emerald-500/30 text-[11px] font-medium text-emerald-400 shrink-0">
+                      Verified Compliance
                     </span>
-                    <h3 className="text-lg font-semibold text-zinc-50 mt-0.5">
-                      Clipfy Pro Studio — Built to Scale
-                    </h3>
                   </div>
-                  <span className="px-2.5 py-1 rounded-md bg-emerald-500/10 border border-emerald-500/30 text-[11px] font-medium text-emerald-400">
-                    Compliance First
-                  </span>
+
+                  <div className="grid grid-cols-2 gap-3 rounded-lg bg-[#09090B]/90 border border-emerald-500/30 p-3.5 font-mono-num">
+                    <div>
+                      <div className="text-[10px] uppercase tracking-wider text-zinc-500">
+                        {simulateTenClips ? '10-Clip Time Cost' : 'Per-Clip Time'}
+                      </div>
+                      <div className="text-base font-semibold text-emerald-300 mt-0.5">
+                        {simulateTenClips ? '35 mins in Clipfy' : '< 3 mins per brief'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] uppercase tracking-wider text-zinc-500">
+                        Audit Outcome
+                      </div>
+                      <div className="text-base font-semibold text-emerald-400 mt-0.5">
+                        {simulateTenClips ? 'Verified compliance' : '99.4% pass rate'}
+                      </div>
+                    </div>
+                  </div>
+
+                  <ul className="space-y-3.5 text-sm">
+                    {CLIPFY_SOLUTIONS.map((item) => (
+                      <li key={item} className="flex items-start gap-3 text-zinc-100">
+                        <span className="w-5 h-5 rounded-md bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shrink-0 mt-0.5">
+                          <Check className="w-3.5 h-3.5 text-emerald-400" strokeWidth={2} />
+                        </span>
+                        <span className="leading-relaxed">{item}</span>
+                      </li>
+                    ))}
+                  </ul>
                 </div>
 
-                <ul className="space-y-3.5 text-sm">
-                  {CLIPFY_SOLUTIONS.map((item) => (
-                    <li key={item} className="flex items-start gap-3 text-zinc-100">
-                      <span className="w-5 h-5 rounded-md bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shrink-0 mt-0.5">
-                        <Check className="w-3.5 h-3.5 text-emerald-400" strokeWidth={2} />
-                      </span>
-                      <span className="leading-relaxed">{item}</span>
-                    </li>
-                  ))}
-                </ul>
+                <div className="pt-4 border-t border-zinc-800/80 flex flex-wrap items-center justify-between gap-3">
+                  <span className="text-xs text-zinc-400">
+                    {simulateTenClips
+                      ? 'Save 23+ hours per 10-clip batch while locking every bio link & @mention.'
+                      : 'Go from campaign link to verified, ready-to-post Short in under 3 minutes.'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => openCheckout('monthly', 'pro')}
+                    className="text-xs font-semibold text-emerald-400 hover:text-emerald-300 inline-flex items-center gap-1 cursor-pointer transition-colors"
+                  >
+                    <span>Lock In $9/mo Founding Rate</span>
+                    <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  </button>
+                </div>
               </div>
-
-              <div className="pt-4 border-t border-zinc-800/80 flex flex-wrap items-center justify-between gap-3">
-                <span className="text-xs text-zinc-400">
-                  Go from campaign link to verified, ready-to-post Short in under 3 minutes.
-                </span>
-                <button
-                  type="button"
-                  onClick={() => openCheckout('monthly', 'pro')}
-                  className="text-xs font-semibold text-emerald-400 hover:text-emerald-300 inline-flex items-center gap-1 cursor-pointer transition-colors"
-                >
-                  <span>Lock In $9/mo Founding Rate</span>
-                  <ArrowRight className="w-3.5 h-3.5" strokeWidth={1.75} />
-                </button>
-              </div>
-            </div>
+            </TiltSpotlightCard>
           </div>
         </section>
 
@@ -2046,7 +2578,7 @@ export function LandingPage({
             </h2>
           </div>
 
-          {/* 2-Column Balanced Studio Proof: Live Clipfy Pulse (Left) + Verified Studio Metrics (Right) */}
+          {/* 2-Column Balanced Studio Proof: Continuous Clipfy Pulse (Left) + Animated Studio Benchmarks (Right) */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
             <ClipfyPulseFeed className="lg:col-span-5 h-full" />
 
@@ -2067,6 +2599,7 @@ export function LandingPage({
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-5 flex-1 items-center">
+                {/* 4.9 / 5.0 Studio Rating */}
                 <div className="flex flex-col justify-between gap-2 sm:pr-4 sm:border-r sm:border-zinc-800/80 h-full">
                   <div className="text-xs text-zinc-400">Studio Rating</div>
                   <div className="space-y-1.5">
@@ -2093,32 +2626,103 @@ export function LandingPage({
                   </div>
                 </div>
 
+                {/* 99.4% Pre-Submit Pass Rate with Animated SVG Radial Gauge */}
                 <div className="flex flex-col justify-between gap-2 sm:px-2 sm:border-r sm:border-zinc-800/80 h-full">
                   <div className="text-xs text-zinc-400">Pre-Submit Pass Rate</div>
-                  <div className="text-2xl sm:text-3xl font-semibold font-mono-num text-emerald-400">
-                    <AnimatedNumber
-                      value={reviewsInView ? 99.4 : 0}
-                      minimumFractionDigits={1}
-                      maximumFractionDigits={1}
-                      suffix="%"
-                    />
+                  <div className="flex items-center gap-3">
+                    <div className="relative w-16 h-16 shrink-0 flex items-center justify-center">
+                      <svg
+                        viewBox="0 0 64 64"
+                        className="w-full h-full -rotate-90"
+                        aria-hidden="true"
+                      >
+                        <defs>
+                          <linearGradient id="benchPassGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                            <stop offset="0%" stopColor="#10B981" />
+                            <stop offset="100%" stopColor="#34D399" />
+                          </linearGradient>
+                        </defs>
+                        <circle
+                          cx="32"
+                          cy="32"
+                          r="26"
+                          fill="none"
+                          stroke="rgba(255,255,255,0.08)"
+                          strokeWidth="5"
+                        />
+                        <circle
+                          cx="32"
+                          cy="32"
+                          r="26"
+                          fill="none"
+                          stroke="url(#benchPassGrad)"
+                          strokeWidth="5"
+                          strokeLinecap="round"
+                          strokeDasharray={2 * Math.PI * 26}
+                          strokeDashoffset={
+                            reviewsInView
+                              ? 2 * Math.PI * 26 * (1 - 99.4 / 100)
+                              : 2 * Math.PI * 26
+                          }
+                          style={{
+                            transition: 'stroke-dashoffset 1100ms cubic-bezier(0.16, 1, 0.3, 1)',
+                          }}
+                        />
+                      </svg>
+                      <span className="absolute text-xs font-semibold font-mono-num text-emerald-400">
+                        <AnimatedNumber
+                          value={reviewsInView ? 99.4 : 0}
+                          minimumFractionDigits={1}
+                          maximumFractionDigits={1}
+                          suffix="%"
+                        />
+                      </span>
+                    </div>
                   </div>
                   <div className="text-xs text-zinc-500">
-                    Rejection Shield compliance accuracy
+                    Rejection Shield compliance
                   </div>
                 </div>
 
+                {/* $148,400+ Tracked Payouts with Live Animated Sparkline */}
                 <div className="flex flex-col justify-between gap-2 sm:pl-2 h-full">
                   <div className="text-xs text-zinc-400">Tracked Payouts</div>
-                  <div className="text-2xl sm:text-3xl font-semibold font-mono-num text-zinc-100">
-                    <AnimatedNumber
-                      value={reviewsInView ? 148400 : 0}
-                      prefix="$"
-                      suffix="+"
-                    />
+                  <div className="space-y-1.5">
+                    <div className="text-2xl sm:text-3xl font-semibold font-mono-num text-zinc-100">
+                      <AnimatedNumber
+                        value={reviewsInView ? 148400 : 0}
+                        prefix="$"
+                        suffix="+"
+                      />
+                    </div>
+                    <svg
+                      viewBox="0 0 160 28"
+                      className="w-full h-7 overflow-visible"
+                      aria-hidden="true"
+                    >
+                      <defs>
+                        <linearGradient id="benchSparkGrad" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stopColor="rgba(16, 185, 129, 0.25)" />
+                          <stop offset="100%" stopColor="rgba(16, 185, 129, 0)" />
+                        </linearGradient>
+                      </defs>
+                      <path
+                        d="M0 24 L24 21 L48 22 L76 15 L102 16 L128 8 L160 3 L160 28 L0 28 Z"
+                        fill="url(#benchSparkGrad)"
+                      />
+                      <path
+                        d="M0 24 L24 21 L48 22 L76 15 L102 16 L128 8 L160 3"
+                        fill="none"
+                        stroke="#34D399"
+                        strokeWidth="1.8"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        className="animate-spark-draw"
+                      />
+                    </svg>
                   </div>
                   <div className="text-xs text-zinc-500">
-                    Verified across TikTok, Shorts &amp; Reels
+                    Verified across Shorts &amp; Reels
                   </div>
                 </div>
               </div>
@@ -2132,95 +2736,142 @@ export function LandingPage({
             </div>
           </div>
 
-          {/* 6-Card 3D Bento Wall of Proof */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 items-stretch">
-            {reviews.map((review, idx) => {
-              const isAgencyReview = review.planTier === 'agency';
-              const relLabel =
-                review.relativeTimeLabel ||
-                `Verified ${formatRelativeAuditTime(review.verifiedAt, nowTick)}`;
+          {/* Dual-Row Auto-Scrolling Concise Review Marquee */}
+          <div className="relative space-y-3 overflow-hidden py-1">
+            <div className="pointer-events-none absolute inset-y-0 left-0 w-12 sm:w-24 bg-gradient-to-r from-[#09090B] to-transparent z-10" />
+            <div className="pointer-events-none absolute inset-y-0 right-0 w-12 sm:w-24 bg-gradient-to-l from-[#09090B] to-transparent z-10" />
 
-              return (
-                <TiltSpotlightCard
-                  key={review.id}
-                  tone={isAgencyReview ? 'indigo' : 'emerald'}
-                  maxTiltDeg={3.5}
-                  className={`rounded-xl bg-[#111113] border border-zinc-800 hover:border-zinc-700 p-5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)] ${
-                    reviewsInView ? 'animate-row-stagger' : ''
-                  }`}
-                >
-                  <article
-                    style={{ animationDelay: `${Math.min(idx, 5) * 60}ms` }}
-                    className="h-full flex flex-col justify-between space-y-4"
-                  >
-                    <div className="space-y-3">
-                      {/* Card Header */}
-                      <div className="flex items-start justify-between gap-2.5">
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <div className="w-9 h-9 rounded-full bg-[#18181B] border border-zinc-700 text-xs font-semibold text-zinc-200 flex items-center justify-center shrink-0">
-                            {review.monogram}
-                          </div>
-                          <div className="min-w-0 space-y-0.5">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <span className="text-sm font-semibold text-zinc-100 truncate">
-                                {review.displayName}
-                              </span>
-                              <span
-                                className={`px-1.5 py-0.5 rounded text-[10px] font-mono-num font-semibold uppercase tracking-wide shrink-0 ${
-                                  isAgencyReview
-                                    ? 'bg-indigo-500/15 border border-indigo-500/35 text-indigo-300'
-                                    : 'bg-emerald-500/10 border border-emerald-500/30 text-emerald-400'
-                                }`}
-                              >
-                                {isAgencyReview ? 'AGENCY' : 'PRO'}
-                              </span>
+            {/* Top Row: Scrolling Left */}
+            <div className="group flex w-max animate-marquee-slow hover:[animation-play-state:paused]">
+              {[0, 1].map((loopIdx) => (
+                <div key={loopIdx} className="flex items-stretch gap-4 pr-4">
+                  {topMarqueeReviews.map((review) => {
+                    const isAgencyReview = review.planTier === 'agency';
+                    const relLabel =
+                      review.relativeTimeLabel ||
+                      `Verified ${formatRelativeAuditTime(review.verifiedAt, nowTick)}`;
+                    return (
+                      <article
+                        key={`top-${loopIdx}-${review.id}`}
+                        className="w-[330px] sm:w-[370px] shrink-0 rounded-xl bg-[#111113] border border-zinc-800 hover:border-emerald-500/35 p-4 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)] flex flex-col justify-between gap-3 transition-colors"
+                      >
+                        <div className="space-y-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div className="w-8 h-8 rounded-full bg-[#18181B] border border-zinc-700 text-xs font-semibold text-zinc-200 flex items-center justify-center shrink-0">
+                                {review.monogram}
+                              </div>
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span className="text-xs font-semibold text-zinc-100 truncate">
+                                    {review.displayName}
+                                  </span>
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono-num font-semibold uppercase tracking-wide shrink-0 ${
+                                      isAgencyReview
+                                        ? 'bg-indigo-500/15 border border-indigo-500/35 text-indigo-300'
+                                        : 'bg-emerald-500/10 border border-emerald-500/30 text-emerald-400'
+                                    }`}
+                                  >
+                                    {isAgencyReview ? 'AGENCY' : 'PRO'}
+                                  </span>
+                                </div>
+                                <div className="text-[11px] text-zinc-500 truncate">
+                                  {review.platformNiche}
+                                </div>
+                              </div>
                             </div>
-                            <div className="text-xs text-zinc-500 truncate">
-                              {review.platformNiche}
-                            </div>
+                            <span className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-400 shrink-0">
+                              <ShieldCheck className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+                              <span>Whop</span>
+                            </span>
                           </div>
+
+                          <p className="text-xs sm:text-[13px] text-zinc-300 leading-relaxed line-clamp-2">
+                            &ldquo;{review.quote}&rdquo;
+                          </p>
                         </div>
 
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/20 text-[10px] font-medium text-emerald-400 whitespace-nowrap shrink-0">
-                          <ShieldCheck className="w-3 h-3 shrink-0" strokeWidth={1.75} />
-                          <span>Whop Verified</span>
-                        </span>
-                      </div>
+                        <div className="pt-2.5 border-t border-zinc-800/80 flex items-center justify-between gap-2 text-[11px]">
+                          <span className="font-mono-num font-medium text-emerald-400 truncate">
+                            {review.resultTag || 'Verified Studio Member'}
+                          </span>
+                          <span className="font-mono-num text-zinc-500 whitespace-nowrap shrink-0">
+                            {relLabel}
+                          </span>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
 
-                      {/* Star Rating Row */}
-                      <div className="flex items-center gap-1" aria-label={`${review.rating} out of 5 stars`}>
-                        {[1, 2, 3, 4, 5].map((starNum) => (
-                          <Star
-                            key={starNum}
-                            className={`w-3.5 h-3.5 ${
-                              starNum <= review.rating
-                                ? 'fill-emerald-400 text-emerald-400'
-                                : 'text-zinc-700'
-                            }`}
-                            strokeWidth={1.75}
-                          />
-                        ))}
-                      </div>
+            {/* Bottom Row: Scrolling Right */}
+            <div className="group flex w-max animate-marquee-reverse hover:[animation-play-state:paused]">
+              {[0, 1].map((loopIdx) => (
+                <div key={loopIdx} className="flex items-stretch gap-4 pr-4">
+                  {bottomMarqueeReviews.map((review) => {
+                    const isAgencyReview = review.planTier === 'agency';
+                    const relLabel =
+                      review.relativeTimeLabel ||
+                      `Verified ${formatRelativeAuditTime(review.verifiedAt, nowTick)}`;
+                    return (
+                      <article
+                        key={`bot-${loopIdx}-${review.id}`}
+                        className="w-[330px] sm:w-[370px] shrink-0 rounded-xl bg-[#111113] border border-zinc-800 hover:border-emerald-500/35 p-4 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)] flex flex-col justify-between gap-3 transition-colors"
+                      >
+                        <div className="space-y-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div className="w-8 h-8 rounded-full bg-[#18181B] border border-zinc-700 text-xs font-semibold text-zinc-200 flex items-center justify-center shrink-0">
+                                {review.monogram}
+                              </div>
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span className="text-xs font-semibold text-zinc-100 truncate">
+                                    {review.displayName}
+                                  </span>
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono-num font-semibold uppercase tracking-wide shrink-0 ${
+                                      isAgencyReview
+                                        ? 'bg-indigo-500/15 border border-indigo-500/35 text-indigo-300'
+                                        : 'bg-emerald-500/10 border border-emerald-500/30 text-emerald-400'
+                                    }`}
+                                  >
+                                    {isAgencyReview ? 'AGENCY' : 'PRO'}
+                                  </span>
+                                </div>
+                                <div className="text-[11px] text-zinc-500 truncate">
+                                  {review.platformNiche}
+                                </div>
+                              </div>
+                            </div>
+                            <span className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-400 shrink-0">
+                              <ShieldCheck className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+                              <span>Whop</span>
+                            </span>
+                          </div>
 
-                      {/* Feature-Specific Quote */}
-                      <p className="text-sm text-zinc-300 leading-relaxed">
-                        &ldquo;{review.quote}&rdquo;
-                      </p>
-                    </div>
+                          <p className="text-xs sm:text-[13px] text-zinc-300 leading-relaxed line-clamp-2">
+                            &ldquo;{review.quote}&rdquo;
+                          </p>
+                        </div>
 
-                    {/* Verified Outcome Footer Pill */}
-                    <div className="pt-3 border-t border-zinc-800/80 flex items-center justify-between gap-2 text-xs">
-                      <span className="px-2.5 py-1 rounded-md bg-[#18181B] border border-zinc-800 font-mono-num text-[11px] font-medium text-emerald-400 truncate">
-                        {review.resultTag || 'Verified Studio Member'}
-                      </span>
-                      <span className="text-[11px] font-mono-num text-zinc-500 whitespace-nowrap shrink-0">
-                        {relLabel}
-                      </span>
-                    </div>
-                  </article>
-                </TiltSpotlightCard>
-              );
-            })}
+                        <div className="pt-2.5 border-t border-zinc-800/80 flex items-center justify-between gap-2 text-[11px]">
+                          <span className="font-mono-num font-medium text-emerald-400 truncate">
+                            {review.resultTag || 'Verified Studio Member'}
+                          </span>
+                          <span className="font-mono-num text-zinc-500 whitespace-nowrap shrink-0">
+                            {relLabel}
+                          </span>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
           </div>
 
           {/* Submit Verified Review Action Row */}
@@ -2755,115 +3406,190 @@ export function LandingPage({
           <div className="rounded-xl bg-[#111113] border border-zinc-800 p-5 sm:p-6 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)]">
             {miniToolTab === 'cpm' ? (
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                <div className="lg:col-span-5 space-y-4">
-                  <div className="space-y-1.5">
-                    <label
-                      htmlFor="mini-tool-payout"
-                      className="block text-xs font-medium text-zinc-300"
-                    >
-                      Target Payout Goal (USD)
-                    </label>
-                    <div className="relative flex items-center">
-                      <span className="absolute left-3.5 text-xs font-mono-num text-zinc-500">
-                        $
+                <div className="lg:col-span-5 space-y-5">
+                  {/* Zero-Typing Draggable Target Payout Slider + Presets */}
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <label htmlFor="mini-slider-payout" className="font-medium text-zinc-300">
+                        Target Payout Goal
+                      </label>
+                      <span className="font-mono-num text-sm font-semibold text-emerald-400">
+                        ${toolTargetPayoutUsd.toLocaleString('en-US')}
                       </span>
-                      <input
-                        id="mini-tool-payout"
-                        type="number"
-                        min={1}
-                        step={50}
-                        value={toolTargetPayout}
-                        onChange={(e) => setToolTargetPayout(e.target.value)}
-                        className="w-full h-10 pl-7 pr-3 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-emerald-500/60 text-sm font-mono-num text-zinc-100 focus:outline-none"
-                      />
+                    </div>
+                    <input
+                      id="mini-slider-payout"
+                      type="range"
+                      min={100}
+                      max={5000}
+                      step={50}
+                      value={toolTargetPayoutUsd}
+                      onChange={(e) => setToolTargetPayoutUsd(Number(e.target.value))}
+                      style={
+                        {
+                          '--roi-pct': `${(((toolTargetPayoutUsd - 100) / 4900) * 100).toFixed(1)}%`,
+                        } as React.CSSProperties
+                      }
+                      className="w-full clipfy-slider-emerald"
+                    />
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {[
+                        { label: '$250 Starter', val: 250 },
+                        { label: '$1,000 Pro', val: 1000 },
+                        { label: '$3,000 Scale', val: 3000 },
+                      ].map((preset) => (
+                        <button
+                          key={preset.val}
+                          type="button"
+                          onClick={() => {
+                            playCopyTick();
+                            setToolTargetPayoutUsd(preset.val);
+                          }}
+                          className={`px-2 py-1.5 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                            toolTargetPayoutUsd === preset.val
+                              ? 'bg-emerald-500/15 border-emerald-500/45 text-emerald-300'
+                              : 'bg-[#09090B] border-zinc-800 hover:border-zinc-600 text-zinc-400 hover:text-zinc-200'
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
                     </div>
                   </div>
 
-                  <div className="space-y-1.5">
-                    <label
-                      htmlFor="mini-tool-cpm"
-                      className="block text-xs font-medium text-zinc-300"
-                    >
-                      Campaign CPM Rate ($ per 1,000 views)
-                    </label>
-                    <div className="relative flex items-center">
-                      <span className="absolute left-3.5 text-xs font-mono-num text-zinc-500">
-                        $
+                  {/* Zero-Typing Draggable CPM Rate Slider + Presets */}
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <label htmlFor="mini-slider-cpm" className="font-medium text-zinc-300">
+                        Campaign CPM Rate
+                      </label>
+                      <span className="font-mono-num text-sm font-semibold text-emerald-400">
+                        ${toolCpmRateNum.toFixed(2)} CPM
                       </span>
-                      <input
-                        id="mini-tool-cpm"
-                        type="number"
-                        min={0.1}
-                        step={0.25}
-                        value={toolCpmRate}
-                        onChange={(e) => setToolCpmRate(e.target.value)}
-                        className="w-full h-10 pl-7 pr-3 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-emerald-500/60 text-sm font-mono-num text-zinc-100 focus:outline-none"
-                      />
+                    </div>
+                    <input
+                      id="mini-slider-cpm"
+                      type="range"
+                      min={0.5}
+                      max={5.0}
+                      step={0.25}
+                      value={toolCpmRateNum}
+                      onChange={(e) => setToolCpmRateNum(Number(e.target.value))}
+                      style={
+                        {
+                          '--roi-pct': `${(((toolCpmRateNum - 0.5) / 4.5) * 100).toFixed(1)}%`,
+                        } as React.CSSProperties
+                      }
+                      className="w-full clipfy-slider-emerald"
+                    />
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {[1.0, 2.0, 3.5].map((cpmPreset) => (
+                        <button
+                          key={cpmPreset}
+                          type="button"
+                          onClick={() => {
+                            playCopyTick();
+                            setToolCpmRateNum(cpmPreset);
+                          }}
+                          className={`px-2 py-1.5 rounded-lg border text-[11px] font-mono-num font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                            toolCpmRateNum === cpmPreset
+                              ? 'bg-emerald-500/15 border-emerald-500/45 text-emerald-300'
+                              : 'bg-[#09090B] border-zinc-800 hover:border-zinc-600 text-zinc-400 hover:text-zinc-200'
+                          }`}
+                        >
+                          ${cpmPreset.toFixed(2)} CPM
+                        </button>
+                      ))}
                     </div>
                   </div>
 
                   <button
                     type="button"
-                    onClick={() => (user?.id ? onEnterWorkspace() : onOpenAuth('register'))}
+                    onClick={() => {
+                      playCopyTick();
+                      if (user?.id) {
+                        onEnterWorkspace();
+                      } else {
+                        setCommandQuery('');
+                        setCommandOpen(true);
+                      }
+                    }}
                     className="w-full h-10 px-4 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold inline-flex items-center justify-center gap-2 shadow-sm transition-colors cursor-pointer"
                   >
-                    <span>Find Matching CPM Campaigns</span>
+                    <span>
+                      Explore {matchingPoolCount} Live Pools at ${toolCpmRateNum.toFixed(2)}+ CPM
+                    </span>
                     <ArrowRight className="w-3.5 h-3.5" strokeWidth={2} />
                   </button>
                 </div>
 
-                <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="rounded-xl bg-[#09090B] border border-zinc-800 p-4 space-y-1">
-                    <div className="text-[11px] text-zinc-400">Required Qualified Views</div>
-                    <div className="text-2xl font-semibold font-mono-num tabular-nums text-emerald-400">
-                      {cpmCalcResult.valid
-                        ? cpmCalcResult.requiredViews.toLocaleString('en-US')
-                        : '0'}
+                {/* Live 3D Milestone Bar & Multi-Platform Breakdown */}
+                <div className="lg:col-span-7 space-y-3">
+                  <div className="rounded-xl bg-[#09090B] border border-zinc-800 p-4 space-y-3 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.04)]">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-[11px] text-zinc-400">Required Qualified Views</div>
+                        <div className="text-2xl font-semibold font-mono-num tabular-nums text-emerald-400">
+                          {cpmCalcResult.requiredViews.toLocaleString('en-US')} views
+                        </div>
+                      </div>
+                      <div className="text-right font-mono-num">
+                        <div className="text-[11px] text-zinc-400">Estimated Total Clips</div>
+                        <div className="text-lg font-semibold text-zinc-100">
+                          {cpmCalcResult.clipsNeededAtAvg.toLocaleString('en-US')} clips
+                        </div>
+                      </div>
                     </div>
-                    <div className="text-[11px] text-zinc-500 font-mono-num">
-                      At ${cpmCalcResult.cpmUsd.toLocaleString('en-US', {
-                        minimumFractionDigits: 2,
-                        maximumFractionDigits: 2,
-                      })}{' '}
-                      CPM
+
+                    {/* 3D Milestone Progress Bar */}
+                    <div className="space-y-1.5">
+                      <div className="h-3 w-full rounded-full bg-zinc-900 border border-zinc-800 p-0.5 overflow-hidden shadow-inner">
+                        <div
+                          className="h-full rounded-full emerald-liquid-bar transition-[width] duration-200 ease-out"
+                          style={{
+                            width: `${Math.min(
+                              100,
+                              Math.max(8, Math.round((cpmCalcResult.requiredViews / 2500000) * 100))
+                            )}%`,
+                          }}
+                        />
+                      </div>
+                      <div className="flex items-center justify-between text-[10px] font-mono-num text-zinc-500">
+                        <span>Sprint Target: {cpmCalcResult.dailyViews7d.toLocaleString('en-US')} views/day (7d)</span>
+                        <span>Steady Pace: {cpmCalcResult.dailyViews30d.toLocaleString('en-US')} views/day (30d)</span>
+                      </div>
                     </div>
                   </div>
 
-                  <div className="rounded-xl bg-[#09090B] border border-zinc-800 p-4 space-y-1">
-                    <div className="text-[11px] text-zinc-400">Estimated Clips Needed</div>
-                    <div className="text-2xl font-semibold font-mono-num tabular-nums text-zinc-100">
-                      {cpmCalcResult.valid
-                        ? cpmCalcResult.clipsNeededAtAvg.toLocaleString('en-US')
-                        : '0'}{' '}
-                      <span className="text-xs font-normal text-zinc-500">clips</span>
-                    </div>
-                    <div className="text-[11px] text-zinc-500">
-                      Assuming 15,000 avg views/clip
-                    </div>
-                  </div>
-
-                  <div className="rounded-xl bg-[#09090B] border border-zinc-800 p-4 space-y-1">
-                    <div className="text-[11px] text-zinc-400">30-Day Daily Pace</div>
-                    <div className="text-lg font-semibold font-mono-num tabular-nums text-zinc-100">
-                      {cpmCalcResult.valid
-                        ? `${cpmCalcResult.dailyViews30d.toLocaleString('en-US')} views/day`
-                        : '0 views/day'}
-                    </div>
-                    <div className="text-[11px] text-zinc-500 font-mono-num">
-                      ~{cpmCalcResult.dailyClips30d} clips/day average
-                    </div>
-                  </div>
-
-                  <div className="rounded-xl bg-[#09090B] border border-zinc-800 p-4 space-y-1">
-                    <div className="text-[11px] text-zinc-400">7-Day Sprint Pace</div>
-                    <div className="text-lg font-semibold font-mono-num tabular-nums text-zinc-100">
-                      {cpmCalcResult.valid
-                        ? `${cpmCalcResult.dailyViews7d.toLocaleString('en-US')} views/day`
-                        : '0 views/day'}
-                    </div>
-                    <div className="text-[11px] text-zinc-500 font-mono-num">
-                      ~{cpmCalcResult.dailyClips7d} clips/day sprint
-                    </div>
+                  {/* Multi-Platform Breakdown */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    {[
+                      { name: 'TikTok', share: 0.45, accent: 'text-emerald-400' },
+                      { name: 'YouTube Shorts', share: 0.35, accent: 'text-cyan-400' },
+                      { name: 'Instagram Reels', share: 0.2, accent: 'text-indigo-300' },
+                    ].map((plat) => {
+                      const platViews = Math.round(cpmCalcResult.requiredViews * plat.share);
+                      const platClips = Math.max(1, Math.round(cpmCalcResult.clipsNeededAtAvg * plat.share));
+                      return (
+                        <div
+                          key={plat.name}
+                          className="rounded-xl bg-[#09090B] border border-zinc-800 p-3.5 space-y-1"
+                        >
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="font-medium text-zinc-300">{plat.name}</span>
+                            <span className="font-mono-num text-zinc-500">
+                              {Math.round(plat.share * 100)}%
+                            </span>
+                          </div>
+                          <div className={`text-base font-semibold font-mono-num ${plat.accent}`}>
+                            {platClips.toLocaleString('en-US')} clips
+                          </div>
+                          <div className="text-[11px] font-mono-num text-zinc-500">
+                            {platViews.toLocaleString('en-US')} target views
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               </div>
@@ -3354,6 +4080,178 @@ export function LandingPage({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Landing Command Palette Modal (Cmd+K / Ctrl+K) */}
+      {commandOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Clipfy Command Search"
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-start justify-center pt-[12vh] px-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setCommandOpen(false);
+          }}
+        >
+          <div className="w-full max-w-xl rounded-2xl bg-[#111113] border border-zinc-700/80 shadow-[0_32px_90px_rgba(0,0,0,0.85)] overflow-hidden animate-studio-modal">
+            <div className="px-4 py-3 border-b border-zinc-800 flex items-center gap-3">
+              <Search className="w-4 h-4 text-emerald-400 shrink-0" strokeWidth={1.85} />
+              <input
+                ref={commandInputRef}
+                type="text"
+                value={commandQuery}
+                onChange={(e) => setCommandQuery(e.target.value)}
+                placeholder="Search active Content Rewards pools or jump to studio tools..."
+                className="flex-1 bg-transparent text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => setCommandOpen(false)}
+                aria-label="Close search palette"
+                className="px-2 py-1 rounded bg-zinc-900 border border-zinc-800 text-[11px] font-code text-zinc-400 hover:text-zinc-200 cursor-pointer"
+              >
+                ESC
+              </button>
+            </div>
+
+            <div className="max-h-[380px] overflow-y-auto p-2 space-y-3">
+              {(() => {
+                const q = commandQuery.trim().toLowerCase();
+                const matchingPools = auditOnlyFeed
+                  .filter(
+                    (c) =>
+                      !q ||
+                      c.campaignTitle.toLowerCase().includes(q) ||
+                      c.campaignSlug.toLowerCase().includes(q) ||
+                      `$${c.cpmRate.toFixed(2)}`.includes(q)
+                  )
+                  .slice(0, 6);
+
+                const quickJumps = [
+                  {
+                    id: 'jump-preview',
+                    label: 'Live Audit Showcase',
+                    hint: '#preview',
+                    action: () => {
+                      document.getElementById('preview')?.scrollIntoView({ behavior: 'smooth' });
+                    },
+                  },
+                  {
+                    id: 'jump-workflow',
+                    label: 'Execution Workflow & Scanner',
+                    hint: '#workflow',
+                    action: () => {
+                      document.getElementById('workflow')?.scrollIntoView({ behavior: 'smooth' });
+                    },
+                  },
+                  {
+                    id: 'jump-compare',
+                    label: 'Before vs. After Batch Simulator',
+                    hint: '#compare',
+                    action: () => {
+                      document.getElementById('compare')?.scrollIntoView({ behavior: 'smooth' });
+                    },
+                  },
+                  {
+                    id: 'jump-pricing',
+                    label: 'Founding Rate Pricing ($9/mo)',
+                    hint: '#pricing',
+                    action: () => {
+                      document.getElementById('pricing')?.scrollIntoView({ behavior: 'smooth' });
+                    },
+                  },
+                  {
+                    id: 'jump-tools',
+                    label: 'Payout & CPM Slider Simulator',
+                    hint: '#mini-tools',
+                    action: () => {
+                      document.getElementById('mini-tools')?.scrollIntoView({ behavior: 'smooth' });
+                    },
+                  },
+                  {
+                    id: 'jump-leaderboard',
+                    label: 'Clipper Leaderboard',
+                    hint: 'Modal',
+                    action: () => setLeaderboardOpen(true),
+                  },
+                ].filter(
+                  (j) => !q || j.label.toLowerCase().includes(q) || j.hint.toLowerCase().includes(q)
+                );
+
+                return (
+                  <>
+                    {matchingPools.length > 0 && (
+                      <div className="space-y-1">
+                        <div className="px-2.5 py-1 text-[10px] font-mono-num uppercase tracking-wider text-zinc-500">
+                          Active Campaign Pools
+                        </div>
+                        {matchingPools.map((item) => (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => {
+                              playCopyTick();
+                              setCommandOpen(false);
+                              handleSelectAuditedCampaign(item);
+                            }}
+                            className="w-full px-3 py-2.5 rounded-lg hover:bg-zinc-800/75 text-left flex items-center justify-between gap-3 transition-colors cursor-pointer"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs font-medium text-zinc-100 truncate">
+                                {item.campaignTitle}
+                              </div>
+                              <div className="text-[11px] font-mono-num text-zinc-500">
+                                {item.rulesCount} rules parsed &middot; Audited{' '}
+                                {formatRelativeAuditTime(item.analyzedAt, nowTick)}
+                              </div>
+                            </div>
+                            <span className="px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-[11px] font-mono-num font-semibold text-emerald-400 shrink-0">
+                              ${item.cpmRate.toFixed(2)} CPM
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {quickJumps.length > 0 && (
+                      <div className="space-y-1">
+                        <div className="px-2.5 py-1 text-[10px] font-mono-num uppercase tracking-wider text-zinc-500">
+                          Landing Tools &amp; Sections
+                        </div>
+                        {quickJumps.map((jump) => (
+                          <button
+                            key={jump.id}
+                            type="button"
+                            onClick={() => {
+                              playCopyTick();
+                              setCommandOpen(false);
+                              jump.action();
+                            }}
+                            className="w-full px-3 py-2 rounded-lg hover:bg-zinc-800/75 text-left flex items-center justify-between gap-3 transition-colors cursor-pointer"
+                          >
+                            <span className="inline-flex items-center gap-2 text-xs text-zinc-200">
+                              <Command className="w-3.5 h-3.5 text-zinc-500" strokeWidth={1.75} />
+                              <span>{jump.label}</span>
+                            </span>
+                            <span className="text-[11px] font-code text-zinc-500">
+                              {jump.hint}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {matchingPools.length === 0 && quickJumps.length === 0 && (
+                      <div className="px-4 py-8 text-center text-xs text-zinc-500">
+                        No matching campaigns or tools. Paste a full Content Rewards URL in the hero bar to audit any brief.
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
+            </div>
           </div>
         </div>
       )}

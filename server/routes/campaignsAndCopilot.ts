@@ -417,24 +417,26 @@ function buildFallbackCatalogFromDb(db: ClipfyDatabase): {
   for (const r of radar) {
     const slug = normalizeCampaignSlug(r.crCampaignId || r.url || r.id);
     if (!slug || bySlug.has(slug)) continue;
+    const remainingBudget =
+      typeof r.budgetRemaining === 'number' && Number.isFinite(r.budgetRemaining)
+        ? r.budgetRemaining
+        : 0;
     const estTotal =
       typeof r.budgetRemainingPercent === 'number' &&
       r.budgetRemainingPercent > 0 &&
-      r.budgetRemaining > 0
-        ? Math.round((r.budgetRemaining / r.budgetRemainingPercent) * 100)
-        : r.budgetRemaining;
+      remainingBudget > 0
+        ? Math.round((remainingBudget / r.budgetRemainingPercent) * 100)
+        : remainingBudget;
     bySlug.set(slug, {
       id: r.crCampaignId || slug,
       title: r.title,
       url: r.url,
       cpmRate: r.cpmRate,
-      remainingBudget: r.budgetRemaining,
-      totalBudget: Math.max(estTotal, r.budgetRemaining),
+      remainingBudget,
+      totalBudget: Math.max(estTotal, remainingBudget),
       budgetLeftPct:
         typeof r.budgetRemainingPercent === 'number'
           ? Math.max(0, Math.min(100, Math.round(r.budgetRemainingPercent)))
-          : r.budgetRemaining > 0
-          ? 100
           : 0,
       allowedPlatforms: normalizeAllowedPlatforms(r.allowedPlatforms),
       categoryTag: 'Creator Clips',

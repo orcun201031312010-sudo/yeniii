@@ -33,15 +33,21 @@ import type {
   WinnerXRayResult,
 } from '../shared/types';
 import {
+  checkPrimaryBioUrlCompliance,
   computeMonthlyPayoutSummary,
   computeVideoViewsPerDay,
+  getCampaignPoolStatus,
   normalizeCampaignSlug,
+  resolveCampaignBioRequirement,
 } from '../shared/engine';
 import { api, getAuthToken, setAuthToken, type TrackerPayload } from './lib/api';
 import { captureReferralCodeFromUrl } from './lib/growthPack';
 import { AdminAccessModal } from './components/AdminAccessModal';
 import { AdminPanelModal } from './components/AdminPanelModal';
-import { ActivationChecklistCard } from './components/ActivationChecklistCard';
+import {
+  ActivationChecklistCard,
+  CHECKLIST_STEPS,
+} from './components/ActivationChecklistCard';
 import { AuthScreen } from './components/AuthScreen';
 import { SliceOnboardingModal } from './components/SliceOnboardingModal';
 import { CampaignRadarTab } from './components/CampaignRadarTab';
@@ -153,6 +159,8 @@ function ClipfyWorkspace() {
   const [checkoutModalOpen, setCheckoutModalOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [supportWidgetOpen, setSupportWidgetOpen] = useState(false);
+  const [activationChecklistOpen, setActivationChecklistOpen] = useState(false);
+  const [userSupportUnread, setUserSupportUnread] = useState(false);
   const [creditsPopoverOpen, setCreditsPopoverOpen] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
@@ -1131,22 +1139,28 @@ function ClipfyWorkspace() {
         if (!slug || !watchedSet.has(slug) || dismissedSet.has(slug)) {
           return null;
         }
-        const pct =
-          typeof c.budgetRemainingPercent === 'number'
-            ? c.budgetRemainingPercent
-            : null;
+        const poolStatus = getCampaignPoolStatus({
+          budgetRemaining: c.budgetRemaining,
+          budgetRemainingPercent: c.budgetRemainingPercent,
+          totalBudget: c.totalBudget,
+        });
         const isCritical =
-          (pct !== null && pct < 25) ||
+          poolStatus.isLowPool ||
           (typeof c.budgetBurn?.estimatedHoursLeft === 'number' &&
             c.budgetBurn.estimatedHoursLeft < 6);
         if (!isCritical) return null;
         return {
           campaign: c,
-          pct: pct !== null ? pct : 0,
+          sortKey:
+            poolStatus.percent !== null
+              ? poolStatus.percent
+              : poolStatus.remainingUsd !== null
+              ? Math.min(24, poolStatus.remainingUsd)
+              : 0,
         };
       })
-      .filter((item): item is { campaign: Campaign; pct: number } => item !== null)
-      .sort((a, b) => a.pct - b.pct);
+      .filter((item): item is { campaign: Campaign; sortKey: number } => item !== null)
+      .sort((a, b) => a.sortKey - b.sortKey);
 
     return eligible[0]?.campaign || null;
   }, [user, viewingLanding, campaigns, dismissedDrainSlugs]);
@@ -1392,19 +1406,34 @@ function ClipfyWorkspace() {
   });
   const radarCount = campaigns.length + unanalyzedFeatured.length;
 
-  const hasMissingThemePageBio = linkedThemePages.some((p) => !p.bioUrl?.trim());
-  const requiredBioUrls = activeCampaign?.rules?.requiredBioUrls || [];
+  const activeBioRequirement = resolveCampaignBioRequirement(activeCampaign);
   const hasMissingCampaignBioOnConnectedChannel = Boolean(
-    requiredBioUrls.length > 0 &&
+    activeBioRequirement.mode !== 'none' &&
       connectedChannelsCount > 0 &&
-      linkedThemePages.every((p) => !p.bioUrl?.trim()) &&
+      linkedThemePages.every(
+        (p) =>
+          checkPrimaryBioUrlCompliance(p.bioUrl || '', activeCampaign).status !==
+          'compliant'
+      ) &&
       linkedYoutubeChannels.every(
         (ch) =>
-          !requiredBioUrls.some((req) =>
-            (ch.description || '').toLowerCase().includes(req.url.toLowerCase())
-          )
+          checkPrimaryBioUrlCompliance(ch.description || '', activeCampaign).status !==
+          'compliant'
       )
   );
+
+  const bioMissingTitle =
+    activeBioRequirement.mode === 'mention'
+      ? 'Bio @mention Missing on Connected Channel'
+      : activeBioRequirement.mode === 'text'
+      ? 'Required Bio Text Missing on Connected Channel'
+      : 'Bio Link Missing on Connected Channel';
+  const bioMissingDetail =
+    activeBioRequirement.mode === 'mention'
+      ? `Add required bio @mention (${activeBioRequirement.bioMentions.join(', ')}) to your connected channel bio to avoid payout rejections.`
+      : activeBioRequirement.mode === 'text' && activeBioRequirement.bioText
+      ? `Add required bio copy ("${activeBioRequirement.bioText}") to your connected channel bio to avoid payout rejections.`
+      : 'Add your required campaign bio link on your connected theme page or channel to avoid payout rejections.';
 
   const contextualBanner: {
     id: string;
@@ -1436,13 +1465,12 @@ function ClipfyWorkspace() {
           ctaLabel: 'Open Credits',
           onAction: () => setCreditsPopoverOpen(true),
         }
-      : hasMissingThemePageBio || hasMissingCampaignBioOnConnectedChannel
+      : hasMissingCampaignBioOnConnectedChannel
       ? {
           id: 'bio_link_missing',
           tone: 'amber',
-          title: 'Bio Link Missing on Connected Channel',
-          detail:
-            'Add your required campaign bio link on your connected theme page or channel to avoid payout rejections.',
+          title: bioMissingTitle,
+          detail: bioMissingDetail,
           ctaLabel: 'Fix in Channels',
           onAction: () => setActiveTab('channels'),
         }
@@ -1461,6 +1489,18 @@ function ClipfyWorkspace() {
     (sum, clip) => sum + (Number(clip.views) || 0),
     0
   );
+  const userShieldPassRate: number | null =
+    flexClips.length === 0
+      ? null
+      : Number(
+          (
+            (flexClips.filter(
+              (c) => String(c.status || '').toLowerCase() !== 'rejected'
+            ).length /
+              flexClips.length) *
+            100
+          ).toFixed(1)
+        );
   const isFullCanvasSecondaryTab =
     activeTab === 'leaderboard' ||
     activeTab === 'referrals' ||
@@ -1521,6 +1561,7 @@ function ClipfyWorkspace() {
           if (u?.id) setUser(u);
         }}
         campaigns={campaigns}
+        clips={trackerPayload?.clips || []}
         activeCampaign={activeCampaign}
         planStatusLabel={planStatusLabel}
         cookieReady={Boolean(hasActiveSession || user.personalCrStatus === 'connected')}
@@ -1569,6 +1610,217 @@ function ClipfyWorkspace() {
         onCreditsOpenChange={setCreditsPopoverOpen}
       />
 
+      {/* Single Top Workspace Campaign Input Bar */}
+      {!isFullCanvasSecondaryTab && (
+        <div className="relative z-30 border-b border-white/[0.06] bg-[#09090B]/90 backdrop-blur-md">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-emerald-500/35 to-transparent"
+          />
+          <section
+            id="campaign-url-input-bar"
+            tabIndex={-1}
+            aria-label="Campaign URL Input"
+            className="max-w-7xl mx-auto px-3 sm:px-6 py-2.5 space-y-2.5 outline-none"
+          >
+            <form
+              onSubmit={handleAnalyzeSubmit}
+              className="flex flex-col sm:flex-row gap-2 bg-[#111113]/95 border border-zinc-800/90 focus-within:border-emerald-500/45 focus-within:shadow-[0_0_24px_rgba(16,185,129,0.12)] rounded-xl p-1.5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)] transition-all"
+            >
+              <div className="relative flex-1 flex items-center">
+                <Link2 className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" strokeWidth={1.75} />
+                <input
+                  type="url"
+                  required
+                  value={campaignUrl}
+                  onChange={(e) => setCampaignUrl(e.target.value)}
+                  placeholder="Paste https://contentrewards.com/c/campaigns/..."
+                  aria-label="Content Rewards campaign URL"
+                  className="w-full h-10 pl-10 pr-24 rounded-lg bg-transparent focus:outline-none text-sm text-zinc-100 placeholder:text-zinc-500"
+                />
+                <button
+                  type="button"
+                  disabled={analyzing || refreshing}
+                  onClick={() => void handlePasteUrlAndAnalyze()}
+                  title="1-tap paste campaign link from clipboard and analyze"
+                  aria-label="Paste campaign URL from clipboard"
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 h-8 px-2.5 rounded-md bg-zinc-900/90 hover:bg-zinc-800 border border-zinc-800 hover:border-zinc-700 disabled:opacity-50 text-xs font-medium text-zinc-300 hover:text-zinc-100 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <ClipboardPaste className="w-3.5 h-3.5 text-zinc-400" strokeWidth={1.75} />
+                  <span>Paste</span>
+                </button>
+              </div>
+
+              <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
+                <button
+                  type="submit"
+                  disabled={analyzing || analyzingRaw || refreshing || !campaignUrl.trim()}
+                  className="flex-1 sm:flex-initial h-10 px-4 rounded-lg bg-zinc-100 text-zinc-950 hover:bg-white disabled:opacity-50 text-xs font-medium inline-flex items-center justify-center gap-1.5 shadow-sm transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  {analyzing ? (
+                    <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.75} />
+                  ) : (
+                    <Search className="w-4 h-4" strokeWidth={1.75} />
+                  )}
+                  <span>{analyzing ? 'Analyzing...' : 'Analyze'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setRawFallbackOpen((v) => !v)}
+                  aria-expanded={rawFallbackOpen}
+                  title="Paste copied rules text or upload a brief screenshot when session cookies are unavailable"
+                  className={`h-10 px-3 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    rawFallbackOpen
+                      ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                      : 'bg-[#18181B] border-zinc-800 hover:border-zinc-700 hover:bg-zinc-800/80 text-zinc-200'
+                  }`}
+                >
+                  <FileText className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} />
+                  <ImagePlus className="w-3.5 h-3.5 text-zinc-400" strokeWidth={1.75} />
+                  <span>Paste Text / Image</span>
+                </button>
+
+                {activeCampaign && (
+                  <button
+                    type="button"
+                    onClick={handleForceRefresh}
+                    disabled={analyzing || analyzingRaw || refreshing}
+                    title="Bypass 6-hour cache and re-fetch rules and Top 5 videos"
+                    className="h-10 px-3.5 rounded-lg bg-[#18181B] border border-zinc-800 hover:border-zinc-700 hover:bg-zinc-800/80 disabled:opacity-50 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 text-zinc-400 ${
+                        refreshing ? 'animate-spin' : ''
+                      }`}
+                      strokeWidth={1.75}
+                    />
+                    <span>Refresh</span>
+                  </button>
+                )}
+              </div>
+            </form>
+
+            {rawFallbackOpen && (
+              <form
+                onSubmit={handleAnalyzeRawSubmit}
+                onPaste={handleRawBriefClipboardPaste}
+                className="rounded-xl bg-[#111113] border border-zinc-800 p-4 space-y-3 animate-studio-enter"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="space-y-0.5">
+                    <div className="text-xs font-semibold text-zinc-100 flex items-center gap-2">
+                      <span>Smart Brief Fallback (Text or Screenshot)</span>
+                      <span className="px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/25 text-[10px] font-medium text-emerald-400">
+                        Cookie-Free
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-zinc-400">
+                      Copied rules on mobile or hitting a locked brief? Paste rules text, upload a screenshot, or press Ctrl+V / Cmd+V anywhere here.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setRawFallbackOpen(false)}
+                    aria-label="Close raw brief fallback"
+                    className="p-1 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 cursor-pointer shrink-0"
+                  >
+                    <X className="w-4 h-4" strokeWidth={1.75} />
+                  </button>
+                </div>
+
+                <textarea
+                  value={rawBriefText}
+                  onChange={(e) => setRawBriefText(e.target.value)}
+                  rows={4}
+                  placeholder="Paste copied Content Rewards brief rules, hashtags, bio links, CPM rate, or allowed platforms..."
+                  className="w-full rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none p-3 text-xs text-zinc-100 placeholder:text-zinc-600"
+                />
+
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="h-9 px-3 rounded-lg bg-[#18181B] border border-zinc-800 hover:border-zinc-700 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer transition-colors">
+                      <Upload className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} />
+                      <span>{rawBriefImageDataUrl ? 'Replace Screenshot' : 'Upload Screenshot'}</span>
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/gif"
+                        className="sr-only"
+                        onChange={(e) => {
+                          loadRawScreenshotFile(e.target.files?.[0] || null);
+                          e.currentTarget.value = '';
+                        }}
+                      />
+                    </label>
+
+                    {rawBriefImageDataUrl && (
+                      <div className="inline-flex items-center gap-2 px-2 py-1 rounded-lg bg-[#09090B] border border-zinc-800 text-[11px] text-zinc-300">
+                        <img
+                          src={rawBriefImageDataUrl}
+                          alt="Brief screenshot preview"
+                          className="w-7 h-7 rounded object-cover border border-zinc-700"
+                        />
+                        <span className="max-w-[140px] truncate">{rawBriefImageName || 'Screenshot ready'}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRawBriefImageDataUrl(null);
+                            setRawBriefImageMime(null);
+                            setRawBriefImageName(null);
+                          }}
+                          aria-label="Remove screenshot"
+                          className="text-zinc-500 hover:text-zinc-200 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={
+                      analyzingRaw ||
+                      analyzing ||
+                      (!rawBriefImageDataUrl && rawBriefText.trim().length < 8)
+                    }
+                    className="h-9 px-4 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-zinc-950 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
+                  >
+                    {analyzingRaw ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.75} />
+                    ) : (
+                      <Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    )}
+                    <span>{analyzingRaw ? 'Extracting Brief...' : 'Extract Brief & Audit'}</span>
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {workspaceError && (
+              <div
+                role="alert"
+                className="animate-shake p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/25 flex flex-wrap items-center justify-between gap-3 text-xs font-medium text-rose-300"
+              >
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" strokeWidth={1.75} />
+                  <span>{workspaceError}</span>
+                </div>
+                {isCookieGateError && (
+                  <button
+                    type="button"
+                    onClick={() => setCookieModalOpen(true)}
+                    className="h-8 px-3 rounded-lg bg-rose-500 hover:bg-rose-400 text-white text-xs font-medium cursor-pointer whitespace-nowrap transition-colors"
+                  >
+                    Update Session Cookie
+                  </button>
+                )}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
       {/* Workspace Body: Left Studio Sidebar Rail + Main Canvas */}
       <div className="relative flex flex-1 min-h-0">
         <WorkspaceSidebar
@@ -1603,6 +1855,30 @@ function ClipfyWorkspace() {
           onOpenAccount={() => {
             playSliceTick();
             setActiveTab('settings');
+          }}
+          activationCompletedCount={CHECKLIST_STEPS.filter((step) =>
+            Boolean(user.activationChecklist?.completedSteps?.[step.id])
+          ).length}
+          activationTotalSteps={CHECKLIST_STEPS.length}
+          activationDismissed={Boolean(user.activationChecklist?.dismissed)}
+          activationOpen={activationChecklistOpen}
+          onToggleActivation={() => {
+            playSliceTick();
+            setActivationChecklistOpen((prev) => {
+              const next = !prev;
+              if (next) setSupportWidgetOpen(false);
+              return next;
+            });
+          }}
+          supportOpen={supportWidgetOpen}
+          supportUnread={userSupportUnread}
+          onToggleSupport={() => {
+            playSliceTick();
+            setSupportWidgetOpen((prev) => {
+              const next = !prev;
+              if (next) setActivationChecklistOpen(false);
+              return next;
+            });
           }}
         />
 
@@ -1677,247 +1953,42 @@ function ClipfyWorkspace() {
             </div>
           )}
 
-        {/* Featured Campaigns Strip & Campaign URL Bar (Studio Tools only) */}
-        {!isFullCanvasSecondaryTab && featuredCampaigns.length > 0 && (
-          <section
-            aria-label="Featured Campaigns"
-            className="flex flex-wrap items-center gap-2"
-          >
-            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-400 mr-1">
-              <Flame className="w-3.5 h-3.5 text-amber-400" strokeWidth={1.75} />
-              <span>Featured Briefs</span>
-            </span>
-            {featuredCampaigns.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                disabled={analyzing}
-                onClick={() => {
-                  setCampaignUrl(item.url);
-                  void analyzeCampaignUrl(item.url);
-                }}
-                className="h-8 px-3 rounded-lg bg-[#111113] hover:bg-[#18181B] border border-zinc-800 hover:border-zinc-700 text-xs inline-flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
-              >
-                <span className="font-medium text-zinc-200">{item.title}</span>
-                {item.cpmBadge && (
-                  <span className="font-mono-num text-[11px] font-medium text-emerald-400">
-                    {item.cpmBadge}
-                  </span>
-                )}
-                {item.tag && (
-                  <span className="px-1.5 py-0.5 rounded-md bg-zinc-800 text-[10px] font-medium text-zinc-300">
-                    {item.tag}
-                  </span>
-                )}
-              </button>
-            ))}
-          </section>
-        )}
-
-        {/* Command-Style Campaign URL Bar */}
-        {!isFullCanvasSecondaryTab && (
-        <section
-          id="campaign-url-input-bar"
-          tabIndex={-1}
-          aria-label="Campaign URL Input"
-          className="space-y-2.5 outline-none"
-        >
-          <form
-            onSubmit={handleAnalyzeSubmit}
-            className="flex flex-col sm:flex-row gap-2 bg-[#111113] border border-zinc-800 focus-within:border-zinc-600 rounded-xl p-1.5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)] transition-colors"
-          >
-            <div className="relative flex-1 flex items-center">
-              <Link2 className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" strokeWidth={1.75} />
-              <input
-                type="url"
-                required
-                value={campaignUrl}
-                onChange={(e) => setCampaignUrl(e.target.value)}
-                placeholder="Paste https://contentrewards.com/c/campaigns/..."
-                aria-label="Content Rewards campaign URL"
-                className="w-full h-10 pl-10 pr-24 rounded-lg bg-transparent focus:outline-none text-sm text-zinc-100 placeholder:text-zinc-500"
-              />
-              <button
-                type="button"
-                disabled={analyzing || refreshing}
-                onClick={() => void handlePasteUrlAndAnalyze()}
-                title="1-tap paste campaign link from clipboard and analyze"
-                aria-label="Paste campaign URL from clipboard"
-                className="absolute right-1.5 top-1/2 -translate-y-1/2 h-8 px-2.5 rounded-md bg-zinc-900/90 hover:bg-zinc-800 border border-zinc-800 hover:border-zinc-700 disabled:opacity-50 text-xs font-medium text-zinc-300 hover:text-zinc-100 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-              >
-                <ClipboardPaste className="w-3.5 h-3.5 text-zinc-400" strokeWidth={1.75} />
-                <span>Paste</span>
-              </button>
-            </div>
-
-            <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
-              <button
-                type="submit"
-                disabled={analyzing || analyzingRaw || refreshing || !campaignUrl.trim()}
-                className="flex-1 sm:flex-initial h-10 px-4 rounded-lg bg-zinc-100 text-zinc-950 hover:bg-white disabled:opacity-50 text-xs font-medium inline-flex items-center justify-center gap-1.5 shadow-sm transition-colors cursor-pointer whitespace-nowrap"
-              >
-                {analyzing ? (
-                  <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.75} />
-                ) : (
-                  <Search className="w-4 h-4" strokeWidth={1.75} />
-                )}
-                <span>{analyzing ? 'Analyzing...' : 'Analyze'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setRawFallbackOpen((v) => !v)}
-                aria-expanded={rawFallbackOpen}
-                title="Paste copied rules text or upload a brief screenshot when session cookies are unavailable"
-                className={`h-10 px-3 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                  rawFallbackOpen
-                    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                    : 'bg-[#18181B] border-zinc-800 hover:border-zinc-700 hover:bg-zinc-800/80 text-zinc-200'
-                }`}
-              >
-                <FileText className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} />
-                <ImagePlus className="w-3.5 h-3.5 text-zinc-400" strokeWidth={1.75} />
-                <span>Paste Text / Image</span>
-              </button>
-
-              {activeCampaign && (
-                <button
-                  type="button"
-                  onClick={handleForceRefresh}
-                  disabled={analyzing || analyzingRaw || refreshing}
-                  title="Bypass 6-hour cache and re-fetch rules and Top 5 videos"
-                  className="h-10 px-3.5 rounded-lg bg-[#18181B] border border-zinc-800 hover:border-zinc-700 hover:bg-zinc-800/80 disabled:opacity-50 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  <RefreshCw
-                    className={`w-3.5 h-3.5 text-zinc-400 ${
-                      refreshing ? 'animate-spin' : ''
-                    }`}
-                    strokeWidth={1.75}
-                  />
-                  <span>Refresh</span>
-                </button>
-              )}
-            </div>
-          </form>
-
-          {rawFallbackOpen && (
-            <form
-              onSubmit={handleAnalyzeRawSubmit}
-              onPaste={handleRawBriefClipboardPaste}
-              className="rounded-xl bg-[#111113] border border-zinc-800 p-4 space-y-3 animate-studio-enter"
+          {/* Featured Campaigns Strip (Brief Overview only) */}
+          {activeTab === 'brief' && featuredCampaigns.length > 0 && (
+            <section
+              aria-label="Featured Campaigns"
+              className="flex flex-wrap items-center gap-2"
             >
-              <div className="flex items-start justify-between gap-3">
-                <div className="space-y-0.5">
-                  <div className="text-xs font-semibold text-zinc-100 flex items-center gap-2">
-                    <span>Smart Brief Fallback (Text or Screenshot)</span>
-                    <span className="px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/25 text-[10px] font-medium text-emerald-400">
-                      Cookie-Free
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-400 mr-1">
+                <Flame className="w-3.5 h-3.5 text-amber-400" strokeWidth={1.75} />
+                <span>Featured Briefs</span>
+              </span>
+              {featuredCampaigns.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  disabled={analyzing}
+                  onClick={() => {
+                    setCampaignUrl(item.url);
+                    void analyzeCampaignUrl(item.url);
+                  }}
+                  className="h-8 px-3 rounded-lg bg-[#111113] hover:bg-[#18181B] border border-zinc-800 hover:border-zinc-700 text-xs inline-flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
+                >
+                  <span className="font-medium text-zinc-200">{item.title}</span>
+                  {item.cpmBadge && (
+                    <span className="font-mono-num text-[11px] font-medium text-emerald-400">
+                      {item.cpmBadge}
                     </span>
-                  </div>
-                  <p className="text-[11px] text-zinc-400">
-                    Copied rules on mobile or hitting a locked brief? Paste rules text, upload a screenshot, or press Ctrl+V / Cmd+V anywhere here.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setRawFallbackOpen(false)}
-                  aria-label="Close raw brief fallback"
-                  className="p-1 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 cursor-pointer shrink-0"
-                >
-                  <X className="w-4 h-4" strokeWidth={1.75} />
-                </button>
-              </div>
-
-              <textarea
-                value={rawBriefText}
-                onChange={(e) => setRawBriefText(e.target.value)}
-                rows={4}
-                placeholder="Paste copied Content Rewards brief rules, hashtags, bio links, CPM rate, or allowed platforms..."
-                className="w-full rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none p-3 text-xs text-zinc-100 placeholder:text-zinc-600"
-              />
-
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  <label className="h-9 px-3 rounded-lg bg-[#18181B] border border-zinc-800 hover:border-zinc-700 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer transition-colors">
-                    <Upload className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} />
-                    <span>{rawBriefImageDataUrl ? 'Replace Screenshot' : 'Upload Screenshot'}</span>
-                    <input
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp,image/gif"
-                      className="sr-only"
-                      onChange={(e) => {
-                        loadRawScreenshotFile(e.target.files?.[0] || null);
-                        e.currentTarget.value = '';
-                      }}
-                    />
-                  </label>
-
-                  {rawBriefImageDataUrl && (
-                    <div className="inline-flex items-center gap-2 px-2 py-1 rounded-lg bg-[#09090B] border border-zinc-800 text-[11px] text-zinc-300">
-                      <img
-                        src={rawBriefImageDataUrl}
-                        alt="Brief screenshot preview"
-                        className="w-7 h-7 rounded object-cover border border-zinc-700"
-                      />
-                      <span className="max-w-[140px] truncate">{rawBriefImageName || 'Screenshot ready'}</span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setRawBriefImageDataUrl(null);
-                          setRawBriefImageMime(null);
-                          setRawBriefImageName(null);
-                        }}
-                        aria-label="Remove screenshot"
-                        className="text-zinc-500 hover:text-zinc-200 cursor-pointer"
-                      >
-                        <X className="w-3.5 h-3.5" strokeWidth={1.75} />
-                      </button>
-                    </div>
                   )}
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={
-                    analyzingRaw ||
-                    analyzing ||
-                    (!rawBriefImageDataUrl && rawBriefText.trim().length < 8)
-                  }
-                  className="h-9 px-4 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-zinc-950 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
-                >
-                  {analyzingRaw ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.75} />
-                  ) : (
-                    <Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  {item.tag && (
+                    <span className="px-1.5 py-0.5 rounded-md bg-zinc-800 text-[10px] font-medium text-zinc-300">
+                      {item.tag}
+                    </span>
                   )}
-                  <span>{analyzingRaw ? 'Extracting Brief...' : 'Extract Brief & Audit'}</span>
                 </button>
-              </div>
-            </form>
+              ))}
+            </section>
           )}
-
-          {workspaceError && (
-            <div
-              role="alert"
-              className="animate-shake p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/25 flex flex-wrap items-center justify-between gap-3 text-xs font-medium text-rose-300"
-            >
-              <div className="flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" strokeWidth={1.75} />
-                <span>{workspaceError}</span>
-              </div>
-              {isCookieGateError && (
-                <button
-                  type="button"
-                  onClick={() => setCookieModalOpen(true)}
-                  className="h-8 px-3 rounded-lg bg-rose-500 hover:bg-rose-400 text-white text-xs font-medium cursor-pointer whitespace-nowrap transition-colors"
-                >
-                  Update Session Cookie
-                </button>
-              )}
-            </div>
-          )}
-        </section>
-        )}
 
         {/* Loading State or Active Tab View */}
         {!isFullCanvasSecondaryTab && analyzing ? (
@@ -2042,6 +2113,11 @@ function ClipfyWorkspace() {
                               slug &&
                                 (user.watchedCampaignSlugs || []).includes(slug)
                             );
+                            const poolStatus = getCampaignPoolStatus({
+                              budgetRemaining: c.budgetRemaining,
+                              budgetRemainingPercent: c.budgetRemainingPercent,
+                              totalBudget: c.totalBudget,
+                            });
                             return (
                               <div
                                 key={c.id}
@@ -2063,9 +2139,17 @@ function ClipfyWorkspace() {
                                           Watched
                                         </span>
                                       )}
-                                      {typeof c.budgetRemainingPercent === 'number' && (
-                                        <span className="px-1.5 py-0.5 rounded bg-zinc-900 text-[10px] font-mono-num text-zinc-400">
-                                          {c.budgetRemainingPercent}% left
+                                      {(poolStatus.percent !== null || poolStatus.remainingUsd !== null) && (
+                                        <span
+                                          className={`px-1.5 py-0.5 rounded bg-zinc-900 text-[10px] font-mono-num ${
+                                            poolStatus.tone === 'rose'
+                                              ? 'text-rose-400'
+                                              : poolStatus.tone === 'amber'
+                                              ? 'text-amber-300'
+                                              : 'text-zinc-400'
+                                          }`}
+                                        >
+                                          {poolStatus.label}
                                         </span>
                                       )}
                                     </div>
@@ -2347,6 +2431,7 @@ function ClipfyWorkspace() {
                   verifiedEarningsUsd={flexPayoutSummary.totalEstimatedEarnings}
                   totalViews={flexTotalViews}
                   clipCount={flexClips.length}
+                  shieldPassRate={userShieldPassRate}
                   onOpenMyClips={() => {
                     playSliceTick();
                     setActiveTab('my_clips');
@@ -2377,6 +2462,7 @@ function ClipfyWorkspace() {
                 <StudioInboxPanel
                   user={user}
                   campaigns={campaigns}
+                  clips={trackerPayload?.clips || []}
                   notifications={notifications}
                   unreadNotifCount={unreadNotifCount}
                   announcement={announcement}
@@ -2509,7 +2595,13 @@ function ClipfyWorkspace() {
       <SupportWidget
         user={user}
         isOpen={supportWidgetOpen}
-        onOpenChange={setSupportWidgetOpen}
+        onOpenChange={(open) => {
+          setSupportWidgetOpen(open);
+          if (open) setActivationChecklistOpen(false);
+        }}
+        hideFloatingTrigger
+        sidebarCollapsed={sidebarCollapsed}
+        onUnreadChange={setUserSupportUnread}
       />
 
       <WinnerXRayModal
@@ -2536,6 +2628,12 @@ function ClipfyWorkspace() {
       <ActivationChecklistCard
         user={user}
         sidebarCollapsed={sidebarCollapsed}
+        hideFloatingTrigger
+        expanded={activationChecklistOpen}
+        onExpandedChange={(open) => {
+          setActivationChecklistOpen(open);
+          if (open) setSupportWidgetOpen(false);
+        }}
         onNavigateTab={setActiveTab}
         onUserUpdated={(u) => {
           if (u?.id) setUser(u);

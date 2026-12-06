@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import type { PublicUser } from '../../shared/types';
+import { buildStudioReferralUrl } from '../../shared/engine';
 import { api } from '../lib/api';
 import {
   buildDiscordReferralInvite,
@@ -45,12 +46,10 @@ export const ReferralModal: React.FC<ReferralModalProps> = ({
 
   if (!isOpen) return null;
 
-  const referralCode = user.referralCode || 'CLIP-PROMO';
-  const origin =
-    typeof window !== 'undefined' && window.location?.origin
-      ? window.location.origin
-      : 'https://clipfy.app';
-  const referralUrl = `${origin}/?ref=${referralCode}`;
+  const { code: referralCode, url: referralUrl } = buildStudioReferralUrl(
+    user.referralCode,
+    user.handle || user.name || user.email?.split('@')[0]
+  );
   const referredCount = Number(user.referredCount ?? user.referredUsers?.length ?? 0);
 
   const proProgressPct = Math.min(100, Math.round((referredCount / 3) * 100));

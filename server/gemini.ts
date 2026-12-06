@@ -41,11 +41,12 @@ import {
   isSourceFootageAssetUrl,
   isStandaloneSourceLabelNoise,
   normalizeAllowedPlatforms,
+  resolveCampaignBioRequirement,
   sanitizeCampaignSearchStrategy,
   sanitizeComplianceKitHashtags,
+  sanitizeComplianceKitMentions,
   sanitizeHashtagList,
   selectApplicablePhrases,
-  selectPrimaryRequiredBioUrl,
   stripAgencyNoiseFromTitle,
   stripTrailingSourceLabel,
   type ShieldPlatform,
@@ -2262,17 +2263,30 @@ export async function auditSubmissionRejectionShield(params: {
   const ai = getGeminiClient();
   const { campaign, draftCaption, bioUrl, durationAndFormatNotes } = params;
   const targetPlatform = normalizeShieldPlatform(params.platform);
-  const platformSpec = getRejectionShieldPlatformSpec(targetPlatform);
-  const primaryBioUrl = selectPrimaryRequiredBioUrl(campaign.rules?.requiredBioUrls);
+  const bioReq = resolveCampaignBioRequirement(campaign);
+  const platformSpec = getRejectionShieldPlatformSpec(targetPlatform, bioReq.mode);
 
   const activeHashtags =
     campaign.adminOverrideHashtags && campaign.adminOverrideHashtags.length > 0
       ? campaign.adminOverrideHashtags
       : campaign.rules.mandatoryHashtags || [];
 
+  const requiredHandles = sanitizeComplianceKitMentions([
+    ...(campaign.rules.requiredHandles || []),
+    ...(campaign.searchStrategy?.complianceKitMentions || []),
+  ]);
+
+  const bioFieldLabel =
+    bioReq.mode === 'mention'
+      ? 'PROFILE_BIO_MENTION'
+      : bioReq.mode === 'text'
+      ? 'PROFILE_BIO_TEXT'
+      : 'PROFILE_BIO_LINK';
+
   const prompt = `TARGET_PLATFORM: ${targetPlatform}
 PLATFORM_CAPTION_LIMIT: ${platformSpec.captionCharLimit} chars${platformSpec.titleCharLimit ? ` (Title max ${platformSpec.titleCharLimit} chars)` : ''}
 PLATFORM_RECOMMENDED_TAG: ${platformSpec.recommendedTag || 'None'}
+RESOLVED_BIO_REQUIREMENT_MODE: ${bioReq.mode}
 PLATFORM_BIO_RULE: ${platformSpec.bioRuleSummary}
 PLATFORM_CAPTION_GUIDANCE: ${platformSpec.captionRuleSummary}
 
@@ -2281,8 +2295,10 @@ START_DATE: ${campaign.startDate || 'Not specified'}
 AI_BAN_POLICY: ${campaign.rules.aiBanned ? `BANNED (${campaign.rules.aiBanReasons.join('; ')})` : 'AI tools permitted unless stated in rules'}
 MANDATORY_HASHTAGS: ${activeHashtags.join(' ') || 'None'}
 REQUIRED_PHRASES: ${(campaign.rules.requiredPhrases || []).map((p) => p.text).join(' | ') || 'None'}
-REQUIRED_HANDLES: ${(campaign.rules.requiredHandles || []).join(' ') || 'None'}
-PRIMARY_REQUIRED_BIO_URL: ${primaryBioUrl || 'None'}
+REQUIRED_HANDLES: ${requiredHandles.join(' ') || 'None'}
+PRIMARY_REQUIRED_BIO_URL: ${bioReq.mode === 'url' ? bioReq.bioUrl || 'Required (check brief rules)' : 'None'}
+REQUIRED_BIO_MENTIONS: ${bioReq.bioMentions.join(' ') || 'None'}
+REQUIRED_BIO_TEXT: ${bioReq.bioText || 'None'}
 DURATION_BOUNDS: min=${campaign.rules.minClipSeconds ?? 'none'}s, max=${campaign.rules.maxClipSeconds ?? 'none'}s
 EXTRACTED_CONTENT_RULES:
 ${(campaign.rules.contentRules || []).map((r) => `- ${r.text}`).join('\n') || '- None'}
@@ -2295,16 +2311,26 @@ CLIPPER_SUBMISSION_TO_AUDIT:
 TARGET_PLATFORM: ${targetPlatform}
 DRAFT_CAPTION_CHAR_COUNT: ${draftCaption.trim().length}
 DRAFT_CAPTION: ${draftCaption.trim() || '(Empty)'}
-PROFILE_BIO_LINK: ${bioUrl.trim() || '(Empty)'}
+${bioFieldLabel}: ${bioUrl.trim() || '(Empty)'}
 CLIP_DURATION_AND_FORMAT_NOTES: ${durationAndFormatNotes.trim() || '(Not specified)'}`;
 
+  const bioAuditRule =
+    bioReq.mode === 'url'
+      ? '- Verify PRIMARY_REQUIRED_BIO_URL (only the primary required bio URL needs to match, ignore secondary app store/social links).'
+      : bioReq.mode === 'mention'
+      ? `- This brief requires a profile bio @mention (${bioReq.bioMentions.join(', ')}), NOT a bio URL. Do NOT ask for or fail a missing Bio URL. Verify PROFILE_BIO_MENTION includes exact @mentions verbatim (including trailing underscores).`
+      : bioReq.mode === 'text'
+      ? `- This brief requires exact profile bio copy ("${bioReq.bioText}"), NOT a bio URL. Do NOT ask for or fail a missing Bio URL.`
+      : '- This brief has NO profile bio URL, bio @mention, or bio text requirement. Do NOT require or fail a missing Bio URL.';
+
   const systemInstruction = `You are the Clipfy Rejection Shield compliance auditor for Content Rewards clippers.
-Strictly audit the clipper's DRAFT_CAPTION, PROFILE_BIO_LINK, and CLIP_DURATION_AND_FORMAT_NOTES specifically for TARGET_PLATFORM (${targetPlatform}) against EVERY campaign requirement, Google Doc rule, hashtag, mention, primary bio link rule, platform character limit, duration rule, AI ban policy, and prohibition.
+Strictly audit the clipper's DRAFT_CAPTION, ${bioFieldLabel}, and CLIP_DURATION_AND_FORMAT_NOTES specifically for TARGET_PLATFORM (${targetPlatform}) against EVERY campaign requirement, Google Doc rule, hashtag, exact @mention (preserve exact trailing underscores such as @ismailvali_), bio rule, platform character limit, duration rule, AI ban policy, and prohibition.
 - Enforce ${targetPlatform}-specific rules: ${platformSpec.bioRuleSummary} ${platformSpec.captionRuleSummary}
-- Verify PRIMARY_REQUIRED_BIO_URL (only the primary required bio URL needs to match, ignore secondary app store/social links).
+${bioAuditRule}
+- Check exact character-for-character matching on REQUIRED_HANDLES (never treat @handle without a trailing underscore as matching @handle_).
 - Check DRAFT_CAPTION_CHAR_COUNT against ${platformSpec.captionCharLimit} chars${platformSpec.titleCharLimit ? ` (and flag if Shorts title exceeds ${platformSpec.titleCharLimit} chars when applicable)` : ''}.
 - Set verdict to "PASS" ONLY when there are zero rule violations or missing mandatory elements.
-- Set verdict to "REJECTION_RISK" if ANY mandatory hashtag, required phrase, required @handle, primary bio URL, platform limit, format/duration rule, or prohibition is violated or missing.
+- Set verdict to "REJECTION_RISK" if ANY mandatory hashtag, required phrase, exact required @handle, required bio rule (when required), platform limit, format/duration rule, or prohibition is violated or missing.
 - Be exact and actionable in fixesNeeded so the clipper can fix every issue before submitting.`;
 
   try {
@@ -2682,11 +2708,16 @@ export function extractMandatoryCaptionTokens(
       hashtagsSet.add(tag);
     }
 
-    for (const h of campaign.rules.requiredHandles || []) {
-      const clean = h.trim();
-      if (clean.startsWith('@') && clean.length > 1) {
-        mentionsSet.add(clean);
+    for (const rawHandle of campaign.rules.requiredHandles || []) {
+      const clean = String(rawHandle || '').trim().replace(/[,;:!?]+$/, '').replace(/\.+$/, '');
+      if (clean && !clean.includes('/')) {
+        mentionsSet.add(clean.startsWith('@') ? clean : `@${clean}`);
       }
+    }
+    for (const h of sanitizeComplianceKitMentions(
+      campaign.searchStrategy?.complianceKitMentions || []
+    )) {
+      mentionsSet.add(h);
     }
 
     const applicablePhrases = selectApplicablePhrases(
@@ -2701,19 +2732,43 @@ export function extractMandatoryCaptionTokens(
     }
   }
 
-  // Also preserve explicit hashtags and @mentions present in the user's base caption
+  // Also preserve explicit hashtags and @mentions present in the user's base caption (keeping exact trailing underscores)
   for (const m of baseCaption.match(/#[A-Za-z0-9_]+/g) || []) {
     hashtagsSet.add(m);
   }
-  for (const m of baseCaption.match(/@[A-Za-z0-9._-]+/g) || []) {
-    mentionsSet.add(m);
+  for (const rawMention of baseCaption.match(/@[A-Za-z0-9._-]+/g) || []) {
+    const clean = rawMention.replace(/[,;:!?]+$/, '').replace(/\.+$/, '').trim();
+    if (clean.length >= 3) {
+      mentionsSet.add(clean);
+    }
+  }
+
+  const dedupedMentionsMap = new Map<string, string>();
+  for (const mention of mentionsSet) {
+    const key = mention.toLowerCase();
+    const isTruncatedStem = Array.from(dedupedMentionsMap.keys()).some(
+      (existing) => existing !== key && existing.replace(/_+$/, '') === key
+    );
+    if (!isTruncatedStem && !dedupedMentionsMap.has(key)) {
+      dedupedMentionsMap.set(key, mention);
+    }
   }
 
   return {
     hashtags: Array.from(hashtagsSet),
-    mentions: Array.from(mentionsSet),
+    mentions: Array.from(dedupedMentionsMap.values()),
     requiredPhrases: Array.from(phrasesSet),
   };
+}
+
+function escapeRegExpToken(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function hasExactTokenInCaption(caption: string, token: string): boolean {
+  const escaped = escapeRegExpToken(token);
+  const rx = new RegExp(`(^|[^A-Za-z0-9_])${escaped}(?=$|[^A-Za-z0-9_])`, 'i');
+  return rx.test(caption);
 }
 
 export function enforceRequiredTokensOnCaption(
@@ -2736,14 +2791,14 @@ export function enforceRequiredTokensOnCaption(
 
   const tailTokens: string[] = [];
   for (const mention of tokens.mentions) {
-    if (!out.toLowerCase().includes(mention.toLowerCase())) {
+    if (!hasExactTokenInCaption(out, mention)) {
       tailTokens.push(mention);
     }
     preserved.push(mention);
   }
 
   for (const tag of tokens.hashtags) {
-    if (!out.toLowerCase().includes(tag.toLowerCase())) {
+    if (!hasExactTokenInCaption(out, tag)) {
       tailTokens.push(tag);
     }
     preserved.push(tag);
@@ -2776,7 +2831,7 @@ Rewrite the provided campaign caption into exactly 4 distinct, natural, human-so
 
 CRITICAL RULES:
 1. ZERO EMOJIS anywhere in the output.
-2. You MUST preserve EVERY mandatory @mention, #hashtag, and required phrase verbatim inside every single variation.
+2. You MUST preserve EVERY mandatory @mention, #hashtag, and required phrase CHARACTER-FOR-CHARACTER inside every single variation (NEVER alter, truncate, or drop trailing underscores or dots such as @ismailvali_).
 3. Vary the opening hook, sentence cadence, and call-to-action across the 4 angles: "Curiosity Hook", "Direct Value", "Observational Take", and "Conversation Starter".
 4. Keep each caption punchy and short-form native (1-3 concise lines before tags).`;
 

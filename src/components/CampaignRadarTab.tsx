@@ -39,7 +39,9 @@ import type {
 import {
   computeCampaignRulesCount,
   computeEnhancedOpportunityScore,
+  getCampaignPoolStatus,
   normalizeCampaignSlug,
+  resolveCampaignBioRequirement,
   scoreDiscoveredCampaignDnaMatch,
 } from '../../shared/engine';
 import { api } from '../lib/api';
@@ -495,7 +497,12 @@ export function CampaignRadarTab({
               .reverse()
               .map(
                 (item, idx) =>
-                  Math.max(14, (Number(item.cpmRate) || 1) * 18 + (item.budgetLeftPct || 40) * 0.4 + idx * 5)
+                  Math.max(
+                    14,
+                    (Number(item.cpmRate) || 1) * 18 +
+                      (item.budgetLeftPct > 0 ? item.budgetLeftPct : 0) * 0.4 +
+                      idx * 5
+                  )
               ),
           ]
         : [24, 34, 30, 48, 45, 62, 74];
@@ -949,11 +956,14 @@ export function CampaignRadarTab({
                         <span>{activeNicheMeta.label}</span>
                         <ChevronRight className="w-4 h-4 text-zinc-500" strokeWidth={1.75} />
                       </button>
-                      <span className="font-mono-num text-xs font-semibold text-emerald-400">
-                        ▲ +{activeNicheMeta.deltaPct.toLocaleString('en-US', {
-                          minimumFractionDigits: 1,
-                          maximumFractionDigits: 1,
-                        })}%
+                      <span className="font-mono-num text-xs font-semibold text-emerald-400 inline-flex items-center gap-0.5">
+                        <span>▲ +</span>
+                        <AnimatedNumber
+                          value={activeNicheMeta.deltaPct}
+                          minimumFractionDigits={1}
+                          maximumFractionDigits={1}
+                          suffix="%"
+                        />
                       </span>
                     </div>
                   </div>
@@ -975,10 +985,12 @@ export function CampaignRadarTab({
                         Avg Market CPM
                       </div>
                       <div className="text-lg sm:text-xl font-semibold font-mono-num text-emerald-400">
-                        ${marketPulseStats.avgCpm.toLocaleString('en-US', {
-                          minimumFractionDigits: 2,
-                          maximumFractionDigits: 2,
-                        })}
+                        <AnimatedNumber
+                          value={marketPulseStats.avgCpm}
+                          prefix="$"
+                          minimumFractionDigits={2}
+                          maximumFractionDigits={2}
+                        />
                       </div>
                     </div>
                   </div>
@@ -1062,24 +1074,26 @@ export function CampaignRadarTab({
                 ) : (
                   <div className="grid grid-cols-12 auto-rows-[minmax(92px,auto)] gap-2.5">
                     {marketPulseStats.treemapItems.map((item, idx) => {
-                      const pct = Number(item.budgetLeftPct || 0);
-                      const isLow = pct > 0 && pct < 20;
-                      const isAmber = pct >= 20 && pct < 45;
-                      const toneClasses = isLow
-                        ? 'bg-rose-500/[0.08] border-rose-500/35 hover:border-rose-400/60'
-                        : isAmber
-                        ? 'bg-amber-500/[0.08] border-amber-500/35 hover:border-amber-400/60'
-                        : 'bg-emerald-500/[0.08] border-emerald-500/35 hover:border-emerald-400/60';
-                      const statusText = isLow
-                        ? 'Low Budget'
-                        : isAmber
-                        ? 'Fast Burn'
-                        : 'Healthy Pool';
-                      const statusColor = isLow
-                        ? 'text-rose-400'
-                        : isAmber
-                        ? 'text-amber-300'
-                        : 'text-emerald-400';
+                      const poolStatus = getCampaignPoolStatus({
+                        budgetRemaining: item.remainingBudget > 0 ? item.remainingBudget : null,
+                        budgetRemainingPercent: item.budgetLeftPct > 0 ? item.budgetLeftPct : null,
+                      });
+                      const toneClasses =
+                        poolStatus.tone === 'rose'
+                          ? 'bg-rose-500/[0.08] border-rose-500/40 hover:border-rose-400/75 hover:shadow-[0_14px_30px_-12px_rgba(244,63,94,0.35)]'
+                          : poolStatus.tone === 'amber'
+                          ? 'bg-amber-500/[0.08] border-amber-500/40 hover:border-amber-400/75 hover:shadow-[0_14px_30px_-12px_rgba(245,158,11,0.32)]'
+                          : poolStatus.tone === 'emerald'
+                          ? 'bg-emerald-500/[0.08] border-emerald-500/40 hover:border-emerald-400/80 hover:shadow-[0_14px_32px_-12px_rgba(16,185,129,0.38)]'
+                          : 'bg-zinc-900/60 border-zinc-800 hover:border-zinc-600 hover:shadow-[0_12px_26px_-12px_rgba(255,255,255,0.12)]';
+                      const statusColor =
+                        poolStatus.tone === 'rose'
+                          ? 'text-rose-400'
+                          : poolStatus.tone === 'amber'
+                          ? 'text-amber-300'
+                          : poolStatus.tone === 'emerald'
+                          ? 'text-emerald-400'
+                          : 'text-zinc-400';
 
                       return (
                         <button
@@ -1090,14 +1104,14 @@ export function CampaignRadarTab({
                           className={`${getTreemapSpanClass(
                             idx,
                             marketPulseStats.treemapItems.length
-                          )} rounded-xl border p-3.5 text-left flex flex-col justify-between gap-2 transition-colors cursor-pointer disabled:opacity-50 min-w-0 ${toneClasses}`}
+                          )} rounded-xl border p-3.5 text-left flex flex-col justify-between gap-2 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)] hover:-translate-y-0.5 transition-all duration-200 cursor-pointer disabled:opacity-50 min-w-0 ${toneClasses}`}
                         >
                           <div className="flex items-start justify-between gap-2">
                             <span className="text-xs font-semibold text-zinc-100 line-clamp-2 leading-snug">
                               {item.title}
                             </span>
                             <span className={`text-[10px] font-medium shrink-0 ${statusColor}`}>
-                              {statusText}
+                              {poolStatus.label}
                             </span>
                           </div>
 
@@ -1114,7 +1128,7 @@ export function CampaignRadarTab({
                                     maximumFractionDigits: 2,
                                   })}/1K`
                                 : 'CPM N/A'}
-                              {pct > 0 ? ` · ${pct}% left` : ''}
+                              {poolStatus.percent !== null ? ` · ${poolStatus.percent}% left` : ''}
                             </span>
                           </div>
                         </button>
@@ -1306,7 +1320,7 @@ export function CampaignRadarTab({
                   return (
                     <div
                       key={item.id}
-                      className="rounded-xl bg-[#09090B] border border-zinc-800 hover:border-zinc-700 overflow-hidden flex flex-col justify-between transition-colors"
+                      className="rounded-xl bg-[#09090B] border border-zinc-800 hover:border-emerald-500/35 hover:-translate-y-0.5 hover:shadow-[0_14px_30px_-14px_rgba(16,185,129,0.22)] overflow-hidden flex flex-col justify-between transition-all duration-200"
                     >
                       <div>
                         {/* Subtle Dark Header Strip + Top-Right Watch & DNA Match */}
@@ -1570,9 +1584,16 @@ export function CampaignRadarTab({
                                     'CPM unstated'
                                   )}
                                 </span>
-                                {typeof item.campaign.budgetRemainingPercent === 'number' && (
-                                  <span>{item.campaign.budgetRemainingPercent}% budget left</span>
-                                )}
+                                {(() => {
+                                  const pool = getCampaignPoolStatus({
+                                    budgetRemaining: item.campaign.budgetRemaining,
+                                    budgetRemainingPercent: item.campaign.budgetRemainingPercent,
+                                    totalBudget: item.campaign.totalBudget,
+                                  });
+                                  return pool.percent !== null || pool.remainingUsd !== null ? (
+                                    <span>{pool.label}</span>
+                                  ) : null;
+                                })()}
                                 {typeof item.estimatedHoursToEmpty === 'number' && (
                                   <span>~{item.estimatedHoursToEmpty}h runway</span>
                                 )}
@@ -1650,14 +1671,20 @@ export function CampaignRadarTab({
                   <span className="font-mono-num text-emerald-400 font-medium">
                     {highestRoiRow.cpmDisplay}
                   </span>
-                  {highestRoiRow.budgetPercent !== null && (
-                    <>
-                      <span className="text-zinc-500">&middot;</span>
-                      <span className="font-mono-num text-zinc-300">
-                        <AnimatedNumber value={highestRoiRow.budgetPercent} suffix="% budget left" />
-                      </span>
-                    </>
-                  )}
+                  {(() => {
+                    const pool = getCampaignPoolStatus({
+                      budgetRemaining: highestRoiRow.budgetRemaining,
+                      budgetRemainingPercent: highestRoiRow.budgetPercent,
+                      totalBudget: highestRoiRow.campaign?.totalBudget,
+                    });
+                    if (pool.percent === null && pool.remainingUsd === null) return null;
+                    return (
+                      <>
+                        <span className="text-zinc-500">&middot;</span>
+                        <span className="font-mono-num text-zinc-300">{pool.label}</span>
+                      </>
+                    );
+                  })()}
                 </div>
               </div>
 
@@ -1813,19 +1840,26 @@ export function CampaignRadarTab({
                   </tr>
                   <tr>
                     <td className="py-2.5 px-4 text-zinc-400 font-medium">Remaining Budget</td>
-                    {compareRows.map((row) => (
-                      <td
-                        key={row.campaign.id}
-                        className={`py-2.5 px-4 font-mono-num text-zinc-200 ${
-                          row.campaign.id === compareWinnerId ? 'bg-emerald-500/[0.04]' : ''
-                        }`}
-                      >
-                        {row.budgetPercent !== null ? `${row.budgetPercent}%` : 'N/A'}
-                        {row.budgetRemaining !== null
-                          ? ` ($${Math.round(Number(row.budgetRemaining)).toLocaleString('en-US')})`
-                          : ''}
-                      </td>
-                    ))}
+                    {compareRows.map((row) => {
+                      const pool = getCampaignPoolStatus({
+                        budgetRemaining: row.budgetRemaining,
+                        budgetRemainingPercent: row.budgetPercent,
+                        totalBudget: row.campaign.totalBudget,
+                      });
+                      return (
+                        <td
+                          key={row.campaign.id}
+                          className={`py-2.5 px-4 font-mono-num text-zinc-200 ${
+                            row.campaign.id === compareWinnerId ? 'bg-emerald-500/[0.04]' : ''
+                          }`}
+                        >
+                          {pool.label}
+                          {pool.remainingUsd !== null
+                            ? ` ($${pool.remainingUsd.toLocaleString('en-US')})`
+                            : ''}
+                        </td>
+                      );
+                    })}
                   </tr>
                   <tr>
                     <td className="py-2.5 px-4 text-zinc-400 font-medium">Opportunity Score</td>
@@ -1899,10 +1933,10 @@ export function CampaignRadarTab({
                   </tr>
                   <tr>
                     <td className="py-2.5 px-4 text-zinc-400 font-medium align-top">
-                      Bio Link Rules
+                      Bio Requirement
                     </td>
                     {compareRows.map((row) => {
-                      const bioUrls = row.campaign.rules?.requiredBioUrls || [];
+                      const bioReq = resolveCampaignBioRequirement(row.campaign);
                       return (
                         <td
                           key={row.campaign.id}
@@ -1910,19 +1944,20 @@ export function CampaignRadarTab({
                             row.campaign.id === compareWinnerId ? 'bg-emerald-500/[0.04]' : ''
                           }`}
                         >
-                          {bioUrls.length > 0 ? (
-                            <div className="space-y-1">
-                              {bioUrls.map((b, idx) => (
-                                <div
-                                  key={`${b.url}_${idx}`}
-                                  className="font-code text-[11px] text-amber-300 break-all"
-                                >
-                                  {b.url}
-                                </div>
-                              ))}
+                          {bioReq.mode === 'url' ? (
+                            <div className="font-code text-[11px] text-amber-300 break-all">
+                              {bioReq.bioUrl || bioReq.badgeLabel}
+                            </div>
+                          ) : bioReq.mode === 'mention' ? (
+                            <div className="font-code text-[11px] text-amber-300 break-all">
+                              {bioReq.bioMentions.join(' ')}
+                            </div>
+                          ) : bioReq.mode === 'text' ? (
+                            <div className="font-code text-[11px] text-amber-300 break-all">
+                              {bioReq.bioText}
                             </div>
                           ) : (
-                            <span className="text-zinc-500">No bio link required</span>
+                            <span className="text-zinc-500">{bioReq.badgeLabel}</span>
                           )}
                         </td>
                       );
@@ -2120,26 +2155,35 @@ export function CampaignRadarTab({
                       </td>
 
                       <td className="py-3 px-3 align-middle font-mono-num whitespace-nowrap">
-                        {row.budgetPercent !== null ? (
-                          <div className="space-y-1">
-                            <span
-                              className={
-                                row.budgetPercent < 20
-                                  ? 'text-rose-400 font-medium'
-                                  : row.budgetPercent < 40
-                                  ? 'text-amber-300'
-                                  : 'text-zinc-200'
-                              }
-                            >
-                              {row.budgetPercent}%
-                            </span>
-                            {row.budgetRemaining !== null && (
-                              <div className="text-[10px] text-zinc-500">
-                                ${Math.round(Number(row.budgetRemaining)).toLocaleString('en-US')} left
-                              </div>
-                            )}
-                          </div>
-                        ) : (
+                        {row.campaign ? (() => {
+                          const pool = getCampaignPoolStatus({
+                            budgetRemaining: row.budgetRemaining,
+                            budgetRemainingPercent: row.budgetPercent,
+                            totalBudget: row.campaign.totalBudget,
+                          });
+                          return (
+                            <div className="space-y-1">
+                              <span
+                                className={
+                                  pool.tone === 'rose'
+                                    ? 'text-rose-400 font-medium'
+                                    : pool.tone === 'amber'
+                                    ? 'text-amber-300'
+                                    : pool.tone === 'emerald'
+                                    ? 'text-emerald-400'
+                                    : 'text-zinc-400'
+                                }
+                              >
+                                {pool.label}
+                              </span>
+                              {pool.remainingUsd !== null && (
+                                <div className="text-[10px] text-zinc-500">
+                                  ${pool.remainingUsd.toLocaleString('en-US')} left
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })() : (
                           <span className="text-zinc-500">Analyze brief</span>
                         )}
                       </td>

@@ -33,9 +33,11 @@ import {
   checkPrimaryBioUrlCompliance,
   extractYouTubeVideoId,
   isShortPostCutoffEligible,
+  resolveCampaignBioRequirement,
 } from '../../shared/engine';
 import { api, type TrackerClipItem, type TrackerPayload } from '../lib/api';
 import { useToast } from './ui/ToastStack';
+import { TiltSpotlightCard } from './MotionPrimitives';
 
 interface ConnectedChannelsTabProps {
   user: PublicUser;
@@ -45,17 +47,6 @@ interface ConnectedChannelsTabProps {
   onUserUpdated: (user: PublicUser) => void;
   onClipImported: (payload: TrackerPayload) => void;
   onOpenUpgrade: () => void;
-}
-
-function checkBioComplianceClient(
-  channelDescription: string,
-  campaign: Campaign | null
-): {
-  status: 'compliant' | 'missing' | 'not_required';
-  requiredUrls: string[];
-  missingUrls: string[];
-} {
-  return checkPrimaryBioUrlCompliance(channelDescription, campaign);
 }
 
 function shortMatchesCampaignClient(
@@ -529,53 +520,77 @@ export function ConnectedChannelsTab({
 
         {user.clipperDna ? (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
-            <div className="rounded-lg bg-[#09090B] border border-zinc-800/80 p-3.5 space-y-2">
-              <div className="text-[11px] font-medium text-zinc-400">
-                Primary Pillars
+            <TiltSpotlightCard
+              tone="indigo"
+              maxTiltDeg={3.5}
+              className="rounded-lg bg-[#09090B]/95 border border-zinc-800/80 p-3.5"
+            >
+              <div className="space-y-2">
+                <div className="text-[11px] font-medium text-zinc-400">
+                  Primary Pillars
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {user.clipperDna.primaryPillars.map((pillar) => (
+                    <span
+                      key={pillar}
+                      className="px-2 py-0.5 rounded-md bg-indigo-500/10 border border-indigo-500/20 text-[11px] font-medium text-indigo-300"
+                    >
+                      {pillar}
+                    </span>
+                  ))}
+                </div>
               </div>
-              <div className="flex flex-wrap gap-1.5">
-                {user.clipperDna.primaryPillars.map((pillar) => (
-                  <span
-                    key={pillar}
-                    className="px-2 py-0.5 rounded-md bg-indigo-500/10 border border-indigo-500/20 text-[11px] font-medium text-indigo-300"
-                  >
-                    {pillar}
-                  </span>
-                ))}
-              </div>
-            </div>
+            </TiltSpotlightCard>
 
-            <div className="rounded-lg bg-[#09090B] border border-zinc-800/80 p-3.5 space-y-1.5">
-              <div className="text-[11px] font-medium text-zinc-400">
-                Editing Tone
-              </div>
-              <p className="text-xs text-zinc-200 leading-relaxed">
-                {user.clipperDna.editingTone}
-              </p>
-            </div>
-
-            <div className="rounded-lg bg-[#09090B] border border-zinc-800/80 p-3.5 space-y-1.5">
-              <div className="text-[11px] font-medium text-zinc-400">
-                Signature Hook Style
-              </div>
-              <p className="text-xs text-zinc-200 leading-relaxed">
-                {user.clipperDna.hookStyle}
-              </p>
-            </div>
-
-            <div className="rounded-lg bg-[#09090B] border border-zinc-800/80 p-3.5 space-y-1.5">
-              <div className="text-[11px] font-medium text-zinc-400">
-                Audience &amp; Best Briefs
-              </div>
-              <p className="text-xs text-zinc-300 leading-relaxed">
-                {user.clipperDna.audienceSummary}
-              </p>
-              {user.clipperDna.recommendedCampaignTypes?.length > 0 && (
-                <p className="text-[11px] font-code text-emerald-400 pt-0.5">
-                  Best for: {user.clipperDna.recommendedCampaignTypes.join(' / ')}
+            <TiltSpotlightCard
+              tone="emerald"
+              maxTiltDeg={3.5}
+              className="rounded-lg bg-[#09090B]/95 border border-zinc-800/80 p-3.5"
+            >
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-medium text-zinc-400">
+                  Editing Tone
+                </div>
+                <p className="text-xs text-zinc-200 leading-relaxed">
+                  {user.clipperDna.editingTone}
                 </p>
-              )}
-            </div>
+              </div>
+            </TiltSpotlightCard>
+
+            <TiltSpotlightCard
+              tone="amber"
+              maxTiltDeg={3.5}
+              className="rounded-lg bg-[#09090B]/95 border border-zinc-800/80 p-3.5"
+            >
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-medium text-zinc-400">
+                  Signature Hook Style
+                </div>
+                <p className="text-xs text-zinc-200 leading-relaxed">
+                  {user.clipperDna.hookStyle}
+                </p>
+              </div>
+            </TiltSpotlightCard>
+
+            <TiltSpotlightCard
+              tone="emerald"
+              maxTiltDeg={3.5}
+              className="rounded-lg bg-[#09090B]/95 border border-zinc-800/80 p-3.5"
+            >
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-medium text-zinc-400">
+                  Audience &amp; Best Briefs
+                </div>
+                <p className="text-xs text-zinc-300 leading-relaxed">
+                  {user.clipperDna.audienceSummary}
+                </p>
+                {user.clipperDna.recommendedCampaignTypes?.length > 0 && (
+                  <p className="text-[11px] font-code text-emerald-400 pt-0.5">
+                    Best for: {user.clipperDna.recommendedCampaignTypes.join(' / ')}
+                  </p>
+                )}
+              </div>
+            </TiltSpotlightCard>
           </div>
         ) : (
           <div className="rounded-lg bg-[#09090B] border border-zinc-800/80 p-5 text-xs text-zinc-400 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -641,7 +656,13 @@ export function ConnectedChannelsTab({
         ) : (
           <div className="space-y-5">
             {connectedYouTubeChannels.map((ch) => {
-              const bioStatus = checkBioComplianceClient(ch.description, contextCampaign);
+              const bioReq = resolveCampaignBioRequirement(contextCampaign);
+              const bioStatus = checkPrimaryBioUrlCompliance(ch.description, contextCampaign);
+              const missingBioCopyVal =
+                bioStatus.missingUrls[0] ||
+                bioStatus.missingMentions[0] ||
+                bioStatus.requiredText ||
+                '';
               const isSyncing = syncingChannelId === ch.channelId;
               const isDisconnecting = disconnectingId === ch.channelId;
 
@@ -701,7 +722,13 @@ export function ConnectedChannelsTab({
                       {bioStatus.status === 'compliant' && (
                         <span className="h-8 px-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-emerald-400 text-xs font-medium inline-flex items-center gap-1.5">
                           <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-                          <span>Bio Link Compliant</span>
+                          <span>
+                            {bioStatus.mode === 'mention'
+                              ? 'Bio @mention Compliant'
+                              : bioStatus.mode === 'text'
+                              ? 'Bio Text Compliant'
+                              : 'Bio Link Compliant'}
+                          </span>
                         </span>
                       )}
                       {bioStatus.status === 'missing' && (
@@ -709,16 +736,26 @@ export function ConnectedChannelsTab({
                           type="button"
                           onClick={() =>
                             copyText(
-                              bioStatus.missingUrls[0] || '',
+                              missingBioCopyVal,
                               `bio_${ch.channelId}`,
-                              'Copied required bio URL to clipboard.'
+                              bioStatus.mode === 'mention'
+                                ? 'Copied required bio @mention to clipboard.'
+                                : bioStatus.mode === 'text'
+                                ? 'Copied required bio text to clipboard.'
+                                : 'Copied required bio URL to clipboard.'
                             )
                           }
-                          title="Click to copy missing bio link"
+                          title="Click to copy missing bio requirement"
                           className="h-8 px-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-300 hover:bg-amber-500/15 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors"
                         >
                           <AlertTriangle className="w-3.5 h-3.5" strokeWidth={1.75} />
-                          <span>Missing Bio Link (Copy)</span>
+                          <span>
+                            {bioStatus.mode === 'mention'
+                              ? 'Missing Bio @mention (Copy)'
+                              : bioStatus.mode === 'text'
+                              ? 'Missing Bio Text (Copy)'
+                              : 'Missing Bio Link (Copy)'}
+                          </span>
                         </button>
                       )}
                       {bioStatus.status === 'not_required' && (
@@ -726,7 +763,7 @@ export function ConnectedChannelsTab({
                           <ShieldCheck className="w-3.5 h-3.5 text-zinc-500" strokeWidth={1.75} />
                           <span>
                             {contextCampaign
-                              ? 'No Bio Link Required'
+                              ? bioReq.badgeLabel
                               : 'Select Brief for Bio Check'}
                           </span>
                         </span>
@@ -763,23 +800,35 @@ export function ConnectedChannelsTab({
                   {bioStatus.status === 'missing' && (
                     <div className="px-4 py-2.5 bg-amber-500/[0.06] border-b border-amber-500/20 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-200">
                       <span>
-                        Required primary bio link missing from channel description:{' '}
+                        {bioStatus.mode === 'mention'
+                          ? 'Required @mention missing from channel bio: '
+                          : bioStatus.mode === 'text'
+                          ? 'Required bio text missing from channel bio: '
+                          : 'Required primary bio link missing from channel description: '}
                         <span className="font-code text-amber-300">
-                          {bioStatus.missingUrls[0]}
+                          {missingBioCopyVal}
                         </span>
                       </span>
                       <button
                         type="button"
                         onClick={() =>
                           copyText(
-                            bioStatus.missingUrls[0] || '',
+                            missingBioCopyVal,
                             `bio_banner_${ch.channelId}`,
-                            'Copied primary required bio link.'
+                            bioStatus.mode === 'mention'
+                              ? 'Copied required bio @mention.'
+                              : bioStatus.mode === 'text'
+                              ? 'Copied required bio text.'
+                              : 'Copied primary required bio link.'
                           )
                         }
                         className="text-[11px] font-medium text-amber-300 hover:text-amber-200 underline underline-offset-2 cursor-pointer"
                       >
-                        Copy Link
+                        {bioStatus.mode === 'mention'
+                          ? 'Copy @mention'
+                          : bioStatus.mode === 'text'
+                          ? 'Copy Bio Text'
+                          : 'Copy Link'}
                       </button>
                     </div>
                   )}
@@ -819,10 +868,10 @@ export function ConnectedChannelsTab({
                             return (
                               <div
                                 key={short.videoId}
-                                className={`rounded-lg border p-3 flex flex-col justify-between gap-2.5 transition-colors ${
+                                className={`group rounded-lg border p-3 flex flex-col justify-between gap-2.5 hover:-translate-y-0.5 hover:shadow-lg transition-all duration-200 ${
                                   isMatched || isPostCutoff
-                                    ? 'bg-emerald-500/[0.04] border-emerald-500/25'
-                                    : 'bg-[#111113] border-zinc-800/80'
+                                    ? 'bg-emerald-500/[0.04] border-emerald-500/25 hover:border-emerald-400/50'
+                                    : 'bg-[#111113] border-zinc-800/80 hover:border-zinc-700'
                                 }`}
                               >
                                 <div className="flex items-start gap-2.5">
@@ -1074,6 +1123,15 @@ export function ConnectedChannelsTab({
                   (page.postedCampaignIds || []).includes(contextCampaign.id)
               );
               const isBusy = busyPageId === page.id;
+              const pageBioStatus = checkPrimaryBioUrlCompliance(
+                page.bioUrl || '',
+                contextCampaign
+              );
+              const missingPageBioVal =
+                pageBioStatus.missingUrls[0] ||
+                pageBioStatus.missingMentions[0] ||
+                pageBioStatus.requiredText ||
+                '';
 
               return (
                 <div
@@ -1099,7 +1157,46 @@ export function ConnectedChannelsTab({
                     )}
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {contextCampaign && pageBioStatus.status === 'compliant' && (
+                      <span className="h-8 px-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-emerald-400 text-xs font-medium inline-flex items-center gap-1.5">
+                        <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        <span>
+                          {pageBioStatus.mode === 'mention'
+                            ? 'Bio @mention Compliant'
+                            : pageBioStatus.mode === 'text'
+                            ? 'Bio Text Compliant'
+                            : 'Bio Link Compliant'}
+                        </span>
+                      </span>
+                    )}
+                    {contextCampaign && pageBioStatus.status === 'missing' && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          copyText(
+                            missingPageBioVal,
+                            `page_bio_${page.id}`,
+                            pageBioStatus.mode === 'mention'
+                              ? 'Copied required bio @mention to clipboard.'
+                              : pageBioStatus.mode === 'text'
+                              ? 'Copied required bio text to clipboard.'
+                              : 'Copied required bio URL to clipboard.'
+                          )
+                        }
+                        className="h-8 px-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-300 hover:bg-amber-500/15 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                      >
+                        <AlertTriangle className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        <span>
+                          {pageBioStatus.mode === 'mention'
+                            ? 'Missing Bio @mention (Copy)'
+                            : pageBioStatus.mode === 'text'
+                            ? 'Missing Bio Text (Copy)'
+                            : 'Missing Bio Link (Copy)'}
+                        </span>
+                      </button>
+                    )}
+
                     <button
                       type="button"
                       disabled={isBusy || !contextCampaign}

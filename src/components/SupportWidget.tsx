@@ -52,9 +52,19 @@ export interface SupportWidgetProps {
   user: { email?: string; name?: string } | null;
   isOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
+  hideFloatingTrigger?: boolean;
+  sidebarCollapsed?: boolean;
+  onUnreadChange?: (unread: boolean) => void;
 }
 
-export function SupportWidget({ user, isOpen: externalIsOpen, onOpenChange }: SupportWidgetProps) {
+export function SupportWidget({
+  user,
+  isOpen: externalIsOpen,
+  onOpenChange,
+  hideFloatingTrigger = false,
+  sidebarCollapsed = false,
+  onUnreadChange,
+}: SupportWidgetProps) {
   const [internalIsOpen, setInternalIsOpen] = useState(false);
   const isControlled = typeof externalIsOpen === 'boolean';
   const isOpen = isControlled ? externalIsOpen : internalIsOpen;
@@ -169,6 +179,10 @@ export function SupportWidget({ user, isOpen: externalIsOpen, onOpenChange }: Su
     }
   }, [isOpen, activeTab, scrollToBottom]);
 
+  useEffect(() => {
+    onUnreadChange?.(hasUnread);
+  }, [hasUnread, onUnreadChange]);
+
   async function handleSendMessage(e?: React.FormEvent) {
     if (e) e.preventDefault();
     const cleanText = inputText.trim();
@@ -215,10 +229,16 @@ export function SupportWidget({ user, isOpen: externalIsOpen, onOpenChange }: Su
     }
   }
 
+  const anchoredPositionClass = hideFloatingTrigger
+    ? sidebarCollapsed
+      ? 'sm:bottom-4 sm:left-[80px] sm:right-auto'
+      : 'sm:bottom-4 sm:left-[256px] sm:right-auto'
+    : 'sm:bottom-4 sm:right-4';
+
   return (
     <>
-      {/* Studio Floating Trigger */}
-      {!isOpen && (
+      {/* Studio Floating Trigger (skipped when docked in sidebar) */}
+      {!hideFloatingTrigger && !isOpen && (
         <button
           type="button"
           onClick={() => {
@@ -238,7 +258,9 @@ export function SupportWidget({ user, isOpen: externalIsOpen, onOpenChange }: Su
 
       {/* Popover Live Support Window */}
       {isOpen && (
-        <div className="fixed inset-x-3 bottom-3 sm:inset-auto sm:bottom-4 sm:right-4 z-[10001] w-auto sm:w-96 rounded-xl bg-[#111113] border border-zinc-800 shadow-2xl overflow-hidden animate-studio-enter flex flex-col h-[78vh] max-h-[80vh] sm:h-[520px] sm:max-h-[85vh]">
+        <div
+          className={`fixed inset-x-3 bottom-3 sm:inset-auto ${anchoredPositionClass} z-[10001] w-auto sm:w-96 rounded-xl bg-[#111113] border border-zinc-800 shadow-2xl overflow-hidden animate-studio-enter flex flex-col h-[78vh] max-h-[80vh] sm:h-[520px] sm:max-h-[85vh]`}
+        >
           {/* Popover Header */}
           <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-800 bg-[#09090B]/90 shrink-0">
             <div className="flex items-center gap-2 min-w-0">

@@ -18,6 +18,7 @@ import {
   Users,
 } from 'lucide-react';
 import type { BillingReceipt, PublicUser } from '../../shared/types';
+import { maskLeaderboardHandle } from '../../shared/engine';
 import { api } from '../lib/api';
 import { useToast } from './ui/ToastStack';
 import { playSliceTick } from '../utils/soundFx';
@@ -468,7 +469,7 @@ export function WorkspaceSettingsView({
                   <span className="text-xs text-zinc-400">
                     {showOnLeaderboard
                       ? 'Public handle visible in weekly rankings'
-                      : 'Handle masked as a**** publicly'}
+                      : `Handle masked as ${maskLeaderboardHandle(handle.trim() || name.trim() || user.email)} publicly`}
                   </span>
                   <label className="relative inline-flex cursor-pointer items-center shrink-0">
                     <input

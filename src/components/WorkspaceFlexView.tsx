@@ -10,7 +10,10 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import type { PublicUser } from '../../shared/types';
-import { maskLeaderboardHandle } from '../../shared/engine';
+import {
+  buildStudioReferralUrl,
+  maskLeaderboardHandle,
+} from '../../shared/engine';
 import {
   ClipperReceiptPreview,
   computeClipperLevel,
@@ -25,6 +28,7 @@ interface WorkspaceFlexViewProps {
   totalViews: number;
   clipCount: number;
   weeklyRank?: number | null;
+  shieldPassRate?: number | null;
   onOpenMyClips: () => void;
 }
 
@@ -34,6 +38,7 @@ export function WorkspaceFlexView({
   totalViews,
   clipCount,
   weeklyRank,
+  shieldPassRate = null,
   onOpenMyClips,
 }: WorkspaceFlexViewProps) {
   const baseHandle =
@@ -69,7 +74,10 @@ export function WorkspaceFlexView({
     ? Math.max(0, Math.round(clipCount))
     : 0;
   const safeStreak = Math.max(0, Math.round(user.streakDays ?? 0));
-  const safePassRate = 99.4;
+  const safePassRate =
+    typeof shieldPassRate === 'number' && Number.isFinite(shieldPassRate)
+      ? Math.max(0, Math.min(100, Number(shieldPassRate.toFixed(1))))
+      : null;
 
   const computedLevel = useMemo(
     () => computeClipperLevel(safeViews, safeEarnings),
@@ -91,7 +99,12 @@ export function WorkspaceFlexView({
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
     });
-    const caption = `${cleanHandle} | Level ${computedLevel} Clipper | $${earningsFormatted} Verified & Pipeline Earnings | ${safeViews.toLocaleString('en-US')} Views | ${safePassRate.toFixed(1)}% Rejection Shield Pass Rate — clipfy.app/?ref=${cleanRefCode}`;
+    const shieldSummary =
+      safePassRate !== null
+        ? `${safePassRate.toFixed(1)}% Rejection Shield Pass Rate`
+        : 'No clips audited yet';
+    const { displayUrl } = buildStudioReferralUrl(cleanRefCode, baseHandle);
+    const caption = `${cleanHandle} | Level ${computedLevel} Clipper | $${earningsFormatted} Verified & Pipeline Earnings | ${safeViews.toLocaleString('en-US')} Views | ${shieldSummary} — ${displayUrl}`;
 
     try {
       await navigator.clipboard.writeText(caption);
@@ -266,9 +279,13 @@ export function WorkspaceFlexView({
             </div>
             <div className="py-2.5 flex items-center justify-between gap-2">
               <span className="text-zinc-400">Compliance Shield</span>
-              <span className="inline-flex items-center gap-1 font-mono-num text-emerald-400">
+              <span
+                className={`inline-flex items-center gap-1 font-mono-num ${
+                  safePassRate !== null ? 'text-emerald-400' : 'text-zinc-400'
+                }`}
+              >
                 <ShieldCheck className="w-3.5 h-3.5" strokeWidth={1.8} />
-                {safePassRate.toFixed(1)}% Pass
+                {safePassRate !== null ? `${safePassRate.toFixed(1)}% Pass` : 'No clips audited yet'}
               </span>
             </div>
           </div>

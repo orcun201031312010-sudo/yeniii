@@ -569,14 +569,14 @@ test('End-to-end Whop webhook lifecycle, Agency 5-seat inheritance, Watchlist <2
       assert.equal(lbPublicResp.status, 200);
       const lbPublicJson = (await lbPublicResp.json()) as {
         seasonResetAt: string;
-        leaderboard: Array<{ id: string; name: string; primaryPlatform: string; niche: string }>;
+        leaderboard: Array<{ id: string; name: string; primaryPlatform: string; niche: string; approvalRate?: number | null }>;
         standing: null | { rank: number };
       };
       assert.ok(lbPublicJson.seasonResetAt);
-      assert.ok(lbPublicJson.leaderboard.length >= 10);
+      assert.ok(lbPublicJson.leaderboard.length >= 1);
       assert.equal(lbPublicJson.standing, null);
       assert.equal(
-        lbPublicJson.leaderboard.some((item) => /verify\s*round/i.test(item.name)),
+        lbPublicJson.leaderboard.some((item) => /verify\s*round|mert\s*clips|sarah\s*viral/i.test(item.name)),
         false
       );
 
@@ -585,14 +585,15 @@ test('End-to-end Whop webhook lifecycle, Agency 5-seat inheritance, Watchlist <2
       });
       assert.equal(lbAuthedResp.status, 200);
       const lbAuthedJson = (await lbAuthedResp.json()) as {
-        leaderboard: Array<{ id: string; name: string; isCurrentUser?: boolean; isMasked?: boolean }>;
-        standing: { rank: number; entry: { name: string; weeklyViews: number; weeklyEarnings: number }; viewsToOvertake: number } | null;
+        leaderboard: Array<{ id: string; name: string; isCurrentUser?: boolean; isMasked?: boolean; approvalRate?: number | null }>;
+        standing: { rank: number; entry: { name: string; weeklyViews: number; weeklyEarnings: number; approvalRate?: number | null }; viewsToOvertake: number } | null;
       };
       assert.ok(lbAuthedJson.standing);
       assert.equal(lbAuthedJson.standing.entry.weeklyViews, 150_000);
       assert.equal(lbAuthedJson.standing.entry.weeklyEarnings, 300);
       assert.equal(lbAuthedJson.standing.entry.name, 'Agency Owner');
-      assert.ok(lbAuthedJson.standing.viewsToOvertake > 0);
+      assert.equal(typeof lbAuthedJson.standing.entry.approvalRate, 'number');
+      assert.equal(lbAuthedJson.standing.viewsToOvertake, 0);
 
       const optOutResp = await fetch(`${base}/api/leaderboard-optin`, {
         method: 'PUT',

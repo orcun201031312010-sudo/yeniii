@@ -12,7 +12,11 @@ import {
   X,
 } from 'lucide-react';
 import { ClipperDNA } from '../../shared/types';
-import { maskLeaderboardHandle } from '../../shared/engine';
+import {
+  buildStudioReferralUrl,
+  maskLeaderboardHandle,
+  resolveStudioReferralCode,
+} from '../../shared/engine';
 import { ClipfyLogo, SliceMascot3D } from './BrandMark';
 import { AnimatedNumber, TiltSpotlightCard } from './MotionPrimitives';
 import { playShieldLock, playSliceTick } from '../utils/soundFx';
@@ -29,7 +33,7 @@ export interface FlexCardModalProps {
   weeklyRank?: number | null;
   streakDays?: number;
   referralCode?: string;
-  shieldPassRate?: number;
+  shieldPassRate?: number | null;
   clipperLevel?: number;
 }
 
@@ -162,13 +166,7 @@ export function computeClipperLevel(
 }
 
 export function resolveCleanRefCode(handle: string, referralCode?: string): string {
-  const raw = (referralCode || '').trim().toUpperCase();
-  if (raw) return raw.replace(/[^A-Z0-9_-]/g, '').slice(0, 16) || 'CLIPFY';
-  const base = (handle || 'CLIPPER')
-    .replace(/^@+/, '')
-    .replace(/[^a-zA-Z0-9]/g, '')
-    .toUpperCase();
-  return base.slice(0, 8) || 'CLIPFY';
+  return resolveStudioReferralCode(referralCode, handle);
 }
 
 export interface ExportClipperReceiptParams {
@@ -179,7 +177,7 @@ export interface ExportClipperReceiptParams {
   safeViews: number;
   safeClips: number;
   safeStreak: number;
-  safePassRate: number;
+  safePassRate: number | null;
   computedLevel: number;
   formattedRank: string;
   cleanRefCode: string;
@@ -202,7 +200,9 @@ export async function exportClipperReceiptPng(
     cleanRefCode,
   } = params;
 
-  const qrMatrix = buildQrMatrix(`https://clipfy.app/?ref=${cleanRefCode}`);
+  const { url: referralFullUrl, displayUrl: referralDisplayUrl } =
+    buildStudioReferralUrl(cleanRefCode, handle);
+  const qrMatrix = buildQrMatrix(referralFullUrl);
 
   // Portrait 1080 x 1350 Studio Receipt PNG export
   const width = 1080;
@@ -393,9 +393,9 @@ export async function exportClipperReceiptPng(
     },
     {
       label: 'SHIELD PASS RATE',
-      value: `${safePassRate.toFixed(1)}%`,
-      sub: 'Compliance score',
-      color: '#34D399',
+      value: safePassRate !== null ? `${safePassRate.toFixed(1)}%` : 'N/A',
+      sub: safePassRate !== null ? 'Compliance score' : 'No clips audited yet',
+      color: safePassRate !== null ? '#34D399' : '#A1A1AA',
     },
     {
       label: 'STUDIO STANDING',
@@ -474,7 +474,7 @@ export async function exportClipperReceiptPng(
 
   ctx.fillStyle = '#FAFAFA';
   ctx.font = '700 30px "JetBrains Mono", ui-monospace, SFMono-Regular, monospace';
-  ctx.fillText(`clipfy.app/?ref=${cleanRefCode}`, refTextX, qrBoxY + 92);
+  ctx.fillText(referralDisplayUrl, refTextX, qrBoxY + 92);
 
   ctx.fillStyle = '#34D399';
   ctx.font = '600 18px Inter, -apple-system, BlinkMacSystemFont, sans-serif';
@@ -518,7 +518,7 @@ export interface ClipperReceiptPreviewProps {
   safeViews: number;
   safeClips: number;
   safeStreak: number;
-  safePassRate: number;
+  safePassRate: number | null;
   computedLevel: number;
   weeklyRank?: number | null;
   cleanRefCode: string;
@@ -544,13 +544,16 @@ export function ClipperReceiptPreview({
   return (
     <TiltSpotlightCard
       tone="emerald"
-      maxTiltDeg={4}
-      className="rounded-2xl bg-gradient-to-b from-[#17171C] via-[#111113] to-[#0B0B0E] border border-zinc-800 p-5 sm:p-6 shadow-2xl overflow-hidden"
+      maxTiltDeg={7}
+      className="rounded-2xl bg-gradient-to-b from-[#17171C] via-[#111113] to-[#0B0B0E] border border-zinc-800 hover:border-emerald-500/35 p-5 sm:p-6 shadow-2xl overflow-hidden"
     >
+      {/* Dynamic cursor-reactive metallic & holographic glare */}
+      <div aria-hidden="true" className="flex-holo-prism z-20" />
+      <div aria-hidden="true" className="flex-holo-glare z-20" />
       {/* Metallic top highlight hairline */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-10 top-0 h-px bg-gradient-to-r from-transparent via-emerald-400/70 to-transparent"
+        className="pointer-events-none absolute inset-x-10 top-0 h-px bg-gradient-to-r from-transparent via-emerald-400/80 to-transparent"
       />
 
       {/* Header Strip: ClipfyLogo + SLICE Badge */}
@@ -640,17 +643,30 @@ export function ClipperReceiptPreview({
           <div className="text-[10px] font-code uppercase tracking-wider text-zinc-400">
             Rejection Shield
           </div>
-          <div className="text-2xl font-bold text-emerald-400 mt-1 font-mono-num">
-            <AnimatedNumber
-              value={safePassRate}
-              minimumFractionDigits={1}
-              maximumFractionDigits={1}
-              suffix="%"
-            />
-          </div>
-          <div className="text-[11px] text-zinc-500 mt-1">
-            Pre-submit pass rate
-          </div>
+          {safePassRate !== null ? (
+            <>
+              <div className="text-2xl font-bold text-emerald-400 mt-1 font-mono-num">
+                <AnimatedNumber
+                  value={safePassRate}
+                  minimumFractionDigits={1}
+                  maximumFractionDigits={1}
+                  suffix="%"
+                />
+              </div>
+              <div className="text-[11px] text-zinc-500 mt-1">
+                Pre-submit pass rate
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="text-sm font-semibold text-zinc-300 mt-2">
+                No clips audited yet
+              </div>
+              <div className="text-[11px] text-zinc-500 mt-1">
+                Log clips to calculate pass rate
+              </div>
+            </>
+          )}
         </div>
       </div>
 
@@ -721,7 +737,7 @@ export function FlexCardModal({
   weeklyRank,
   streakDays = 0,
   referralCode,
-  shieldPassRate = 99.4,
+  shieldPassRate = null,
   clipperLevel,
 }: FlexCardModalProps) {
   const [showPublicHandle, setShowPublicHandle] = useState<boolean>(
@@ -753,9 +769,10 @@ export function FlexCardModal({
   const safeStreak = Number.isFinite(streakDays)
     ? Math.max(0, Math.round(streakDays))
     : 0;
-  const safePassRate = Number.isFinite(shieldPassRate)
-    ? Math.max(90, Math.min(100, shieldPassRate))
-    : 99.4;
+  const safePassRate =
+    typeof shieldPassRate === 'number' && Number.isFinite(shieldPassRate)
+      ? Math.max(0, Math.min(100, Number(shieldPassRate.toFixed(1))))
+      : null;
 
   const computedLevel = useMemo(
     () => computeClipperLevel(safeViews, safeEarnings, clipperLevel),
@@ -779,7 +796,12 @@ export function FlexCardModal({
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
     });
-    const caption = `${cleanHandle} | Level ${computedLevel} Clipper | $${earningsFormatted} Verified & Pipeline Earnings | ${safeViews.toLocaleString('en-US')} Views | ${safePassRate.toFixed(1)}% Rejection Shield Pass Rate — clipfy.app/?ref=${cleanRefCode}`;
+    const shieldSummary =
+      safePassRate !== null
+        ? `${safePassRate.toFixed(1)}% Rejection Shield Pass Rate`
+        : 'No clips audited yet';
+    const { displayUrl } = buildStudioReferralUrl(cleanRefCode, handle);
+    const caption = `${cleanHandle} | Level ${computedLevel} Clipper | $${earningsFormatted} Verified & Pipeline Earnings | ${safeViews.toLocaleString('en-US')} Views | ${shieldSummary} — ${displayUrl}`;
 
     try {
       await navigator.clipboard.writeText(caption);

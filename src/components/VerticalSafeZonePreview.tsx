@@ -145,12 +145,49 @@ export function VerticalSafeZonePreview({
         })}
       </div>
 
-      {/* 9:16 Vertical Canvas Mockup */}
+      {/* 9:16 Vertical Canvas Mockup with 3D Perspective Tilt & AI Compliance Scanline */}
       <div className="flex flex-col items-center">
         <div
-          className="relative w-full max-w-[238px] aspect-[9/16] rounded-[24px] bg-[#09090B] border-2 border-zinc-700/80 shadow-2xl overflow-hidden select-none"
+          onMouseMove={(e) => {
+            if (
+              typeof window !== 'undefined' &&
+              window.matchMedia &&
+              window.matchMedia('(prefers-reduced-motion: reduce)').matches
+            ) {
+              return;
+            }
+            const el = e.currentTarget;
+            const rect = el.getBoundingClientRect();
+            if (rect.width <= 0 || rect.height <= 0) return;
+            const px = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+            const py = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+            const ry = (px - 0.5) * 12;
+            const rx = (0.5 - py) * 12;
+            el.dataset.tilting = 'true';
+            el.style.setProperty('--rx', `${rx.toFixed(2)}deg`);
+            el.style.setProperty('--ry', `${ry.toFixed(2)}deg`);
+            el.style.setProperty('--mx', `${(px * 100).toFixed(1)}%`);
+            el.style.setProperty('--my', `${(py * 100).toFixed(1)}%`);
+            el.style.setProperty('--spot-opacity', '1');
+          }}
+          onMouseLeave={(e) => {
+            const el = e.currentTarget;
+            delete el.dataset.tilting;
+            el.style.setProperty('--rx', '0deg');
+            el.style.setProperty('--ry', '0deg');
+            el.style.setProperty('--spot-opacity', '0');
+          }}
+          className="tilt-spotlight-card relative w-full max-w-[238px] aspect-[9/16] rounded-[24px] bg-[#09090B] border-2 border-zinc-700/80 hover:border-emerald-500/45 shadow-2xl overflow-hidden select-none"
           aria-label={`${activePlatform} 9:16 safe-zone frame`}
         >
+          <div aria-hidden="true" className="tilt-spotlight-glow z-30" />
+          {/* Animated AI Compliance Scanline */}
+          <div
+            aria-hidden="true"
+            className="studio-scanline-sweep pointer-events-none absolute inset-x-0 h-8 z-30 bg-gradient-to-b from-transparent via-emerald-400/20 to-transparent"
+          >
+            <div className="absolute inset-x-3 top-1/2 h-px bg-gradient-to-r from-transparent via-emerald-400/85 to-transparent shadow-[0_0_10px_rgba(16,185,129,0.9)]" />
+          </div>
           {/* Ambient vertical canvas gradient */}
           <div
             aria-hidden="true"

@@ -13,7 +13,7 @@ import type { Campaign, PublicUser, RejectionShieldResult } from '../../shared/t
 import {
   buildReadyToPostCaption,
   getRejectionShieldPlatformSpec,
-  selectPrimaryRequiredBioUrl,
+  resolveCampaignBioRequirement,
   type ShieldPlatform,
 } from '../../shared/engine';
 import { api } from '../lib/api';
@@ -57,7 +57,16 @@ export function RejectionShieldTab({
 
   useEffect(() => {
     if (!campaign) return;
-    setBioUrl(selectPrimaryRequiredBioUrl(campaign.rules?.requiredBioUrls) || '');
+    const req = resolveCampaignBioRequirement(campaign);
+    if (req.mode === 'url') {
+      setBioUrl(req.bioUrl || '');
+    } else if (req.mode === 'mention') {
+      setBioUrl(req.bioMentions.join(' '));
+    } else if (req.mode === 'text') {
+      setBioUrl(req.bioText || '');
+    } else {
+      setBioUrl('');
+    }
     setError(null);
     setPassBurst(false);
   }, [campaign?.id]);
@@ -80,7 +89,8 @@ export function RejectionShieldTab({
 
   const auditKey = `${campaign.id}::${selectedPlatform}`;
   const audit = auditByCampaign[auditKey] || null;
-  const platformSpec = getRejectionShieldPlatformSpec(selectedPlatform);
+  const bioReq = resolveCampaignBioRequirement(campaign);
+  const platformSpec = getRejectionShieldPlatformSpec(selectedPlatform, bioReq.mode);
   const captionCharCount = draftCaption.length;
   const isCaptionOverLimit = captionCharCount > platformSpec.captionCharLimit;
 
@@ -88,11 +98,14 @@ export function RejectionShieldTab({
     if (!campaign) return;
     const kit = buildReadyToPostCaption(campaign, selectedPlatform);
     setDraftCaption(kit.caption);
-    if (kit.bioUrl) {
-      setBioUrl(kit.bioUrl);
+    if (bioReq.mode === 'url') {
+      setBioUrl(kit.bioUrl || bioReq.bioUrl || '');
+    } else if (bioReq.mode === 'mention') {
+      setBioUrl(bioReq.bioMentions.join(' '));
+    } else if (bioReq.mode === 'text') {
+      setBioUrl(kit.bioText || bioReq.bioText || '');
     } else {
-      const fallbackBio = selectPrimaryRequiredBioUrl(campaign.rules?.requiredBioUrls);
-      if (fallbackBio) setBioUrl(fallbackBio);
+      setBioUrl('');
     }
   }
 
@@ -105,7 +118,7 @@ export function RejectionShieldTab({
     try {
       const res = await api.runRejectionShield(campaign.id, {
         draftCaption,
-        bioUrl,
+        bioUrl: bioReq.mode === 'none' ? '' : bioUrl,
         durationAndFormatNotes,
         platform: selectedPlatform,
       });
@@ -255,23 +268,41 @@ export function RejectionShieldTab({
               />
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="shield-bio-url"
-                  className="block text-xs font-medium text-zinc-400"
-                >
-                  {selectedPlatform} Profile Bio Link
-                </label>
-                <input
-                  id="shield-bio-url"
-                  type="text"
-                  value={bioUrl}
-                  onChange={(e) => setBioUrl(e.target.value)}
-                  placeholder="https://... (leave blank if no bio link required)"
-                  className="w-full h-10 px-3.5 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs font-code text-zinc-100 placeholder:text-zinc-600 transition-colors"
-                />
-              </div>
+            <div
+              className={
+                bioReq.mode === 'none'
+                  ? 'grid grid-cols-1 gap-4'
+                  : 'grid grid-cols-1 md:grid-cols-2 gap-4'
+              }
+            >
+              {bioReq.mode !== 'none' && (
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="shield-bio-url"
+                    className="block text-xs font-medium text-zinc-400"
+                  >
+                    {bioReq.mode === 'mention'
+                      ? `${selectedPlatform} Profile Bio @mention`
+                      : bioReq.mode === 'text'
+                      ? `${selectedPlatform} Profile Bio Text`
+                      : `${selectedPlatform} Profile Bio Link`}
+                  </label>
+                  <input
+                    id="shield-bio-url"
+                    type="text"
+                    value={bioUrl}
+                    onChange={(e) => setBioUrl(e.target.value)}
+                    placeholder={
+                      bioReq.mode === 'mention'
+                        ? `e.g. ${bioReq.bioMentions[0] || '@handle'}`
+                        : bioReq.mode === 'text'
+                        ? bioReq.bioText || 'Enter exact required bio text...'
+                        : bioReq.bioUrl || 'https://...'
+                    }
+                    className="w-full h-10 px-3.5 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs font-code text-zinc-100 placeholder:text-zinc-600 transition-colors"
+                  />
+                </div>
+              )}
 
               <div className="space-y-1.5">
                 <label
@@ -293,7 +324,11 @@ export function RejectionShieldTab({
 
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
               <span className="text-xs text-zinc-400">
-                Checks {selectedPlatform} character limit, bio placement, mandatory hashtags, required phrases, @mentions, and AI/clip rules.
+                {bioReq.mode === 'none'
+                  ? `Checks ${selectedPlatform} character limit, mandatory hashtags, required phrases, @mentions, and AI/clip rules.`
+                  : bioReq.mode === 'mention'
+                  ? `Checks ${selectedPlatform} character limit, bio @mention, mandatory hashtags, required phrases, @mentions, and AI/clip rules.`
+                  : `Checks ${selectedPlatform} character limit, bio placement, mandatory hashtags, required phrases, @mentions, and AI/clip rules.`}
               </span>
               <button
                 type="submit"

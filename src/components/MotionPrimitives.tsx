@@ -9,6 +9,7 @@ export interface TiltSpotlightCardProps {
   shimmerBorder?: boolean;
   maxTiltDeg?: number;
   disabled?: boolean;
+  style?: React.CSSProperties;
   'aria-label'?: string;
 }
 
@@ -43,6 +44,7 @@ export const TiltSpotlightCard: React.FC<TiltSpotlightCardProps> = ({
   shimmerBorder = false,
   maxTiltDeg = 4.5,
   disabled = false,
+  style,
   'aria-label': ariaLabel,
 }) => {
   const cardRef = useRef<HTMLDivElement>(null);
@@ -89,6 +91,7 @@ export const TiltSpotlightCard: React.FC<TiltSpotlightCardProps> = ({
   return (
     <div
       ref={cardRef}
+      style={style}
       aria-label={ariaLabel}
       onMouseMove={handleMouseMove}
       onMouseLeave={handleMouseLeave}
@@ -351,6 +354,7 @@ export interface RadialScoreRingProps {
   size?: number;
   strokeWidth?: number;
   suffix?: string;
+  resetKey?: string | number;
   className?: string;
   valueClassName?: string;
 }
@@ -361,6 +365,7 @@ export const RadialScoreRing: React.FC<RadialScoreRingProps> = ({
   size = 58,
   strokeWidth = 5,
   suffix = '',
+  resetKey,
   className = '',
   valueClassName = 'text-sm font-semibold',
 }) => {
@@ -382,11 +387,18 @@ export const RadialScoreRing: React.FC<RadialScoreRingProps> = ({
       setOffset(targetOffset);
       return;
     }
-    const raf = window.requestAnimationFrame(() => {
-      setOffset(targetOffset);
+    setOffset(circumference);
+    let innerRaf = 0;
+    const outerRaf = window.requestAnimationFrame(() => {
+      innerRaf = window.requestAnimationFrame(() => {
+        setOffset(targetOffset);
+      });
     });
-    return () => window.cancelAnimationFrame(raf);
-  }, [targetOffset]);
+    return () => {
+      window.cancelAnimationFrame(outerRaf);
+      window.cancelAnimationFrame(innerRaf);
+    };
+  }, [targetOffset, circumference, resetKey]);
 
   const palette =
     pct >= 75
@@ -394,25 +406,28 @@ export const RadialScoreRing: React.FC<RadialScoreRingProps> = ({
           start: '#10B981',
           end: '#34D399',
           text: 'text-emerald-400',
-          glow: 'rgba(16, 185, 129, 0.35)',
+          glow: 'rgba(16, 185, 129, 0.42)',
         }
       : pct >= 50
       ? {
           start: '#F59E0B',
           end: '#FBBF24',
           text: 'text-amber-400',
-          glow: 'rgba(245, 158, 11, 0.32)',
+          glow: 'rgba(245, 158, 11, 0.36)',
         }
       : {
           start: '#F43F5E',
           end: '#FB7185',
           text: 'text-rose-400',
-          glow: 'rgba(244, 63, 94, 0.32)',
+          glow: 'rgba(244, 63, 94, 0.36)',
         };
 
   const center = size / 2;
   const gradId = `ring-grad-${uid}`;
   const shadowId = `ring-shadow-${uid}`;
+  const angleRad = ((pct / 100) * 360 * Math.PI) / 180;
+  const tipX = center + radius * Math.cos(angleRad);
+  const tipY = center + radius * Math.sin(angleRad);
 
   return (
     <div
@@ -423,7 +438,7 @@ export const RadialScoreRing: React.FC<RadialScoreRingProps> = ({
         width={size}
         height={size}
         viewBox={`0 0 ${size} ${size}`}
-        className="-rotate-90"
+        className="-rotate-90 overflow-visible"
         aria-hidden="true"
       >
         <defs>
@@ -431,8 +446,8 @@ export const RadialScoreRing: React.FC<RadialScoreRingProps> = ({
             <stop offset="0%" stopColor={palette.start} />
             <stop offset="100%" stopColor={palette.end} />
           </linearGradient>
-          <filter id={shadowId} x="-30%" y="-30%" width="160%" height="160%">
-            <feDropShadow dx="0" dy="0" stdDeviation="2.2" floodColor={palette.glow} />
+          <filter id={shadowId} x="-35%" y="-35%" width="170%" height="170%">
+            <feDropShadow dx="0" dy="0" stdDeviation="2.5" floodColor={palette.glow} />
           </filter>
         </defs>
 
@@ -459,13 +474,38 @@ export const RadialScoreRing: React.FC<RadialScoreRingProps> = ({
           style={{
             transition: prefersReducedMotion()
               ? 'none'
-              : 'stroke-dashoffset 700ms cubic-bezier(0.16, 1, 0.3, 1)',
+              : 'stroke-dashoffset 740ms cubic-bezier(0.16, 1, 0.3, 1)',
           }}
         />
+
+        {pct > 2 && (
+          <g
+            style={{
+              opacity: offset === circumference && !prefersReducedMotion() ? 0 : 1,
+              transition: prefersReducedMotion() ? 'none' : 'opacity 420ms ease 260ms',
+            }}
+          >
+            <circle
+              cx={tipX}
+              cy={tipY}
+              r={Math.max(3, strokeWidth * 0.95)}
+              fill={palette.end}
+              fillOpacity="0.42"
+            />
+            <circle
+              cx={tipX}
+              cy={tipY}
+              r={Math.max(1.8, strokeWidth * 0.48)}
+              fill="#FFFFFF"
+              filter={`url(#${shadowId})`}
+            />
+          </g>
+        )}
       </svg>
 
       <div className="absolute inset-0 flex items-center justify-center">
         <AnimatedNumber
+          key={resetKey !== undefined ? String(resetKey) : undefined}
           value={Math.round(clamped)}
           suffix={suffix}
           className={`${palette.text} ${valueClassName} leading-none`}
@@ -489,6 +529,7 @@ export interface InteractiveAreaChartProps {
   height?: number;
   emptyLabel?: string;
   showLiveEndpointPulse?: boolean;
+  showMilestoneMarkers?: boolean;
   className?: string;
 }
 
@@ -568,6 +609,7 @@ export const InteractiveAreaChart: React.FC<InteractiveAreaChartProps> = ({
   height = 160,
   emptyLabel = 'No activity recorded yet',
   showLiveEndpointPulse = false,
+  showMilestoneMarkers = false,
   className = '',
 }) => {
   const uid = useId().replace(/:/g, '');
@@ -577,10 +619,31 @@ export const InteractiveAreaChart: React.FC<InteractiveAreaChartProps> = ({
 
   const palette =
     tone === 'cyan'
-      ? { stroke: '#22D3EE', top: 'rgba(34, 211, 238, 0.28)', bot: 'rgba(34, 211, 238, 0)' }
+      ? {
+          stroke: '#22D3EE',
+          top: 'rgba(34, 211, 238, 0.34)',
+          mid: 'rgba(34, 211, 238, 0.11)',
+          bot: 'rgba(34, 211, 238, 0)',
+          tipBorder: 'border-cyan-500/35',
+          tipAccent: 'text-cyan-400',
+        }
       : tone === 'indigo'
-      ? { stroke: '#818CF8', top: 'rgba(129, 140, 248, 0.28)', bot: 'rgba(129, 140, 248, 0)' }
-      : { stroke: '#10B981', top: 'rgba(16, 185, 129, 0.28)', bot: 'rgba(16, 185, 129, 0)' };
+      ? {
+          stroke: '#818CF8',
+          top: 'rgba(129, 140, 248, 0.34)',
+          mid: 'rgba(129, 140, 248, 0.11)',
+          bot: 'rgba(129, 140, 248, 0)',
+          tipBorder: 'border-indigo-500/35',
+          tipAccent: 'text-indigo-400',
+        }
+      : {
+          stroke: '#10B981',
+          top: 'rgba(16, 185, 129, 0.34)',
+          mid: 'rgba(16, 185, 129, 0.11)',
+          bot: 'rgba(16, 185, 129, 0)',
+          tipBorder: 'border-emerald-500/35',
+          tipAccent: 'text-emerald-400',
+        };
 
   const svgWidth = 560;
   const svgHeight = height;
@@ -694,6 +757,7 @@ export const InteractiveAreaChart: React.FC<InteractiveAreaChartProps> = ({
             <defs>
               <linearGradient id={gradId} x1="0%" y1="0%" x2="0%" y2="100%">
                 <stop offset="0%" stopColor={palette.top} />
+                <stop offset="48%" stopColor={palette.mid} />
                 <stop offset="100%" stopColor={palette.bot} />
               </linearGradient>
             </defs>
@@ -735,14 +799,41 @@ export const InteractiveAreaChart: React.FC<InteractiveAreaChartProps> = ({
               className="animate-svg-draw-once"
             />
 
+            {/* Glowing Milestone Node Markers */}
+            {showMilestoneMarkers &&
+              coords.map((pt, idx) => {
+                const isHovered = hoverIdx === idx;
+                const isLast = showLiveEndpointPulse && idx === coords.length - 1;
+                if (isHovered || isLast) return null;
+                return (
+                  <g key={`milestone-${idx}`}>
+                    <circle
+                      cx={pt.x}
+                      cy={pt.y}
+                      r="5"
+                      fill={palette.stroke}
+                      fillOpacity="0.16"
+                    />
+                    <circle
+                      cx={pt.x}
+                      cy={pt.y}
+                      r="2.4"
+                      fill="#09090B"
+                      stroke={palette.stroke}
+                      strokeWidth="1.5"
+                    />
+                  </g>
+                );
+              })}
+
             {/* Glowing Live Endpoint Dot */}
             {showLiveEndpointPulse && coords.length > 0 && (
               <g>
                 <circle
                   cx={coords[coords.length - 1].x}
                   cy={coords[coords.length - 1].y}
-                  r="7"
-                  fill="rgba(16, 185, 129, 0.24)"
+                  r="7.5"
+                  fill={palette.top}
                   className="animate-ping"
                   style={{
                     transformOrigin: `${coords[coords.length - 1].x}px ${coords[coords.length - 1].y}px`,
@@ -751,8 +842,8 @@ export const InteractiveAreaChart: React.FC<InteractiveAreaChartProps> = ({
                 <circle
                   cx={coords[coords.length - 1].x}
                   cy={coords[coords.length - 1].y}
-                  r="3.6"
-                  fill="#34D399"
+                  r="3.8"
+                  fill={palette.stroke}
                   stroke="#09090B"
                   strokeWidth="1.6"
                 />
@@ -767,21 +858,21 @@ export const InteractiveAreaChart: React.FC<InteractiveAreaChartProps> = ({
                   y1={padTop}
                   x2={activeCoord.x}
                   y2={padTop + plotHeight}
-                  stroke="rgba(255, 255, 255, 0.22)"
+                  stroke="rgba(255, 255, 255, 0.24)"
                   strokeDasharray="3 3"
                   strokeWidth="1"
                 />
                 <circle
                   cx={activeCoord.x}
                   cy={activeCoord.y}
-                  r="6"
+                  r="6.5"
                   fill={palette.stroke}
-                  fillOpacity="0.22"
+                  fillOpacity="0.24"
                 />
                 <circle
                   cx={activeCoord.x}
                   cy={activeCoord.y}
-                  r="3.2"
+                  r="3.3"
                   fill="#09090B"
                   stroke={palette.stroke}
                   strokeWidth="2"
@@ -790,20 +881,20 @@ export const InteractiveAreaChart: React.FC<InteractiveAreaChartProps> = ({
             )}
           </svg>
 
-          {/* Floating Crosshair Tooltip */}
+          {/* Glassmorphic Floating Crosshair Tooltip */}
           {activePoint && activeCoord && (
             <div
               ref={tooltipRef}
-              className="studio-chart-tooltip pointer-events-none absolute z-20 rounded-lg bg-[#18181B]/95 border border-zinc-700 px-2.5 py-1.5 shadow-xl backdrop-blur-sm whitespace-nowrap"
+              className={`studio-chart-tooltip pointer-events-none absolute z-20 rounded-xl bg-[#111113]/92 border ${palette.tipBorder} px-3 py-2 shadow-[0_14px_34px_rgba(0,0,0,0.75)] backdrop-blur-md whitespace-nowrap`}
             >
               <div className="text-[10px] font-medium text-zinc-400">
                 {activePoint.label}
               </div>
-              <div className="text-xs font-mono-num font-semibold text-zinc-100">
+              <div className="text-xs font-mono-num font-semibold text-zinc-100 mt-0.5">
                 {formatTooltipValue(activePoint.value, valueFormat, valueSuffix)}
               </div>
               {activePoint.secondaryLabel && (
-                <div className="text-[10px] font-mono-num text-emerald-400">
+                <div className={`text-[10px] font-mono-num ${palette.tipAccent} mt-0.5`}>
                   {activePoint.secondaryLabel}
                 </div>
               )}

@@ -197,6 +197,13 @@ test('generateSliceChatReply: supports high_thinking and strict_judge modes, app
       },
     },
     isPro: true,
+    geminiClientOverride: {
+      models: {
+        generateContent: async () => {
+          throw new Error('force fallback');
+        },
+      },
+    },
   });
 
   assert.equal(highRes.modeUsed, 'high_thinking');
@@ -220,6 +227,13 @@ test('generateSliceChatReply: supports high_thinking and strict_judge modes, app
       },
     },
     isPro: true,
+    geminiClientOverride: {
+      models: {
+        generateContent: async () => {
+          throw new Error('force fallback');
+        },
+      },
+    },
   });
 
   assert.equal(judgeRes.modeUsed, 'strict_judge');

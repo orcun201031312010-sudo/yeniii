@@ -43,7 +43,7 @@ test('buildDiscordRulesSummary formats clean zero-emoji Discord Markdown brief e
   assert.ok(summary.includes('**Millionaire Viral Clipping — Brief Rules**'));
   assert.ok(summary.includes('**CPM Rate:** $2.50 / 1,000 views'));
   assert.ok(summary.includes('**Cutoff Date:** 2026-11-15'));
-  assert.ok(summary.includes('**Required Bio Link:** https://crawfordlegacygroup.com'));
+  assert.ok(summary.includes('**Bio Requirement:** https://crawfordlegacygroup.com'));
   assert.ok(summary.includes('**Mandatory @mentions:** @cashonlyjon'));
   assert.ok(summary.includes('**Mandatory #hashtags:** #CrawfordLegacyGroup'));
   assert.ok(summary.includes('**Public Brief Link:** https://clipfy.app/?brief=abc123XYZ'));

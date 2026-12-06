@@ -4,13 +4,13 @@ import {
   ArrowRight,
   Bell,
   CheckCheck,
+  CheckCircle2,
+  Clock,
+  Film,
   Flame,
-  Gift,
   Inbox,
   Maximize2,
-  Megaphone,
   Radar,
-  Sparkles,
   X,
 } from 'lucide-react';
 import type {
@@ -18,9 +18,14 @@ import type {
   GlobalAnnouncement,
   PublicMaintenanceStatus,
   PublicUser,
+  PublishedClip,
   UserNotification,
 } from '../../shared/types';
-import { normalizeCampaignSlug } from '../../shared/engine';
+import {
+  getCampaignPoolStatus,
+  normalizeCampaignSlug,
+  normalizeClipPayoutStage,
+} from '../../shared/engine';
 import type { SidebarTabId } from './WorkspaceSidebar';
 import { playSliceTick } from '../utils/soundFx';
 
@@ -46,6 +51,7 @@ interface InboxThreadItem {
 export interface StudioInboxPanelProps {
   user: PublicUser;
   campaigns: Campaign[];
+  clips?: PublishedClip[];
   notifications: UserNotification[];
   unreadNotifCount: number;
   announcement?: GlobalAnnouncement | null;
@@ -65,9 +71,8 @@ function getLocalReadStorageKey(userId: string): string {
 export function StudioInboxPanel({
   user,
   campaigns,
+  clips = [],
   notifications,
-  announcement,
-  maintenanceStatus,
   variant = 'drawer',
   onMarkNotificationsRead,
   onAnalyzeCampaignUrl,
@@ -122,33 +127,28 @@ export function StudioInboxPanel({
   const allThreads = useMemo<InboxThreadItem[]>(() => {
     const localReadSet = new Set(localReadIds);
     const items: InboxThreadItem[] = [];
+    const alertedCampaignKeys = new Set<string>();
 
+    // 1. Real Server Campaign Pool Alerts (low_budget / hot_campaign)
     for (const n of notifications) {
-      const isPool = n.type === 'low_budget' || n.type === 'hot_campaign';
+      if (n.type !== 'low_budget' && n.type !== 'hot_campaign') {
+        continue;
+      }
+      if (n.campaignUrl) {
+        alertedCampaignKeys.add(normalizeCampaignSlug(n.campaignUrl));
+      }
       const tone: InboxThreadItem['tone'] =
-        n.type === 'low_budget'
-          ? 'rose'
-          : n.type === 'referral_reward'
-          ? 'emerald'
-          : n.type === 'hot_campaign'
-          ? 'amber'
-          : 'indigo';
+        n.type === 'low_budget' ? 'rose' : 'amber';
 
       const categoryLabel =
-        n.type === 'low_budget'
-          ? 'Pool Drain Warning'
-          : n.type === 'hot_campaign'
-          ? 'Pool Alert'
-          : n.type === 'referral_reward'
-          ? 'Referral +15 Cr Bonus'
-          : 'System Update';
+        n.type === 'low_budget' ? 'Pool Drain Warning' : 'Pool Alert';
 
       items.push({
         id: `srv_${n.id}`,
         source: 'server',
         serverNotificationId: n.id,
         category: categoryLabel,
-        isPoolAlert: isPool,
+        isPoolAlert: true,
         tone,
         title: n.title,
         preview: n.message,
@@ -156,63 +156,79 @@ export function StudioInboxPanel({
         createdAt: n.createdAt,
         read: Boolean(n.read),
         campaignUrl: n.campaignUrl,
-        actionLabel: n.campaignUrl
-          ? 'Audit Pool Brief'
-          : n.type === 'referral_reward'
-          ? 'Open Referrals'
-          : 'Open Settings',
+        actionLabel: n.campaignUrl ? 'Audit Pool Brief' : 'Open Campaign Radar',
         onAction: () => {
           playSliceTick();
           if (n.campaignUrl) {
             onAnalyzeCampaignUrl(n.campaignUrl);
-          } else if (n.type === 'referral_reward') {
-            onNavigateTab('referrals');
           } else {
-            onNavigateTab('settings');
+            onNavigateTab('radar');
           }
           onCloseDrawer?.();
         },
       });
     }
 
-    // 1. Pool Drain Warning (if an analyzed or watched campaign is < 30% remaining budget)
+    // 2. Live Campaign Pool Drain Alerts from analyzed & watched briefs
     const watchedSlugs = new Set(
       (user.watchedCampaignSlugs || []).map((s) => normalizeCampaignSlug(s))
     );
-    const drainingPool = [...campaigns]
-      .filter(
-        (c) =>
-          typeof c.budgetRemainingPercent === 'number' &&
-          c.budgetRemainingPercent < 30
-      )
+    const drainingPools = [...campaigns]
+      .map((c) => {
+        const poolStatus = getCampaignPoolStatus({
+          budgetRemaining: c.budgetRemaining,
+          budgetRemainingPercent: c.budgetRemainingPercent,
+          totalBudget: c.totalBudget,
+        });
+        const isDraining =
+          poolStatus.isLowPool ||
+          (poolStatus.percent !== null && poolStatus.percent < 30);
+        return { campaign: c, poolStatus, isDraining };
+      })
+      .filter(({ campaign: c, isDraining }) => {
+        if (!isDraining) return false;
+        const slug = normalizeCampaignSlug(c.campaignSlug || c.crCampaignId || c.url);
+        const urlKey = normalizeCampaignSlug(c.url);
+        return !alertedCampaignKeys.has(slug) && !alertedCampaignKeys.has(urlKey);
+      })
       .sort((a, b) => {
-        const aw = watchedSlugs.has(normalizeCampaignSlug(a.campaignSlug || a.crCampaignId))
+        const aw = watchedSlugs.has(
+          normalizeCampaignSlug(a.campaign.campaignSlug || a.campaign.crCampaignId)
+        )
           ? 0
           : 1;
-        const bw = watchedSlugs.has(normalizeCampaignSlug(b.campaignSlug || b.crCampaignId))
+        const bw = watchedSlugs.has(
+          normalizeCampaignSlug(b.campaign.campaignSlug || b.campaign.crCampaignId)
+        )
           ? 0
           : 1;
         if (aw !== bw) return aw - bw;
-        return (a.budgetRemainingPercent ?? 100) - (b.budgetRemainingPercent ?? 100);
-      })[0];
+        return (a.poolStatus.percent ?? 50) - (b.poolStatus.percent ?? 50);
+      });
 
-    const hasServerPoolWarning = items.some((i) => i.isPoolAlert);
-    if (drainingPool && !hasServerPoolWarning) {
+    for (const { campaign: drainingPool, poolStatus } of drainingPools.slice(0, 6)) {
       const id = `studio_pool_${drainingPool.id}`;
-      const pct = drainingPool.budgetRemainingPercent ?? 0;
       const remUsd =
-        typeof drainingPool.budgetRemaining === 'number'
-          ? `$${Math.round(drainingPool.budgetRemaining).toLocaleString('en-US')}`
+        poolStatus.remainingUsd !== null
+          ? `$${poolStatus.remainingUsd.toLocaleString('en-US')}`
           : 'limited funds';
+      const statusSummary =
+        poolStatus.percent !== null
+          ? `${poolStatus.percent}% remaining (${remUsd} left)`
+          : `${poolStatus.label} (${remUsd} left)`;
       items.push({
         id,
         source: 'studio',
         category: 'Pool Drain Warning',
         isPoolAlert: true,
-        tone: pct < 20 ? 'rose' : 'amber',
+        tone:
+          (poolStatus.percent !== null && poolStatus.percent < 20) ||
+          (poolStatus.remainingUsd !== null && poolStatus.remainingUsd <= 50)
+            ? 'rose'
+            : 'amber',
         title: `Pool Drain Warning: ${drainingPool.title}`,
-        preview: `${pct}% remaining (${remUsd} left). Submit compliant clips before pool closes.`,
-        body: `${drainingPool.title} has ${pct}% of its campaign pool remaining (${remUsd} left). Review mandatory rules and submit clips early so views lock in before cap exhaustion.`,
+        preview: `${statusSummary}. Submit compliant clips before pool closes.`,
+        body: `${drainingPool.title} is at ${statusSummary}. Review mandatory rules and submit compliant clips before pool funds run out.`,
         createdAt: drainingPool.updatedAt || new Date().toISOString(),
         read: localReadSet.has(id),
         campaignUrl: drainingPool.url,
@@ -223,137 +239,70 @@ export function StudioInboxPanel({
           onCloseDrawer?.();
         },
       });
-    } else if (!hasServerPoolWarning) {
-      const id = 'studio_pool_radar_watch';
-      items.push({
-        id,
-        source: 'studio',
-        category: 'Pool Alerts',
-        isPoolAlert: true,
-        tone: 'amber',
-        title: 'Pool Drain Alerts Active',
-        preview:
-          'Watch any campaign in Campaign Radar to trigger real-time alerts under 25% pool budget.',
-        body:
-          'Your Watchlist monitor tracks remaining pool liquidity across analyzed Content Rewards briefs. Star any high-CPM brief in Campaign Radar to receive instant alerts when pools drop below 25%.',
-        createdAt: new Date(Date.now() - 25 * 60_000).toISOString(),
-        read: localReadSet.has(id),
-        actionLabel: 'Open Campaign Radar',
-        onAction: () => {
-          playSliceTick();
-          onNavigateTab('radar');
-          onCloseDrawer?.();
-        },
-      });
     }
 
-    // 2. Referral +15 Cr Bonus
-    const hasServerRef = items.some((i) => i.category === 'Referral +15 Cr Bonus');
-    if (!hasServerRef) {
-      const id = 'studio_referral_bonus';
-      const refCount = Number(user.referredCount || 0);
-      const refCode = user.referralCode || 'CLIP-PROMO';
-      items.push({
-        id,
-        source: 'studio',
-        category: 'Growth & Rewards',
-        isPoolAlert: false,
-        tone: 'emerald',
-        title: 'Referral +15 Cr Bonus',
-        preview:
-          refCount >= 3
-            ? `${refCount} verified referrals unlocked — claim your 30 Days Free Pro + 500 Cr reward.`
-            : `Share partner code ${refCode} for +15 Cr per invite (${refCount}/3 toward 30d Free Pro).`,
-        body:
-          refCount >= 3
-            ? `You have ${refCount} verified clipper referrals on code ${refCode}. Open the Referrals view to claim your 30 Days Free Pro + 500 Cr bonus immediately.`
-            : `Every verified clipper joining with your studio link (?ref=${refCode}) receives +15 starter Studio Credits and moves you toward 30 Days Free Pro + 500 Cr at 3 referrals (currently ${refCount}/3).`,
-        createdAt: user.createdAt || new Date(Date.now() - 2 * 3600_000).toISOString(),
-        read: localReadSet.has(id),
-        actionLabel: 'Open Referrals',
-        onAction: () => {
-          playSliceTick();
-          onNavigateTab('referrals');
-          onCloseDrawer?.();
-        },
-      });
-    }
+    // 3. Live Clip Status Updates from tracked user portfolio clips
+    const sortedClips = [...clips]
+      .sort((a, b) => {
+        const tb = Date.parse(b.lastSyncedAt || b.createdAt || '') || 0;
+        const ta = Date.parse(a.lastSyncedAt || a.createdAt || '') || 0;
+        return tb - ta;
+      })
+      .slice(0, 12);
 
-    // 3. SLICE Calibration Ready
-    {
-      const id = 'studio_slice_calibrated';
-      const pillars = user.clipperDna?.primaryPillars?.filter(Boolean) || [];
-      const dnaNote =
-        pillars.length > 0
-          ? `Tuned for ${pillars.slice(0, 3).join(', ')}.`
-          : 'Hook generation, Rejection Shield, and DNA Campaign Matching are online.';
-      items.push({
-        id,
-        source: 'studio',
-        category: 'SLICE Engine',
-        isPoolAlert: false,
-        tone: 'emerald',
-        title: 'SLICE Calibration Ready',
-        preview: dnaNote,
-        body: `SLICE AI Hook Studio and Campaign DNA Scoring are calibrated for your studio profile. ${dnaNote} Launch AI Hook Studio to build 3-second retention openers matched to active campaigns.`,
-        createdAt:
-          user.clipperDna?.updatedAt ||
-          user.createdAt ||
-          new Date(Date.now() - 5 * 3600_000).toISOString(),
-        read: localReadSet.has(id),
-        actionLabel: 'Open AI Hook Studio',
-        onAction: () => {
-          playSliceTick();
-          onNavigateTab('studio');
-          onCloseDrawer?.();
-        },
-      });
-    }
+    for (const clip of sortedClips) {
+      const rawStatus = String(clip.status || '').trim();
+      const stage =
+        rawStatus.toLowerCase() === 'rejected'
+          ? 'Rejected'
+          : normalizeClipPayoutStage(clip.status);
+      const id = `studio_clip_${clip.id}_${stage.toLowerCase().replace(/\s+/g, '_')}`;
+      const viewsFormatted = Math.max(0, Math.round(Number(clip.views) || 0)).toLocaleString('en-US');
+      const earningsFormatted = Math.max(0, Number(clip.estimatedEarnings) || 0).toLocaleString(
+        'en-US',
+        {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        }
+      );
+      const tone: InboxThreadItem['tone'] =
+        stage === 'Paid'
+          ? 'emerald'
+          : stage === 'Approved'
+          ? 'indigo'
+          : stage === 'Rejected'
+          ? 'rose'
+          : 'amber';
 
-    // 4. System Update (Admin announcement / maintenance notice / studio release)
-    {
-      const id = `studio_system_${announcement?.updatedAt || maintenanceStatus?.updatedAt || 'v1'}`;
-      const sysMessage =
-        announcement?.message ||
-        (maintenanceStatus?.mode === 'banner' ? maintenanceStatus.message : null) ||
-        'Market Heatmap Treemap, Whop-style 10K-view payout estimates, and Rejection Shield rule extraction are live across your workspace.';
       items.push({
         id,
         source: 'studio',
-        category: 'System Update',
+        category: 'Clip Status Update',
         isPoolAlert: false,
-        tone: 'indigo',
-        title: announcement?.message ? 'Studio Announcement' : 'System Update',
-        preview: sysMessage,
-        body: sysMessage,
-        createdAt:
-          announcement?.updatedAt ||
-          maintenanceStatus?.updatedAt ||
-          new Date(Date.now() - 12 * 3600_000).toISOString(),
+        tone,
+        title: `${stage}: ${clip.campaignTitle}`,
+        preview: `${viewsFormatted} views · $${earningsFormatted} est. payout (${clip.platform})`,
+        body: `Your ${clip.platform} clip for ${clip.campaignTitle} (${clip.postUrl}) is marked ${stage} with ${viewsFormatted} tracked views and $${earningsFormatted} estimated payout.`,
+        createdAt: clip.lastSyncedAt || clip.createdAt || new Date().toISOString(),
         read: localReadSet.has(id),
-        actionLabel: 'Explore Campaign Radar',
+        actionLabel: 'Open My Clips',
         onAction: () => {
           playSliceTick();
-          onNavigateTab('radar');
+          onNavigateTab('my_clips');
           onCloseDrawer?.();
         },
       });
     }
 
     return items.sort(
-      (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)
+      (a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0)
     );
   }, [
     notifications,
     localReadIds,
     campaigns,
+    clips,
     user.watchedCampaignSlugs,
-    user.referredCount,
-    user.referralCode,
-    user.createdAt,
-    user.clipperDna,
-    announcement,
-    maintenanceStatus,
     onAnalyzeCampaignUrl,
     onNavigateTab,
     onCloseDrawer,
@@ -404,22 +353,25 @@ export function StudioInboxPanel({
   }
 
   function renderThreadIcon(item: InboxThreadItem) {
+    if (item.category === 'Clip Status Update') {
+      if (item.tone === 'emerald') {
+        return <CheckCircle2 className="w-4 h-4 text-emerald-400" strokeWidth={1.75} />;
+      }
+      if (item.tone === 'rose') {
+        return <AlertTriangle className="w-4 h-4 text-rose-400" strokeWidth={1.75} />;
+      }
+      if (item.tone === 'indigo') {
+        return <Film className="w-4 h-4 text-indigo-400" strokeWidth={1.75} />;
+      }
+      return <Clock className="w-4 h-4 text-amber-400" strokeWidth={1.75} />;
+    }
     if (item.tone === 'rose') {
       return <AlertTriangle className="w-4 h-4 text-rose-400" strokeWidth={1.75} />;
     }
     if (item.tone === 'amber') {
       return <Flame className="w-4 h-4 text-amber-400" strokeWidth={1.75} />;
     }
-    if (item.category.includes('Referral')) {
-      return <Gift className="w-4 h-4 text-emerald-400" strokeWidth={1.75} />;
-    }
-    if (item.category.includes('SLICE')) {
-      return <Sparkles className="w-4 h-4 text-emerald-400" strokeWidth={1.75} />;
-    }
-    if (item.isPoolAlert) {
-      return <Radar className="w-4 h-4 text-amber-400" strokeWidth={1.75} />;
-    }
-    return <Megaphone className="w-4 h-4 text-indigo-400" strokeWidth={1.75} />;
+    return <Radar className="w-4 h-4 text-amber-400" strokeWidth={1.75} />;
   }
 
   const isDrawer = variant === 'drawer';
@@ -530,7 +482,7 @@ export function StudioInboxPanel({
           >
             {filteredThreads.length === 0 ? (
               <div className="p-6 text-center text-xs text-zinc-500">
-                No messages match this inbox filter.
+                No pool alerts or clip updates yet.
               </div>
             ) : (
               filteredThreads.map((item) => {
@@ -589,7 +541,7 @@ export function StudioInboxPanel({
             <div className="flex-1 flex flex-col items-center justify-center text-center space-y-2 py-8">
               <Bell className="w-5 h-5 text-zinc-600" strokeWidth={1.75} />
               <p className="text-xs font-medium text-zinc-400">
-                Select a notification on the left to inspect details.
+                No pool alerts or clip updates yet. Watch campaigns in Radar or log clips in My Clips.
               </p>
             </div>
           ) : (

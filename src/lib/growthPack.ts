@@ -89,6 +89,7 @@ export function buildDiscordRulesSummary(params: {
   cpmRate?: number | null;
   cutoffDate?: string | null;
   requiredBioUrl?: string | null;
+  requiredBioLabel?: string | null;
   requiredMentions?: string[];
   mandatoryHashtags?: string[];
   publicBriefUrl?: string | null;
@@ -102,7 +103,8 @@ export function buildDiscordRulesSummary(params: {
         })} / 1,000 views`
       : 'See brief';
   const cutoffText = String(params.cutoffDate || '').trim() || 'Not specified';
-  const bioUrlText = String(params.requiredBioUrl || '').trim() || 'None required';
+  const bioUrlText =
+    String(params.requiredBioLabel || params.requiredBioUrl || '').trim() || 'None required';
   const mentions = (params.requiredMentions || []).map((m) => m.trim()).filter(Boolean);
   const hashtags = (params.mandatoryHashtags || []).map((h) => h.trim()).filter(Boolean);
   const mentionsText = mentions.length > 0 ? mentions.join(' ') : 'None';
@@ -112,7 +114,7 @@ export function buildDiscordRulesSummary(params: {
     `**${campaignName} — Brief Rules**`,
     `• **CPM Rate:** ${cpmText}`,
     `• **Cutoff Date:** ${cutoffText}`,
-    `• **Required Bio Link:** ${bioUrlText}`,
+    `• **Bio Requirement:** ${bioUrlText}`,
     `• **Mandatory @mentions:** ${mentionsText}`,
     `• **Mandatory #hashtags:** ${hashtagsText}`,
   ];

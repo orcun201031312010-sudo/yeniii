@@ -24,6 +24,7 @@ import {
   resolveVideoThumbnailUrl,
 } from '../../shared/engine';
 import { CelebrationBurst } from './ui/CelebrationBurst';
+import { TiltSpotlightCard } from './MotionPrimitives';
 
 interface Top5VideosPanelProps {
   campaign: Campaign;
@@ -80,19 +81,25 @@ function VideoThumbnail({ video }: { video: CandidateVideo }) {
   }, [resolvedUrl, video.id]);
 
   return (
-    <div className="relative w-16 h-24 sm:w-20 sm:h-28 rounded-lg overflow-hidden bg-[#18181B] border border-zinc-800 shrink-0 flex items-center justify-center">
+    <div className="relative w-16 h-24 sm:w-20 sm:h-28 rounded-lg overflow-hidden bg-[#18181B] border border-zinc-800 group-hover:border-emerald-500/35 shrink-0 flex items-center justify-center transition-colors">
       {resolvedUrl && !imageFailed ? (
-        <img
-          src={resolvedUrl}
-          alt={`${video.platform} clip by ${video.authorHandle || '@creator'}`}
-          referrerPolicy="no-referrer"
-          loading="lazy"
-          onError={() => setImageFailed(true)}
-          className="w-full h-full object-cover"
-        />
+        <>
+          <img
+            src={resolvedUrl}
+            alt={`${video.platform} clip by ${video.authorHandle || '@creator'}`}
+            referrerPolicy="no-referrer"
+            loading="lazy"
+            onError={() => setImageFailed(true)}
+            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300 ease-out"
+          />
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 bg-gradient-to-tr from-transparent via-white/15 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300"
+          />
+        </>
       ) : (
         <div className="w-full h-full flex flex-col items-center justify-center gap-1.5 bg-[#111113] text-zinc-400">
-          <div className="w-7 h-7 rounded-full bg-zinc-800/80 border border-zinc-700 flex items-center justify-center">
+          <div className="w-7 h-7 rounded-full bg-zinc-800/80 border border-zinc-700 flex items-center justify-center group-hover:scale-105 transition-transform">
             <Play className="w-3.5 h-3.5 text-zinc-200 ml-0.5" strokeWidth={1.75} />
           </div>
           <span className="text-[10px] font-medium tracking-wide text-zinc-500">
@@ -409,73 +416,99 @@ export function Top5VideosPanel({
         </div>
       ) : (
         <div className="space-y-3">
-          {visibleTop5.map((video, index) => {
-            const viewsPerDay = computeVideoViewsPerDay(video);
-            return (
-              <article
-                key={video.id}
-                className="rounded-xl bg-[#09090B] border border-zinc-800/80 hover:border-zinc-700/80 hover:bg-[#151518] p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 transition-colors duration-200"
-              >
-                <div className="flex items-start gap-3.5 min-w-0 flex-1">
-                  <div
-                    className={`px-2 py-1 rounded-md border font-mono-num text-xs font-semibold shrink-0 ${
-                      index === 0
-                        ? 'bg-amber-500/10 border-amber-500/25 text-amber-400'
-                        : 'bg-[#111113] border-zinc-800 text-zinc-400'
-                    }`}
-                  >
-                    #{index + 1}
-                  </div>
-
-                  <VideoThumbnail video={video} />
-
-                  <div className="min-w-0 flex-1 space-y-1.5">
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
-                      <span className="font-medium text-zinc-200 inline-flex items-center gap-1">
-                        <Film className="w-3.5 h-3.5 text-zinc-500" strokeWidth={1.75} />
-                        <span>{video.platform}</span>
-                      </span>
-                      <span aria-hidden="true" className="text-zinc-600">&middot;</span>
-                      <span className="font-mono-num text-zinc-300">
-                        {video.authorHandle || '@creator'}
-                      </span>
-                      <span aria-hidden="true" className="text-zinc-600">&middot;</span>
-                      <span className="font-mono-num text-zinc-500">
-                        {formatPublishDate(video.publishedAt)}
-                      </span>
-                    </div>
-
-                    <p className="text-sm font-medium text-zinc-100 leading-snug break-words">
-                      {video.caption || '(No caption available)'}
-                    </p>
-
-                    {video.hashtags && video.hashtags.length > 0 && (
-                      <div className="flex flex-wrap gap-2 pt-0.5 text-[11px] font-code text-zinc-400">
-                        {video.hashtags.slice(0, 6).map((tag) => (
-                          <span key={tag}>{tag}</span>
-                        ))}
+          {(() => {
+            const maxViewsPerDay = Math.max(
+              ...visibleTop5.map((v) => computeVideoViewsPerDay(v)),
+              1
+            );
+            return visibleTop5.map((video, index) => {
+              const viewsPerDay = computeVideoViewsPerDay(video);
+              const velocityPct = Math.max(
+                8,
+                Math.min(100, Math.round((viewsPerDay / maxViewsPerDay) * 100))
+              );
+              return (
+                <TiltSpotlightCard
+                  key={`${campaign.id}-${video.id}`}
+                  tone={index === 0 ? 'amber' : 'emerald'}
+                  maxTiltDeg={3}
+                  style={{ '--stagger-idx': index } as React.CSSProperties}
+                  className="group animate-stagger-enter rounded-xl bg-[#09090B]/95 border border-zinc-800/80 hover:border-zinc-700/90 hover:bg-[#141418] p-4 sm:p-5 transition-colors duration-200"
+                >
+                  <article className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                    <div className="flex items-start gap-3.5 min-w-0 flex-1">
+                      <div
+                        className={`px-2 py-1 rounded-md border font-mono-num text-xs font-semibold shrink-0 ${
+                          index === 0
+                            ? 'bg-amber-500/10 border-amber-500/25 text-amber-400'
+                            : 'bg-[#111113] border-zinc-800 text-zinc-400'
+                        }`}
+                      >
+                        #{index + 1}
                       </div>
-                    )}
 
-                    {video.matchExplanation && (
-                      <p className="text-[11px] text-zinc-500">
-                        {video.matchExplanation}
-                      </p>
-                    )}
-                  </div>
-                </div>
+                      <VideoThumbnail video={video} />
 
-                <div className="flex flex-col sm:flex-row md:flex-col items-start sm:items-center md:items-end justify-between gap-3 shrink-0 pl-9 md:pl-0">
-                  <div className="space-y-0.5 md:text-right">
-                    <div className="flex items-center gap-1.5 text-sm sm:text-base font-semibold font-mono-num text-emerald-400">
-                      <Eye className="w-4 h-4" strokeWidth={1.75} />
-                      <span>{formatExactViews(video.views)} views</span>
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
+                          <span className="font-medium text-zinc-200 inline-flex items-center gap-1">
+                            <Film className="w-3.5 h-3.5 text-zinc-500" strokeWidth={1.75} />
+                            <span>{video.platform}</span>
+                          </span>
+                          <span aria-hidden="true" className="text-zinc-600">&middot;</span>
+                          <span className="font-mono-num text-zinc-300">
+                            {video.authorHandle || '@creator'}
+                          </span>
+                          <span aria-hidden="true" className="text-zinc-600">&middot;</span>
+                          <span className="font-mono-num text-zinc-500">
+                            {formatPublishDate(video.publishedAt)}
+                          </span>
+                        </div>
+
+                        <p className="text-sm font-medium text-zinc-100 leading-snug break-words">
+                          {video.caption || '(No caption available)'}
+                        </p>
+
+                        {video.hashtags && video.hashtags.length > 0 && (
+                          <div className="flex flex-wrap gap-2 pt-0.5 text-[11px] font-code text-zinc-400">
+                            {video.hashtags.slice(0, 6).map((tag) => (
+                              <span key={tag}>{tag}</span>
+                            ))}
+                          </div>
+                        )}
+
+                        {video.matchExplanation && (
+                          <p className="text-[11px] text-zinc-500">
+                            {video.matchExplanation}
+                          </p>
+                        )}
+                      </div>
                     </div>
-                    <div className="flex items-center md:justify-end gap-1 text-[11px] font-mono-num text-zinc-400">
-                      <Zap className="w-3 h-3 text-amber-400" strokeWidth={1.75} />
-                      <span>{Number(viewsPerDay).toLocaleString('en-US')} views/day</span>
-                    </div>
-                  </div>
+
+                    <div className="flex flex-col sm:flex-row md:flex-col items-start sm:items-center md:items-end justify-between gap-3 shrink-0 pl-9 md:pl-0">
+                      <div className="space-y-1 md:text-right min-w-[148px]">
+                        <div className="flex items-center md:justify-end gap-1.5 text-sm sm:text-base font-semibold font-mono-num text-emerald-400">
+                          <Eye className="w-4 h-4" strokeWidth={1.75} />
+                          <span>{formatExactViews(video.views)} views</span>
+                        </div>
+                        <div className="flex items-center md:justify-end gap-1 text-[11px] font-mono-num text-zinc-400">
+                          <Zap className="w-3 h-3 text-amber-400" strokeWidth={1.75} />
+                          <span>{Number(viewsPerDay).toLocaleString('en-US')} views/day</span>
+                        </div>
+                        <div
+                          aria-hidden="true"
+                          className="w-full h-1 rounded-full bg-zinc-800/90 overflow-hidden"
+                        >
+                          <div
+                            style={{ width: `${velocityPct}%` }}
+                            className={`h-full rounded-full transition-all duration-500 ${
+                              index === 0
+                                ? 'bg-gradient-to-r from-amber-500 to-emerald-400'
+                                : 'bg-gradient-to-r from-emerald-600 to-emerald-400'
+                            }`}
+                          />
+                        </div>
+                      </div>
 
                   <div className="flex flex-wrap items-center gap-2">
                     {onXRayClip && (
@@ -530,9 +563,11 @@ export function Top5VideosPanel({
                     </a>
                   </div>
                 </div>
-              </article>
+                </article>
+              </TiltSpotlightCard>
             );
-          })}
+            });
+          })()}
         </div>
       )}
     </section>

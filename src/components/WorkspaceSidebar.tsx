@@ -4,6 +4,7 @@ import {
   FileText,
   FolderKanban,
   Gift,
+  LifeBuoy,
   PanelLeftClose,
   PanelLeftOpen,
   Radar,
@@ -49,6 +50,14 @@ interface WorkspaceSidebarProps {
   onOpenFlexCard: () => void;
   onOpenAdmin: () => void;
   onOpenAccount: () => void;
+  activationCompletedCount?: number;
+  activationTotalSteps?: number;
+  activationDismissed?: boolean;
+  activationOpen?: boolean;
+  onToggleActivation?: () => void;
+  supportOpen?: boolean;
+  supportUnread?: boolean;
+  onToggleSupport?: () => void;
 }
 
 interface SidebarNavItem {
@@ -76,9 +85,24 @@ export function WorkspaceSidebar({
   onOpenFlexCard,
   onOpenAdmin,
   onOpenAccount,
+  activationCompletedCount = 0,
+  activationTotalSteps = 5,
+  activationDismissed = false,
+  activationOpen = false,
+  onToggleActivation,
+  supportOpen = false,
+  supportUnread = false,
+  onToggleSupport,
 }: WorkspaceSidebarProps) {
   const isStaff = Boolean(user.is_admin || user.isModerator);
   const referralProgress = Math.min(3, Math.max(0, Number(user.referredCount || 0)));
+  const safeTotalSteps = Math.max(1, activationTotalSteps);
+  const safeCompletedSteps = Math.min(safeTotalSteps, Math.max(0, activationCompletedCount));
+  const activationRingSize = 22;
+  const activationStroke = 2.4;
+  const activationRadius = (activationRingSize - activationStroke) / 2;
+  const activationCirc = 2 * Math.PI * activationRadius;
+  const activationDashOffset = activationCirc * (1 - safeCompletedSteps / safeTotalSteps);
 
   const studioTools: SidebarNavItem[] = [
     {
@@ -293,6 +317,116 @@ export function WorkspaceSidebar({
 
         {/* System Footer */}
         <div className="px-2.5 py-3 border-t border-zinc-800/80 space-y-1 shrink-0">
+          {/* Docked Studio Credits Checklist */}
+          {!activationDismissed && onToggleActivation && (
+            <button
+              type="button"
+              onClick={() => {
+                onToggleActivation();
+                if (isMobileDrawer) onCloseMobile();
+              }}
+              aria-expanded={activationOpen}
+              title={
+                isCollapsedDesktop
+                  ? `Earn $5 Studio Credits (${safeCompletedSteps}/${safeTotalSteps})`
+                  : undefined
+              }
+              className={`w-full flex items-center ${
+                isCollapsedDesktop ? 'justify-center px-2' : 'justify-between px-2.5'
+              } py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer border ${
+                activationOpen
+                  ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-200'
+                  : 'border-zinc-800/70 bg-[#111113]/90 text-zinc-200 hover:border-emerald-500/35 hover:bg-emerald-500/[0.06]'
+              }`}
+            >
+              <span className="inline-flex items-center gap-2 min-w-0">
+                <Gift className="w-3.5 h-3.5 text-emerald-400 shrink-0" strokeWidth={1.8} />
+                {!isCollapsedDesktop && (
+                  <span className="truncate">
+                    {safeCompletedSteps >= safeTotalSteps ? '$5 Credits Earned' : 'Earn $5 Credits'}
+                  </span>
+                )}
+              </span>
+
+              {!isCollapsedDesktop && (
+                <span
+                  className="relative inline-flex items-center justify-center shrink-0"
+                  style={{ width: activationRingSize, height: activationRingSize }}
+                >
+                  <svg
+                    width={activationRingSize}
+                    height={activationRingSize}
+                    viewBox={`0 0 ${activationRingSize} ${activationRingSize}`}
+                    className="-rotate-90"
+                    aria-hidden="true"
+                  >
+                    <circle
+                      cx={activationRingSize / 2}
+                      cy={activationRingSize / 2}
+                      r={activationRadius}
+                      fill="none"
+                      stroke="rgba(255,255,255,0.12)"
+                      strokeWidth={activationStroke}
+                    />
+                    <circle
+                      cx={activationRingSize / 2}
+                      cy={activationRingSize / 2}
+                      r={activationRadius}
+                      fill="none"
+                      stroke="#10B981"
+                      strokeWidth={activationStroke}
+                      strokeLinecap="round"
+                      strokeDasharray={activationCirc}
+                      strokeDashoffset={activationDashOffset}
+                      style={{ transition: 'stroke-dashoffset 450ms ease' }}
+                    />
+                  </svg>
+                  <span className="absolute inset-0 flex items-center justify-center text-[8px] font-mono-num font-semibold text-zinc-100 tabular-nums">
+                    {safeCompletedSteps}/{safeTotalSteps}
+                  </span>
+                </span>
+              )}
+            </button>
+          )}
+
+          {/* Docked Support Trigger */}
+          {onToggleSupport && (
+            <button
+              type="button"
+              onClick={() => {
+                onToggleSupport();
+                if (isMobileDrawer) onCloseMobile();
+              }}
+              aria-expanded={supportOpen}
+              title={isCollapsedDesktop ? 'Support & Live Chat' : undefined}
+              className={`relative w-full flex items-center ${
+                isCollapsedDesktop ? 'justify-center px-2' : 'justify-between px-2.5'
+              } py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer border ${
+                supportOpen
+                  ? 'bg-[#141417] border-indigo-500/35 text-zinc-100'
+                  : 'border-transparent text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.04]'
+              }`}
+            >
+              <span className="inline-flex items-center gap-2.5 min-w-0">
+                <LifeBuoy
+                  className={`w-4 h-4 shrink-0 ${
+                    supportOpen ? 'text-indigo-300' : 'text-indigo-400'
+                  }`}
+                  strokeWidth={1.75}
+                />
+                {!isCollapsedDesktop && <span className="truncate">Support</span>}
+              </span>
+              {supportUnread && (
+                <span
+                  aria-label="Unread support messages"
+                  className={`${
+                    isCollapsedDesktop ? 'absolute top-1.5 right-2' : ''
+                  } w-2 h-2 rounded-full bg-emerald-400 shrink-0 animate-pulse`}
+                />
+              )}
+            </button>
+          )}
+
           {isStaff && (
             <button
               type="button"

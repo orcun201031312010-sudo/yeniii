@@ -53,169 +53,6 @@ const PLATFORM_FILTERS: Array<{ id: PlatformFilter; label: string }> = [
   { id: 'Instagram Reels', label: 'Reels' },
 ];
 
-const FALLBACK_CLIPPERS: LeaderboardEntry[] = [
-  {
-    id: 'b1',
-    name: 'Mert Clips',
-    planTier: 'pro',
-    primaryPlatform: 'TikTok',
-    niche: 'Podcasts',
-    weeklyViews: 1420500,
-    weeklyEarnings: 2130.75,
-    totalViews: 4890500,
-    estimatedEarnings: 7335.75,
-    clipsCount: 38,
-    referredCount: 12,
-    referralRewardsUsd: 180,
-    avgCpm: 1.5,
-    rankDelta: 2,
-  },
-  {
-    id: 'b2',
-    name: 'Sarah Viral',
-    planTier: 'agency',
-    primaryPlatform: 'YouTube Shorts',
-    niche: 'UGC Apps',
-    weeklyViews: 980200,
-    weeklyEarnings: 2107.43,
-    totalViews: 3640200,
-    estimatedEarnings: 7826.43,
-    clipsCount: 29,
-    referredCount: 15,
-    referralRewardsUsd: 225,
-    avgCpm: 2.15,
-    rankDelta: -1,
-  },
-  {
-    id: 'b3',
-    name: 'Alex TikToks',
-    planTier: 'pro',
-    primaryPlatform: 'Instagram Reels',
-    niche: 'Comedy',
-    weeklyViews: 745000,
-    weeklyEarnings: 1341.0,
-    totalViews: 2915000,
-    estimatedEarnings: 5247.0,
-    clipsCount: 24,
-    referredCount: 8,
-    referralRewardsUsd: 120,
-    avgCpm: 1.8,
-    rankDelta: 1,
-  },
-  {
-    id: 'b4',
-    name: 'Jordan Reels',
-    planTier: 'free',
-    primaryPlatform: 'Instagram Reels',
-    niche: 'UGC Apps',
-    weeklyViews: 512000,
-    weeklyEarnings: 998.4,
-    totalViews: 1940000,
-    estimatedEarnings: 3783.0,
-    clipsCount: 19,
-    referredCount: 5,
-    referralRewardsUsd: 75,
-    avgCpm: 1.95,
-    rankDelta: 3,
-  },
-  {
-    id: 'b5',
-    name: 'Chloe Shorts',
-    planTier: 'pro',
-    primaryPlatform: 'YouTube Shorts',
-    niche: 'Gaming',
-    weeklyViews: 429000,
-    weeklyEarnings: 793.65,
-    totalViews: 2180000,
-    estimatedEarnings: 4033.0,
-    clipsCount: 22,
-    referredCount: 6,
-    referralRewardsUsd: 90,
-    avgCpm: 1.85,
-    rankDelta: 0,
-  },
-  {
-    id: 'b6',
-    name: 'Devon Cuts',
-    planTier: 'agency',
-    primaryPlatform: 'TikTok',
-    niche: 'Finance',
-    weeklyViews: 356000,
-    weeklyEarnings: 747.6,
-    totalViews: 1720000,
-    estimatedEarnings: 3612.0,
-    clipsCount: 18,
-    referredCount: 9,
-    referralRewardsUsd: 135,
-    avgCpm: 2.1,
-    rankDelta: 2,
-  },
-  {
-    id: 'b7',
-    name: 'Nadia Edits',
-    planTier: 'pro',
-    primaryPlatform: 'TikTok',
-    niche: 'UGC Apps',
-    weeklyViews: 284500,
-    weeklyEarnings: 597.45,
-    totalViews: 1290000,
-    estimatedEarnings: 2709.0,
-    clipsCount: 15,
-    referredCount: 4,
-    referralRewardsUsd: 60,
-    avgCpm: 2.1,
-    rankDelta: -2,
-  },
-  {
-    id: 'b8',
-    name: 'Liam Podcasts',
-    planTier: 'pro',
-    primaryPlatform: 'YouTube Shorts',
-    niche: 'Podcasts',
-    weeklyViews: 218000,
-    weeklyEarnings: 414.2,
-    totalViews: 1140000,
-    estimatedEarnings: 2166.0,
-    clipsCount: 14,
-    referredCount: 3,
-    referralRewardsUsd: 45,
-    avgCpm: 1.9,
-    rankDelta: 1,
-  },
-  {
-    id: 'b9',
-    name: 'Maya UGC',
-    planTier: 'free',
-    primaryPlatform: 'Instagram Reels',
-    niche: 'Comedy',
-    weeklyViews: 164000,
-    weeklyEarnings: 295.2,
-    totalViews: 845000,
-    estimatedEarnings: 1521.0,
-    clipsCount: 11,
-    referredCount: 2,
-    referralRewardsUsd: 30,
-    avgCpm: 1.8,
-    rankDelta: -1,
-  },
-  {
-    id: 'b10',
-    name: 'Kai Finance',
-    planTier: 'pro',
-    primaryPlatform: 'YouTube Shorts',
-    niche: 'Finance',
-    weeklyViews: 112400,
-    weeklyEarnings: 247.28,
-    totalViews: 690000,
-    estimatedEarnings: 1518.0,
-    clipsCount: 9,
-    referredCount: 7,
-    referralRewardsUsd: 105,
-    avgCpm: 2.2,
-    rankDelta: 0,
-  },
-];
-
 function isSyntheticTestHandle(name: string): boolean {
   return /^verify[\s_]*round/i.test(name.trim());
 }
@@ -266,19 +103,14 @@ function inferUserPrimaryPlatform(
 function deriveApprovalRate(
   entry: LeaderboardEntry,
   userApprovalRate: number | null
-): number {
-  if (entry.isCurrentUser && userApprovalRate !== null) {
+): number | null {
+  if (entry.isCurrentUser) {
     return userApprovalRate;
   }
-  let hash = 0;
-  const seed = `${entry.id}:${entry.name}`;
-  for (let i = 0; i < seed.length; i++) {
-    hash = (hash * 31 + seed.charCodeAt(i)) % 1000;
+  if (typeof entry.approvalRate === 'number' && Number.isFinite(entry.approvalRate)) {
+    return Number(entry.approvalRate.toFixed(1));
   }
-  const base = entry.planTier === 'agency' ? 98 : entry.planTier === 'pro' ? 96 : 93;
-  const bonus = Math.min(4, Math.floor((entry.clipsCount || 1) / 10));
-  const fractional = (hash % 18) / 10;
-  return Number(Math.min(99.8, base + bonus * 0.4 + fractional).toFixed(1));
+  return null;
 }
 
 function formatUsd(amount: number): string {
@@ -299,7 +131,7 @@ export function WorkspaceLeaderboardView({
   const [metricMode, setMetricMode] = useState<LeaderboardMetricMode>('payouts');
   const [windowMode, setWindowMode] = useState<WindowMode>('weekly');
   const [platformFilter, setPlatformFilter] = useState<PlatformFilter>('all');
-  const [rawEntries, setRawEntries] = useState<LeaderboardEntry[]>(FALLBACK_CLIPPERS);
+  const [rawEntries, setRawEntries] = useState<LeaderboardEntry[]>([]);
   const [seasonResetAt, setSeasonResetAt] = useState<string>(() =>
     getNextSundayResetIso()
   );
@@ -314,17 +146,19 @@ export function WorkspaceLeaderboardView({
     setLoading(true);
     try {
       const res = await api.getLeaderboard({ league: 'weekly', platform: 'all' });
-      if (Array.isArray(res?.leaderboard) && res.leaderboard.length > 0) {
+      if (Array.isArray(res?.leaderboard)) {
         const sanitized = res.leaderboard.filter(
           (item) => item.isCurrentUser || !isSyntheticTestHandle(item.name || '')
         );
-        setRawEntries(sanitized.length > 0 ? sanitized : FALLBACK_CLIPPERS);
+        setRawEntries(sanitized);
+      } else {
+        setRawEntries([]);
       }
       if (res?.seasonResetAt) {
         setSeasonResetAt(res.seasonResetAt);
       }
     } catch {
-      setRawEntries(FALLBACK_CLIPPERS);
+      setRawEntries([]);
     } finally {
       setLoading(false);
     }
@@ -366,7 +200,7 @@ export function WorkspaceLeaderboardView({
 
   const userApprovalRate = useMemo<number | null>(() => {
     const clips = tracker?.clips || [];
-    if (clips.length === 0) return 99.4;
+    if (clips.length === 0) return null;
     const eligible = clips.filter(
       (c) => String(c.status || '').toLowerCase() !== 'rejected'
     ).length;
@@ -374,7 +208,7 @@ export function WorkspaceLeaderboardView({
   }, [tracker?.clips]);
 
   const synchronizedEntries = useMemo<
-    Array<LeaderboardEntry & { approvalRate: number }>
+    Array<LeaderboardEntry & { approvalRate: number | null }>
   >(() => {
     const cleanBase = rawEntries.filter(
       (e) => e.isCurrentUser || !isSyntheticTestHandle(e.name || '')
@@ -480,7 +314,9 @@ export function WorkspaceLeaderboardView({
         return b.estimatedEarnings - a.estimatedEarnings;
       }
       if (metricMode === 'approval') {
-        if (b.approvalRate !== a.approvalRate) return b.approvalRate - a.approvalRate;
+        const ra = a.approvalRate ?? -1;
+        const rb = b.approvalRate ?? -1;
+        if (rb !== ra) return rb - ra;
         return b.clipsCount - a.clipsCount;
       }
       const ea = windowMode === 'all_time' ? a.estimatedEarnings : a.weeklyEarnings;
@@ -528,7 +364,7 @@ export function WorkspaceLeaderboardView({
 
   // Olympic desktop order: #2 left, #1 center, #3 right
   const podiumSlots: Array<{
-    entry: LeaderboardEntry & { approvalRate: number };
+    entry: LeaderboardEntry & { approvalRate: number | null };
     rank: 1 | 2 | 3;
     orderClass: string;
   }> = [];
@@ -732,9 +568,9 @@ export function WorkspaceLeaderboardView({
                 </>
               )}
             </div>
-            <div className="h-1.5 w-full rounded-full bg-zinc-800 overflow-hidden">
+            <div className="h-1.5 w-full rounded-full bg-zinc-800/90 overflow-hidden">
               <div
-                className="h-full rounded-full bg-emerald-400 transition-all duration-500"
+                className="h-full rounded-full bg-gradient-to-r from-emerald-500 via-emerald-400 to-cyan-300 shadow-[0_0_12px_rgba(16,185,129,0.5)] transition-all duration-500"
                 style={{ width: `${liveStanding.progressPercent}%` }}
               />
             </div>
@@ -742,7 +578,11 @@ export function WorkspaceLeaderboardView({
 
           <div className="flex items-center gap-2 text-xs text-zinc-400 shrink-0 font-mono-num">
             <ShieldCheck className="w-4 h-4 text-emerald-400" strokeWidth={1.75} />
-            <span>{(userApprovalRate ?? 99.4).toFixed(1)}% Compliance</span>
+            <span>
+              {userApprovalRate !== null
+                ? `${userApprovalRate.toFixed(1)}% Compliance`
+                : 'No clips audited yet'}
+            </span>
           </div>
         </div>
       )}
@@ -830,15 +670,21 @@ export function WorkspaceLeaderboardView({
                       </div>
 
                       <div className="flex flex-col items-center shrink-0">
-                        <RadialScoreRing
-                          score={Math.round(entry.approvalRate)}
-                          size={52}
-                          strokeWidth={4.5}
-                          suffix="%"
-                          valueClassName="text-[11px] font-semibold"
-                        />
+                        {entry.approvalRate !== null ? (
+                          <RadialScoreRing
+                            score={Math.round(entry.approvalRate)}
+                            size={52}
+                            strokeWidth={4.5}
+                            suffix="%"
+                            valueClassName="text-[11px] font-semibold"
+                          />
+                        ) : (
+                          <div className="w-[52px] h-[52px] rounded-full border-2 border-zinc-800 bg-[#09090B] flex items-center justify-center text-[11px] font-mono-num text-zinc-500">
+                            --
+                          </div>
+                        )}
                         <span className="text-[9px] font-mono-num uppercase tracking-wider text-zinc-500 mt-1">
-                          Shield
+                          {entry.approvalRate !== null ? 'Shield' : 'Unaudited'}
                         </span>
                       </div>
                     </div>
@@ -856,12 +702,18 @@ export function WorkspaceLeaderboardView({
                         {metricMode === 'views' ? (
                           <AnimatedNumber value={viewsVal} />
                         ) : metricMode === 'approval' ? (
-                          <AnimatedNumber
-                            value={entry.approvalRate}
-                            minimumFractionDigits={1}
-                            maximumFractionDigits={1}
-                            suffix="%"
-                          />
+                          entry.approvalRate !== null ? (
+                            <AnimatedNumber
+                              value={entry.approvalRate}
+                              minimumFractionDigits={1}
+                              maximumFractionDigits={1}
+                              suffix="%"
+                            />
+                          ) : (
+                            <span className="text-sm font-medium text-zinc-400">
+                              No clips audited yet
+                            </span>
+                          )
                         ) : (
                           <AnimatedNumber
                             value={earningsVal}
@@ -969,7 +821,9 @@ export function WorkspaceLeaderboardView({
                             {formatUsd(earningsVal)}
                           </td>
                           <td className="py-3 px-4 text-right font-mono-num tabular-nums text-zinc-200">
-                            {entry.approvalRate.toFixed(1)}%
+                            {entry.approvalRate !== null
+                              ? `${entry.approvalRate.toFixed(1)}%`
+                              : 'No clips audited yet'}
                           </td>
                         </tr>
                       );
