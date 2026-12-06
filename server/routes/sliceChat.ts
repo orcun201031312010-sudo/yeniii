@@ -1,5 +1,11 @@
 import { Router } from 'express';
-import type { PublicUser, SliceChatRequest, SliceChatResponse } from '../../shared/types';
+import type {
+  PublicUser,
+  SliceChatRequest,
+  SliceChatResponse,
+  SliceMediaAttachment,
+  SliceReasoningMode,
+} from '../../shared/types';
 import {
   CREDIT_ACTION_COSTS,
   PRO_SLICE_FREE_DAILY_MESSAGES,
@@ -18,6 +24,9 @@ export const sliceRouter = Router();
 
 const FREE_SLICE_DAILY_LIMIT = 8;
 const UNREGISTERED_DEMO_LIMIT = 2;
+const MAX_ATTACHMENTS = 3;
+const MAX_ATTACHMENT_BYTES = 18 * 1024 * 1024;
+const ALLOWED_MIME_PREFIXES = ['image/', 'video/mp4', 'video/quicktime', 'video/webm', 'application/pdf'];
 
 // In-memory demo usage tracking for unauthenticated Landing Page queries
 const demoVisitorUsage = new Map<string, { date: string; count: number }>();
@@ -26,14 +35,84 @@ function getUtcToday(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
+function isAllowedAttachmentMime(mime: string): boolean {
+  const clean = mime.trim().toLowerCase();
+  return ALLOWED_MIME_PREFIXES.some((prefix) =>
+    prefix.endsWith('/') ? clean.startsWith(prefix) : clean === prefix
+  );
+}
+
+function normalizeAttachments(raw: unknown): {
+  attachments: SliceMediaAttachment[];
+  error?: string;
+} {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return { attachments: [] };
+  }
+  const normalized: SliceMediaAttachment[] = [];
+  for (const item of raw.slice(0, MAX_ATTACHMENTS)) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Partial<SliceMediaAttachment>;
+    const mimeType = String(obj.mimeType || '').trim().toLowerCase();
+    const dataBase64 = String(obj.dataBase64 || '').trim();
+    const name = String(obj.name || 'attachment').trim().slice(0, 140) || 'attachment';
+    if (!mimeType || !dataBase64) continue;
+    if (!isAllowedAttachmentMime(mimeType)) {
+      return {
+        attachments: [],
+        error: `Unsupported file type "${mimeType}". Attach an image, PDF, MP4, MOV, or WebM file.`,
+      };
+    }
+    const approxBytes =
+      typeof obj.sizeBytes === 'number' && Number.isFinite(obj.sizeBytes)
+        ? obj.sizeBytes
+        : Math.ceil((dataBase64.length * 3) / 4);
+    if (approxBytes > MAX_ATTACHMENT_BYTES) {
+      return {
+        attachments: [],
+        error: `Attachment "${name}" exceeds the 18 MB limit. Trim draft clips or compress screenshots first.`,
+      };
+    }
+    const kind: SliceMediaAttachment['kind'] = mimeType.startsWith('video/')
+      ? 'video'
+      : mimeType === 'application/pdf'
+      ? 'pdf'
+      : 'image';
+    normalized.push({
+      id: typeof obj.id === 'string' ? obj.id : undefined,
+      name,
+      mimeType,
+      dataBase64,
+      kind,
+      sizeBytes: approxBytes,
+    });
+  }
+  return { attachments: normalized };
+}
+
 sliceRouter.post('/chat', optionalAuth, sliceChatRateLimiter, async (req: AuthedRequest, res) => {
   const body = req.body as Partial<SliceChatRequest>;
-  const message = (body?.message || '').trim();
+  const rawMessage = (body?.message || '').trim();
+  const { attachments, error: attachmentError } = normalizeAttachments(body?.attachments);
+
+  if (attachmentError) {
+    res.status(400).json({ ok: false, error: attachmentError });
+    return;
+  }
+
+  const message =
+    rawMessage ||
+    (attachments.length > 0
+      ? 'Audit the attached media against the active campaign rules.'
+      : '');
 
   if (!message) {
     res.status(400).json({ ok: false, error: 'Message cannot be empty.' });
     return;
   }
+
+  const mode: SliceReasoningMode =
+    body?.mode === 'high_thinking' || body?.mode === 'strict_judge' ? body.mode : 'fast';
 
   const today = getUtcToday();
   const db = getDbSnapshot();
@@ -63,6 +142,7 @@ sliceRouter.post('/chat', optionalAuth, sliceChatRateLimiter, async (req: Authed
           reply:
             'Daily SLICE coaching quota reached (8/8 messages for Starter plan). Upgrade to Clipfy Pro for 5 daily free Pro messages plus credit-powered unlimited coaching.',
           mood: 'alert',
+          modeUsed: mode,
           remainingDailyMessages: 0,
           dailyLimit: FREE_SLICE_DAILY_LIMIT,
           suggestedAction: {
@@ -159,6 +239,7 @@ sliceRouter.post('/chat', optionalAuth, sliceChatRateLimiter, async (req: Authed
         reply:
           'Interactive demo limit reached (2/2 preview queries). Start Free Calibration to unlock full SLICE co-pilot coaching and live brief audits.',
         mood: 'alert',
+        modeUsed: mode,
         remainingDailyMessages: 0,
         dailyLimit: UNREGISTERED_DEMO_LIMIT,
         suggestedAction: {
@@ -176,6 +257,8 @@ sliceRouter.post('/chat', optionalAuth, sliceChatRateLimiter, async (req: Authed
   try {
     const result = await generateSliceChatReply({
       message,
+      mode,
+      attachments,
       history: body.history,
       studioContext: body.studioContext,
       isPro,
@@ -185,7 +268,9 @@ sliceRouter.post('/chat', optionalAuth, sliceChatRateLimiter, async (req: Authed
       ok: true,
       reply: result.reply,
       mood: result.mood,
+      modeUsed: result.modeUsed,
       suggestedAction: result.suggestedAction,
+      uiAction: result.uiAction,
       remainingDailyMessages: remainingDaily,
       dailyLimit,
       creditsCharged,

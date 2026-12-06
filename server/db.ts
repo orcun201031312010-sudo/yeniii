@@ -91,6 +91,7 @@ export interface ClipfyDatabase {
     acceptedAll: number;
     essentialOnly: number;
   };
+  browserDailyScans?: Record<string, Record<string, number>>;
   credits?: Record<string, CreditWallet>;
   adminAuditLogs?: AdminAuditLogEntry[];
 }
@@ -1491,7 +1492,7 @@ export const CREDIT_ACTION_COSTS = {
 } as const;
 
 export const CREDIT_ACTION_SCHEDULE: CreditActionScheduleItem[] = [
-  { action: 'cached_brief', cost: 0, label: 'Cached Brief Audit (<6h)' },
+  { action: 'cached_brief', cost: 0, label: 'Cached Brief Audit (<4h)' },
   { action: 'live_analyze', cost: 5, label: 'Live Campaign Scrape & Top 5 Audit' },
   { action: 'hook_studio', cost: 3, label: 'AI Hook Studio & .SRT Export' },
   { action: 'rejection_shield', cost: 1, label: 'Rejection Shield Compliance Audit' },
@@ -1504,6 +1505,96 @@ export const CREDIT_ACTION_SCHEDULE: CreditActionScheduleItem[] = [
 ];
 
 export const PRO_SLICE_FREE_DAILY_MESSAGES = 5;
+export const FREE_DAILY_FRESH_SCANS = 2;
+
+export function sanitizeBrowserQuotaId(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw.trim().replace(/[^a-zA-Z0-9_-]/g, '');
+  if (cleaned.length < 6 || cleaned.length > 64) return null;
+  return cleaned;
+}
+
+export function resolveDailyScanQuota(
+  db: ClipfyDatabase,
+  user: User,
+  browserId?: string | null,
+  nowMs = Date.now()
+): {
+  proStudioActive: boolean;
+  dailyScansUsed: number;
+  dailyScansLimit: number | null;
+  dailyScansRemaining: number | null;
+  exceeded: boolean;
+} {
+  const resolvedPlan = resolveEffectivePlanTier(db, user, nowMs);
+  const proStudioActive =
+    resolvedPlan.planTier !== 'free' || Boolean(user.proStudioEnabled);
+  const today = new Date(nowMs).toISOString().slice(0, 10);
+  const userUsed =
+    user.dailyScanUsageDate === today &&
+    typeof user.dailyScanUsageCount === 'number' &&
+    Number.isFinite(user.dailyScanUsageCount)
+      ? Math.max(0, Math.round(user.dailyScanUsageCount))
+      : 0;
+  const cleanBrowser = sanitizeBrowserQuotaId(browserId);
+  const browserUsed =
+    cleanBrowser &&
+    db.browserDailyScans?.[today]?.[cleanBrowser] &&
+    Number.isFinite(db.browserDailyScans[today][cleanBrowser])
+      ? Math.max(0, Math.round(db.browserDailyScans[today][cleanBrowser]))
+      : 0;
+  const dailyScansUsed = Math.max(userUsed, browserUsed);
+  const dailyScansLimit = proStudioActive ? null : FREE_DAILY_FRESH_SCANS;
+  const dailyScansRemaining =
+    dailyScansLimit === null ? null : Math.max(0, dailyScansLimit - dailyScansUsed);
+  const exceeded = dailyScansLimit !== null && dailyScansUsed >= dailyScansLimit;
+  return {
+    proStudioActive,
+    dailyScansUsed,
+    dailyScansLimit,
+    dailyScansRemaining,
+    exceeded,
+  };
+}
+
+export function recordFreshCampaignScanUsage(
+  db: ClipfyDatabase,
+  user: User,
+  browserId?: string | null,
+  nowMs = Date.now()
+): void {
+  const today = new Date(nowMs).toISOString().slice(0, 10);
+  const prevUserCount =
+    user.dailyScanUsageDate === today &&
+    typeof user.dailyScanUsageCount === 'number' &&
+    Number.isFinite(user.dailyScanUsageCount)
+      ? Math.max(0, Math.round(user.dailyScanUsageCount))
+      : 0;
+  const cleanBrowser = sanitizeBrowserQuotaId(browserId);
+  const prevBrowserCount =
+    cleanBrowser && db.browserDailyScans?.[today]?.[cleanBrowser]
+      ? Math.max(0, Math.round(db.browserDailyScans[today][cleanBrowser]))
+      : 0;
+  const nextCount = Math.max(prevUserCount, prevBrowserCount) + 1;
+  user.dailyScanUsageDate = today;
+  user.dailyScanUsageCount = nextCount;
+
+  if (cleanBrowser) {
+    if (!db.browserDailyScans || typeof db.browserDailyScans !== 'object') {
+      db.browserDailyScans = {};
+    }
+    // Prune older date buckets to keep JSON DB compact
+    for (const dateKey of Object.keys(db.browserDailyScans)) {
+      if (dateKey !== today) {
+        delete db.browserDailyScans[dateKey];
+      }
+    }
+    if (!db.browserDailyScans[today]) {
+      db.browserDailyScans[today] = {};
+    }
+    db.browserDailyScans[today][cleanBrowser] = nextCount;
+  }
+}
 
 export function getMonthlyAllocationForTier(tier: PlanTier | undefined): number {
   if (tier === 'agency') return PLAN_MONTHLY_ALLOCATIONS.agency;
@@ -1828,6 +1919,22 @@ export function toPublicUser(user: User, db?: ClipfyDatabase): PublicUser {
       typeof rest.stallScanUsageCount === 'number' && Number.isFinite(rest.stallScanUsageCount)
         ? Math.max(0, Math.round(rest.stallScanUsageCount))
         : 0,
+    dailyScanUsageDate:
+      typeof rest.dailyScanUsageDate === 'string' ? rest.dailyScanUsageDate : undefined,
+    dailyScanUsageCount:
+      typeof rest.dailyScanUsageCount === 'number' && Number.isFinite(rest.dailyScanUsageCount)
+        ? Math.max(0, Math.round(rest.dailyScanUsageCount))
+        : 0,
+    proStudioEnabled: Boolean(rest.proStudioEnabled),
+    ...(() => {
+      const scanQuota = resolveDailyScanQuota(resolvedDb, user);
+      return {
+        proStudioActive: scanQuota.proStudioActive,
+        dailyScansUsed: scanQuota.dailyScansUsed,
+        dailyScansLimit: scanQuota.dailyScansLimit,
+        dailyScansRemaining: scanQuota.dailyScansRemaining,
+      };
+    })(),
     sliceChatUsageDate:
       typeof rest.sliceChatUsageDate === 'string' ? rest.sliceChatUsageDate : undefined,
     sliceChatUsageCount:

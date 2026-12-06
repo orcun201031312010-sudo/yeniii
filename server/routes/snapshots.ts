@@ -68,8 +68,13 @@ export function buildSharedCampaignSnapshot(params: {
       typeof campaign.cpmRate === 'number' && Number.isFinite(campaign.cpmRate)
         ? Number(campaign.cpmRate.toFixed(2))
         : 0,
+    ...(campaign.platformCpms ? { platformCpms: campaign.platformCpms } : {}),
     rulesCount: computeCampaignRulesCount(campaign),
     rules: campaign.rules,
+    ...(campaign.brandLogoUrl ? { brandLogoUrl: campaign.brandLogoUrl } : {}),
+    ...(Array.isArray(campaign.materials) && campaign.materials.length > 0
+      ? { materials: campaign.materials.slice(0, 30) }
+      : {}),
     topVideos,
     ...(typeof campaign.budgetRemaining === 'number' && Number.isFinite(campaign.budgetRemaining)
       ? { budgetRemaining: campaign.budgetRemaining }

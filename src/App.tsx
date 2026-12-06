@@ -27,6 +27,7 @@ import type {
   GlobalAnnouncement,
   PublicMaintenanceStatus,
   PublicUser,
+  SliceExtractedRulesPayload,
   SystemConfig,
   UserNotification,
   WinnerXRayResult,
@@ -76,7 +77,7 @@ import { ToastProvider, useToast } from './components/ui/ToastStack';
 import { AnimatedNumber, TiltSpotlightCard } from './components/MotionPrimitives';
 import { PublicBriefView } from './components/PublicBriefView';
 import { PoolDrainToast } from './components/PoolDrainToast';
-import { SliceCopilotDock } from './components/SliceCopilotDock';
+import { SliceEdgeCompanion } from './components/SliceEdgeCompanion';
 import { playPoolAlert, playShieldLock, playSliceTick } from './utils/soundFx';
 import { trackEvent } from './utils/telemetry';
 
@@ -113,6 +114,10 @@ function ClipfyWorkspace() {
   );
   const [studioSeedAngle, setStudioSeedAngle] = useState<string | null>(null);
   const [studioAutoGenerateSeq, setStudioAutoGenerateSeq] = useState(0);
+  const [complianceKitCaptionOverrides, setComplianceKitCaptionOverrides] =
+    useState<Record<string, string>>({});
+  const [highlightStudioAnchor, setHighlightStudioAnchor] = useState(false);
+  const studioHighlightTimerRef = useRef<number | null>(null);
 
   // Winner X-Ray drawer state
   const [xrayOpen, setXrayOpen] = useState(false);
@@ -856,6 +861,189 @@ function ClipfyWorkspace() {
     });
   }, []);
 
+  const handleOpenStudioWorkspace = useCallback(() => {
+    if (!user?.id) {
+      setAuthModalMode('register');
+      setAuthModalOpen(true);
+      return;
+    }
+    setViewingLanding(false);
+    setActiveTab('brief');
+    if (studioHighlightTimerRef.current) {
+      window.clearTimeout(studioHighlightTimerRef.current);
+    }
+    setHighlightStudioAnchor(true);
+    studioHighlightTimerRef.current = window.setTimeout(() => {
+      setHighlightStudioAnchor(false);
+    }, 2200);
+
+    window.setTimeout(() => {
+      const target =
+        document.getElementById('ready-to-post-compliance-kit') ||
+        document.getElementById('instant-studio-actions') ||
+        document.getElementById('campaign-url-input-bar');
+      if (target) {
+        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        target.focus?.({ preventScroll: true });
+      }
+    }, 100);
+  }, [user?.id]);
+
+  const handleApplyCaptionFromSlice = useCallback(
+    (caption: string) => {
+      const clean = (caption || '').trim();
+      if (!clean) return;
+      if (!activeCampaign?.id) {
+        pushToast({
+          kind: 'info',
+          title: 'Load a Campaign Brief First',
+          detail: 'Analyze or select a campaign before applying a Compliance Kit caption.',
+        });
+        return;
+      }
+      setComplianceKitCaptionOverrides((prev) => ({
+        ...prev,
+        [activeCampaign.id]: clean,
+      }));
+      handleOpenStudioWorkspace();
+      pushToast({
+        kind: 'success',
+        title: 'Applied to Compliance Kit',
+        detail: `Updated Ready-to-Post Compliance Kit for ${activeCampaign.title}.`,
+      });
+    },
+    [activeCampaign?.id, activeCampaign?.title, handleOpenStudioWorkspace, pushToast]
+  );
+
+  const handleOpenSourceFolderFromSlice = useCallback(() => {
+    if (!user?.id) {
+      setAuthModalMode('register');
+      setAuthModalOpen(true);
+      return;
+    }
+    setViewingLanding(false);
+    setActiveTab('brief');
+    window.setTimeout(() => {
+      const target =
+        document.getElementById('source-footage-assets') ||
+        document.getElementById('campaign-url-input-bar');
+      if (target) {
+        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        target.focus?.({ preventScroll: true });
+      }
+    }, 100);
+  }, [user?.id]);
+
+  const handleSyncExtractedRulesFromSlice = useCallback(
+    (extracted: SliceExtractedRulesPayload) => {
+      if (!activeCampaign?.id) {
+        pushToast({
+          kind: 'info',
+          title: 'Select a Campaign Brief First',
+          detail: 'Open or analyze a campaign brief so SLICE can sync these new rules into it.',
+        });
+        return;
+      }
+
+      const dedupeRuleEntries = (
+        existing: Campaign['rules']['contentRules'],
+        incoming?: string[]
+      ) => {
+        const seen = new Set(existing.map((item) => item.text.trim().toLowerCase()));
+        const additions = (incoming || [])
+          .map((t) => t.trim())
+          .filter((t) => t && !seen.has(t.toLowerCase()))
+          .map((text) => {
+            seen.add(text.toLowerCase());
+            return { text, source: 'SLICE Rule Sync' };
+          });
+        return [...existing, ...additions];
+      };
+
+      const mergeStrings = (
+        existing: string[],
+        incoming: string[] | undefined,
+        prefix?: '#' | '@'
+      ) => {
+        const seen = new Set(existing.map((s) => s.trim().toLowerCase()));
+        const out = [...existing];
+        for (const raw of incoming || []) {
+          let clean = raw.trim();
+          if (!clean) continue;
+          if (prefix && !clean.startsWith(prefix)) {
+            clean = `${prefix}${clean.replace(/^[@#]+/, '')}`;
+          }
+          if (!seen.has(clean.toLowerCase())) {
+            seen.add(clean.toLowerCase());
+            out.push(clean);
+          }
+        }
+        return out;
+      };
+
+      setCampaigns((prev) =>
+        prev.map((c) => {
+          if (c.id !== activeCampaign.id) return c;
+          const nextBioUrls = [...(c.rules.requiredBioUrls || [])];
+          const seenUrls = new Set(nextBioUrls.map((u) => u.url.toLowerCase()));
+          for (const rawUrl of extracted.requiredBioUrls || []) {
+            const cleanUrl = rawUrl.trim();
+            if (cleanUrl && !seenUrls.has(cleanUrl.toLowerCase())) {
+              seenUrls.add(cleanUrl.toLowerCase());
+              nextBioUrls.push({ url: cleanUrl, source: 'SLICE Rule Sync' });
+            }
+          }
+
+          return {
+            ...c,
+            rules: {
+              ...c.rules,
+              contentRules: dedupeRuleEntries(
+                c.rules.contentRules || [],
+                extracted.contentRules
+              ),
+              prohibitedContent: dedupeRuleEntries(
+                c.rules.prohibitedContent || [],
+                extracted.prohibitedContent
+              ),
+              requiredPhrases: dedupeRuleEntries(
+                c.rules.requiredPhrases || [],
+                extracted.requiredPhrases
+              ),
+              mandatoryHashtags: mergeStrings(
+                c.rules.mandatoryHashtags || [],
+                extracted.mandatoryHashtags,
+                '#'
+              ),
+              requiredHandles: mergeStrings(
+                c.rules.requiredHandles || [],
+                extracted.requiredHandles,
+                '@'
+              ),
+              requiredBioUrls: nextBioUrls,
+              pinnedCommentRule:
+                extracted.pinnedCommentRule?.trim() || c.rules.pinnedCommentRule,
+              bioRule: extracted.bioTextRule?.trim()
+                ? {
+                    ...(c.rules.bioRule || {}),
+                    requiredBioText: extracted.bioTextRule.trim(),
+                  }
+                : c.rules.bioRule,
+            },
+          };
+        })
+      );
+
+      handleOpenStudioWorkspace();
+      pushToast({
+        kind: 'success',
+        title: 'Rules Synced to Brief',
+        detail: `Appended extracted rules to ${activeCampaign.title}.`,
+      });
+    },
+    [activeCampaign?.id, activeCampaign?.title, handleOpenStudioWorkspace, pushToast]
+  );
+
   function handleToggleSidebarCollapsed() {
     setSidebarCollapsed((prev) => {
       const next = !prev;
@@ -1055,59 +1243,98 @@ function ClipfyWorkspace() {
     );
   }
 
-  if (!user?.id || viewingLanding) {
-    return (
-      <>
-        <OfflineIndicator />
-        <LandingPage
-          user={user}
-          initialHeroUrl={pendingHeroUrl || campaignUrl}
-          maintenanceStatus={maintenanceStatus}
-          onOpenAdminConsole={() => {
-            if (user?.is_admin || user?.isModerator) {
-              setViewingLanding(false);
-              setAdminModalOpen(true);
-            }
-          }}
-          onOpenAuth={(mode, pendingUrl) => {
-            if (pendingUrl) {
-              setPendingHeroUrl(pendingUrl);
-              setCampaignUrl(pendingUrl);
-            }
-            setAuthModalMode(mode);
-            setAuthModalOpen(true);
-          }}
-          onAnalyzeFromHero={(url) => {
-            setViewingLanding(false);
-            setCampaignUrl(url);
-            void analyzeCampaignUrl(url);
-          }}
-          onEnterWorkspace={() => setViewingLanding(false)}
-          onSignOut={() => void handleSignOut()}
-          onUserProUpgraded={(u) => {
-            if (u?.id) setUser(u);
-          }}
-        />
+  const isLandingScreen = !user?.id || viewingLanding;
+  const globalSliceCompanion = (
+    <SliceEdgeCompanion
+      user={user}
+      activeTab={activeTab}
+      isLandingView={isLandingScreen}
+      activeCampaign={activeCampaign}
+      trackerPayload={trackerPayload}
+      isAnalyzing={analyzing || refreshing || analyzingRaw}
+      onNavigateTab={(tabId) => {
+        if (!user?.id) {
+          setAuthModalMode('register');
+          setAuthModalOpen(true);
+          return;
+        }
+        setViewingLanding(false);
+        setActiveTab(tabId);
+      }}
+      onOpenStudio={handleOpenStudioWorkspace}
+      onApplyCaption={handleApplyCaptionFromSlice}
+      onOpenSourceFolder={handleOpenSourceFolderFromSlice}
+      onSyncExtractedRules={handleSyncExtractedRulesFromSlice}
+      onOpenPricing={() => {
+        if (user?.id) {
+          setViewingLanding(false);
+          setPricingModalOpen(true);
+        } else {
+          setAuthModalMode('register');
+          setAuthModalOpen(true);
+        }
+      }}
+      onOpenAuth={(mode) => {
+        setAuthModalMode(mode);
+        setAuthModalOpen(true);
+      }}
+    />
+  );
 
-        {authModalOpen && !user?.id && (
-          <SliceOnboardingModal
-            initialMode={authModalMode}
-            pendingCampaignUrl={pendingHeroUrl}
-            onClose={() => setAuthModalOpen(false)}
-            onAuthenticated={(u) => {
-              if (u?.id) {
-                setAuthError(null);
-                setAuthModalOpen(false);
+  const renderMainView = () => {
+    if (!user?.id || viewingLanding) {
+      return (
+        <>
+          <OfflineIndicator />
+          <LandingPage
+            user={user}
+            initialHeroUrl={pendingHeroUrl || campaignUrl}
+            maintenanceStatus={maintenanceStatus}
+            onOpenAdminConsole={() => {
+              if (user?.is_admin || user?.isModerator) {
                 setViewingLanding(false);
-                setUser(u);
+                setAdminModalOpen(true);
               }
             }}
+            onOpenAuth={(mode, pendingUrl) => {
+              if (pendingUrl) {
+                setPendingHeroUrl(pendingUrl);
+                setCampaignUrl(pendingUrl);
+              }
+              setAuthModalMode(mode);
+              setAuthModalOpen(true);
+            }}
+            onAnalyzeFromHero={(url) => {
+              setViewingLanding(false);
+              setCampaignUrl(url);
+              void analyzeCampaignUrl(url);
+            }}
+            onEnterWorkspace={() => setViewingLanding(false)}
+            onSignOut={() => void handleSignOut()}
+            onUserProUpgraded={(u) => {
+              if (u?.id) setUser(u);
+            }}
           />
-        )}
-        <CookieConsent />
-      </>
-    );
-  }
+
+          {authModalOpen && !user?.id && (
+            <SliceOnboardingModal
+              initialMode={authModalMode}
+              pendingCampaignUrl={pendingHeroUrl}
+              onClose={() => setAuthModalOpen(false)}
+              onAuthenticated={(u) => {
+                if (u?.id) {
+                  setAuthError(null);
+                  setAuthModalOpen(false);
+                  setViewingLanding(false);
+                  setUser(u);
+                }
+              }}
+            />
+          )}
+          <CookieConsent />
+        </>
+      );
+    }
 
   const isCookieGateError = Boolean(
     workspaceError &&
@@ -1489,7 +1716,12 @@ function ClipfyWorkspace() {
 
         {/* Command-Style Campaign URL Bar */}
         {!isFullCanvasSecondaryTab && (
-        <section aria-label="Campaign URL Input" className="space-y-2.5">
+        <section
+          id="campaign-url-input-bar"
+          tabIndex={-1}
+          aria-label="Campaign URL Input"
+          className="space-y-2.5 outline-none"
+        >
           <form
             onSubmit={handleAnalyzeSubmit}
             className="flex flex-col sm:flex-row gap-2 bg-[#111113] border border-zinc-800 focus-within:border-zinc-600 rounded-xl p-1.5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)] transition-colors"
@@ -1961,6 +2193,17 @@ function ClipfyWorkspace() {
                       watchingBusy={watchingBusy}
                       isPro={isPro}
                       onOpenUpgrade={() => setPricingModalOpen(true)}
+                      customCaptionOverride={
+                        complianceKitCaptionOverrides[activeCampaign.id] || ''
+                      }
+                      onClearCustomCaptionOverride={() => {
+                        setComplianceKitCaptionOverrides((prev) => {
+                          const next = { ...prev };
+                          delete next[activeCampaign.id];
+                          return next;
+                        });
+                      }}
+                      highlightStudioAnchor={highlightStudioAnchor}
                     />
                     <Top5VideosPanel
                       campaign={activeCampaign}
@@ -2310,20 +2553,15 @@ function ClipfyWorkspace() {
         }}
         onDismiss={handleDismissPoolDrain}
       />
-
-      <SliceCopilotDock
-        user={user}
-        activeTab={activeTab}
-        activeCampaign={activeCampaign}
-        trackerPayload={trackerPayload}
-        onNavigateTab={(tabId) => {
-          setActiveTab(tabId);
-        }}
-        onRunAuditQuick={() => setActiveTab('shield')}
-        onGenerateHooksQuick={handleInstantGenerateViralHooks}
-        onOpenPricing={() => setPricingModalOpen(true)}
-      />
     </div>
+  );
+  };
+
+  return (
+    <>
+      {renderMainView()}
+      {globalSliceCompanion}
+    </>
   );
 }
 

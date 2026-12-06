@@ -19,6 +19,7 @@ import {
   hasStripWorthyTitleSuffix,
   inferRecurringHashtagsFromClips,
   isBlacklistedHashtag,
+  isDomainLikeHandle,
   isGenericBroadHashtag,
   isOfficialBrandCreatorHandle,
   isBioTextRuleLine,
@@ -103,7 +104,7 @@ publicRouter.get('/reviews', (_req, res) => {
 
 publicRouter.get('/snapshots/:token', getPublicSnapshotHandler);
 
-const CACHE_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
+const CACHE_TTL_MS = 4 * 60 * 60 * 1000; // 4 hours
 export const REFRESH_COOLDOWN_MS = 60 * 1000; // 60 seconds
 const lastResearchAtByUser = new Map<string, number>();
 
@@ -722,8 +723,9 @@ function applyBotUpdatesAndOverrides(params: {
   db: ClipfyDatabase;
   campaignRecord: Campaign;
   scraped: Awaited<ReturnType<typeof fetchAndParseCampaign>>;
+  discoveryGeminiCallCount?: number;
 }) {
-  const { db, campaignRecord, scraped } = params;
+  const { db, campaignRecord, scraped, discoveryGeminiCallCount } = params;
 
   // Apply bot status updates back to botPool
   if (Array.isArray(db.systemConfig.botPool) && scraped.botStatusUpdates.length > 0) {
@@ -781,7 +783,8 @@ function applyBotUpdatesAndOverrides(params: {
   if (!db.systemConfig.telemetry) {
     db.systemConfig.telemetry = { geminiCalls: 0, crayoJobs: 0, cacheHits: 0 };
   }
-  db.systemConfig.telemetry.geminiCalls += scraped.geminiCallCount || 0;
+  db.systemConfig.telemetry.geminiCalls +=
+    (scraped.geminiCallCount || 0) + (discoveryGeminiCallCount || 0);
 }
 
 export async function executeCampaignPipeline(params: {
@@ -869,6 +872,7 @@ export async function executeCampaignPipeline(params: {
     impliedTopClipViews: scraped.economics.impliedTopClipViews,
     searchStrategy: scraped.searchStrategy,
     embeddedTopVideoUrls: scraped.embeddedTopVideoUrls,
+    harvestedCreatorHandles: scraped.harvestedCreatorHandles,
     rules: finalRules,
     allowedPlatforms,
     startDate: scraped.startDate,
@@ -964,7 +968,12 @@ export async function executeCampaignPipeline(params: {
   };
 
   await mutateDb((db) => {
-    applyBotUpdatesAndOverrides({ db, campaignRecord, scraped });
+    applyBotUpdatesAndOverrides({
+      db,
+      campaignRecord,
+      scraped,
+      discoveryGeminiCallCount: discovery.geminiCallCount,
+    });
 
     if (!db.topVideosBySlug) db.topVideosBySlug = {};
     db.topVideosBySlug[campaignSlug] = isolatedVideos.map((v) => ({ ...v }));
@@ -1102,6 +1111,8 @@ function isCacheCandidateValid(c: Campaign, nowMs: number): boolean {
   }
   if (
     clipsToCheck.some((v) => {
+      const cap = `${v.caption || ''} ${v.title || ''}`;
+      if (cap.includes('Manual reference clip from http')) return true;
       const views = Number(v.views || 0);
       if (!Number.isFinite(views) || views <= 0) return true;
       if (
@@ -1142,6 +1153,26 @@ function isCacheCandidateValid(c: Campaign, nowMs: number): boolean {
     (!Array.isArray(c.entitySearchTerms) || c.entitySearchTerms.length === 0)
   ) {
     return false;
+  }
+  if (c.searchStrategy) {
+    if (
+      (c.searchStrategy.validHandles || []).some((h) => isDomainLikeHandle(h)) ||
+      (c.searchStrategy.complianceKitMentions || []).some((h) => isDomainLikeHandle(h))
+    ) {
+      return false;
+    }
+    if (
+      (c.searchStrategy.cleanSearchQueries || []).some(
+        (q) => q.includes('#') || q.trim().split(/\s+/).length > 3
+      )
+    ) {
+      return false;
+    }
+    const kitTags = c.searchStrategy.complianceKitHashtags || [];
+    const seenLower = new Set(kitTags.map((t) => t.toLowerCase()));
+    if (seenLower.size !== kitTags.length) {
+      return false;
+    }
   }
   const ts = Date.parse(c.cachedAt || '');
   return Number.isFinite(ts) && nowMs - ts < CACHE_TTL_MS;
@@ -1272,9 +1303,9 @@ export async function serveCachedCampaignToUser(params: {
       viewsToBeatTop5: top5Result.kpis.viewsToBeat5th,
       servedFromCache: true,
       diagnostics: [
-        `Served from <6h global campaign cache (0 Gemini/Apify credits spent)`,
+        `Served from <4h global campaign cache (0 Gemini/Apify credits spent)`,
         ...(freshCached.diagnostics || []).filter(
-          (d) => !d.startsWith('Served from <6h global campaign cache')
+          (d) => !d.startsWith('Served from <4h global campaign cache') && !d.startsWith('Served from <6h global campaign cache')
         ),
       ],
       updatedAt: nowIso,
@@ -1304,7 +1335,7 @@ export async function serveCachedCampaignToUser(params: {
       userId,
       type: 'video_scan',
       title: `Loaded Cached Campaign Brief (${cloned.title})`,
-      detail: 'Served from <6h global cache (0 external API credits spent).',
+      detail: 'Served from <4h global cache (0 external API credits spent).',
       creditsDelta: 0,
     });
 

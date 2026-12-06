@@ -328,6 +328,9 @@ export interface User {
   xrayUsageCount?: number;
   stallScanUsageDate?: string;
   stallScanUsageCount?: number;
+  dailyScanUsageDate?: string;
+  dailyScanUsageCount?: number;
+  proStudioEnabled?: boolean;
   monthlyGoalUsd?: number;
   clipperDna?: ClipperDNA;
   onboardingProfile?: SliceOnboardingProfile;
@@ -378,6 +381,10 @@ export type PublicUser = Omit<
   remixedCount?: number;
   savedClipsCount?: number;
   creditWallet?: CreditWallet;
+  dailyScansUsed?: number;
+  dailyScansLimit?: number | null;
+  dailyScansRemaining?: number | null;
+  proStudioActive?: boolean;
 };
 
 export interface SystemTelemetry {
@@ -525,6 +532,12 @@ export interface CampaignKPIs {
 }
 
 export interface CampaignSearchStrategy {
+  cleanSearchQueries?: string[];
+  cleanHashtags?: string[];
+  validHandles?: string[];
+  topicFingerprint?: string;
+  complianceKitMentions?: string[];
+  complianceKitHashtags?: string[];
   primaryHashtags: string[];
   fallbackKeywords: string[];
   excludedNoiseTerms: string[];
@@ -588,6 +601,7 @@ export interface Campaign {
   strictMatchTerms?: string[];
   searchStrategy?: CampaignSearchStrategy;
   embeddedTopVideoUrls?: string[];
+  brandLogoUrl?: string;
   platformDiagnostics?: {
     tiktok?: string;
     youtube?: string;
@@ -638,9 +652,12 @@ export interface SharedCampaignSnapshot {
   summary?: string;
   url: string;
   cpmRate: number;
+  platformCpms?: Campaign['platformCpms'];
   rulesCount: number;
   rules: CampaignRules;
   allowedPlatforms?: AllowedPlatform[];
+  brandLogoUrl?: string;
+  materials?: ProvidedMaterial[];
   topVideos: CandidateVideo[];
   budgetRemaining?: number;
   budgetRemainingPercent?: number;
@@ -1098,6 +1115,44 @@ export interface PublicReviewsResponse {
 
 export type SliceMascotMood = 'idle' | 'thinking' | 'verified' | 'alert' | 'celebrating' | 'scanning';
 
+export type SliceReasoningMode = 'fast' | 'high_thinking' | 'strict_judge';
+
+export interface SliceMediaAttachment {
+  id?: string;
+  name: string;
+  mimeType: string;
+  dataBase64: string;
+  kind: 'image' | 'pdf' | 'video';
+  sizeBytes: number;
+}
+
+export interface SliceExtractedRulesPayload {
+  contentRules?: string[];
+  prohibitedContent?: string[];
+  mandatoryHashtags?: string[];
+  requiredHandles?: string[];
+  requiredBioUrls?: string[];
+  requiredPhrases?: string[];
+  pinnedCommentRule?: string;
+  bioTextRule?: string;
+}
+
+export type SliceUiActionType =
+  | 'APPLY_CAPTION'
+  | 'NAVIGATE_VIEW'
+  | 'SYNC_EXTRACTED_RULES';
+
+export interface SliceUiAction {
+  type: SliceUiActionType;
+  label: string;
+  caption?: string;
+  platform?: 'TikTok' | 'YouTube Shorts' | 'Instagram Reels';
+  targetTab?: 'brief' | 'radar' | 'shield' | 'channels' | 'my_clips';
+  actionKind?: 'radar' | 'shield' | 'source_folder' | 'studio';
+  sourceUrl?: string;
+  extractedRules?: SliceExtractedRulesPayload;
+}
+
 export interface SliceStudioContext {
   onboardingProfile?: SliceOnboardingProfile | null;
   clipperDna?: ClipperDNA | null;
@@ -1106,10 +1161,25 @@ export interface SliceStudioContext {
     cpm?: number;
     remainingBudget?: number;
     budgetRemainingPercent?: number;
+    maxPayoutPerClip?: number;
+    estBurnDollarsPerHour?: number;
+    estBurnPercentPerHour?: number;
+    estimatedHoursLeft?: number | null;
+    allowedPlatforms?: AllowedPlatform[];
     cutoffDate?: string;
     rules?: string[];
     requiredTags?: string[];
     bioUrl?: string;
+    bioTextRule?: string;
+    pinnedCommentRule?: string;
+    sourceAssetUrls?: string[];
+    topClipsSummary?: Array<{
+      platform: string;
+      authorHandle: string;
+      views: number;
+      viewsPerDay: number;
+      caption: string;
+    }>;
   } | null;
   myClipsSummary?: {
     totalClips: number;
@@ -1125,17 +1195,29 @@ export interface SliceSuggestedAction {
   payload?: string;
 }
 
+export interface SliceChatAttachmentSummary {
+  name: string;
+  mimeType: string;
+  kind: 'image' | 'pdf' | 'video';
+  previewUrl?: string;
+}
+
 export interface SliceChatMessage {
   id: string;
   role: 'user' | 'assistant';
   content: string;
   mood?: SliceMascotMood;
+  mode?: SliceReasoningMode;
   suggestedAction?: SliceSuggestedAction;
+  uiAction?: SliceUiAction;
+  attachments?: SliceChatAttachmentSummary[];
   timestamp: string;
 }
 
 export interface SliceChatRequest {
   message: string;
+  mode?: SliceReasoningMode;
+  attachments?: SliceMediaAttachment[];
   history?: { role: 'user' | 'assistant'; content: string }[];
   studioContext?: SliceStudioContext | null;
 }
@@ -1144,7 +1226,9 @@ export interface SliceChatResponse {
   ok: boolean;
   reply: string;
   mood: SliceMascotMood;
+  modeUsed?: SliceReasoningMode;
   suggestedAction?: SliceSuggestedAction;
+  uiAction?: SliceUiAction;
   remainingDailyMessages?: number | null;
   dailyLimit?: number | null;
   quotaExceeded?: boolean;

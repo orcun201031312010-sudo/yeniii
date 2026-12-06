@@ -154,10 +154,10 @@ test('Discovery V5: Instagram parser extracts from nested latestPosts/topPosts, 
     apifyRunner: mockApifyRunner,
   });
 
-  // Verify scraper was called with resultsLimit: 15 and directUrls
+  // Verify scraper was called with resultsLimit: 45 and directUrls
   const igCall = apifyCalls.find((c) => c.actorId === 'apify~instagram-scraper');
   assert.ok(igCall);
-  assert.equal(igCall.input.resultsLimit, 15);
+  assert.equal(igCall.input.resultsLimit, 45);
   assert.ok(
     (igCall.input.directUrls as string[]).some((u) => u.includes('crawfordlegacygroup'))
   );
@@ -326,7 +326,7 @@ test('Search Query Architect: normalizeGeminiCampaignAnalysis builds clean searc
   );
 });
 
-test('Single-Call Discovery: executes strictly 1 Apify actor call per platform with resultsLimit: 15 and no retry loops', async () => {
+test('Single-Call Discovery: executes strictly 1 Apify actor call per platform with resultsLimit: 45 and no retry loops', async () => {
   const { runCompetitorDiscovery } = await import('./services/discovery');
   const { encryptSecret } = await import('./vault');
 
@@ -384,8 +384,8 @@ test('Single-Call Discovery: executes strictly 1 Apify actor call per platform w
 
   const igCalls = apifyCalls.filter((c) => c.actorId === 'apify~instagram-scraper');
   assert.equal(igCalls.length, 1, 'Instagram should execute strictly 1 Apify call (no 2nd-pass loops)');
-  assert.equal(igCalls[0].input.resultsLimit, 15);
-  assert.equal(igCalls[0].input.maxItems, 15);
+  assert.equal(igCalls[0].input.resultsLimit, 45);
+  assert.equal(igCalls[0].input.maxItems, 45);
   assert.equal(result.videos.length, 1);
 });
 

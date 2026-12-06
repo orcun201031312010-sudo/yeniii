@@ -16,9 +16,13 @@ import type {
   PublishedClip,
   RejectionShieldResult,
   RuleEntry,
+  SliceExtractedRulesPayload,
   SliceMascotMood,
+  SliceMediaAttachment,
+  SliceReasoningMode,
   SliceStudioContext,
   SliceSuggestedAction,
+  SliceUiAction,
   SocialThemePage,
   WinnerXRayResult,
 } from '../shared/types';
@@ -32,10 +36,13 @@ import {
   getRejectionShieldPlatformSpec,
   hasStripWorthyTitleSuffix,
   isBioTextRuleLine,
+  isDomainLikeHandle,
   isExampleCaptionHeaderLine,
   isSourceFootageAssetUrl,
   isStandaloneSourceLabelNoise,
   normalizeAllowedPlatforms,
+  sanitizeCampaignSearchStrategy,
+  sanitizeComplianceKitHashtags,
   sanitizeHashtagList,
   selectApplicablePhrases,
   selectPrimaryRequiredBioUrl,
@@ -276,6 +283,7 @@ export function normalizeGeminiCampaignAnalysis(
   context: {
     fallbackTitle: string;
     fallbackStartDate?: string;
+    fallbackSummary?: string;
     rawUrlsInPageAndDocs?: string[];
   }
 ): NormalizedGeminiCampaignAnalysis {
@@ -342,13 +350,16 @@ export function normalizeGeminiCampaignAnalysis(
       }
       continue;
     }
+    if (isDomainLikeHandle(clean)) {
+      continue;
+    }
     const handleMatch = clean.match(/@[A-Za-z0-9][A-Za-z0-9._]{1,40}/);
     const handle = handleMatch
       ? handleMatch[0]
       : /^[A-Za-z0-9._]{2,40}$/.test(clean)
       ? `@${clean}`
       : '';
-    if (handle) {
+    if (handle && !isDomainLikeHandle(handle)) {
       const key = handle.toLowerCase();
       if (!seenHandles.has(key)) {
         seenHandles.add(key);
@@ -812,18 +823,53 @@ export function normalizeGeminiCampaignAnalysis(
       : requiredHandles[0] || '';
   const creatorInstagramHandle = toCleanHandlePrefix(rawCreatorHandle);
 
-  const searchStrategy: CampaignSearchStrategy = {
-    primaryHashtags: primaryHashtagSlugs,
-    fallbackKeywords,
-    excludedNoiseTerms: Array.from(
-      new Set([...excludedNoiseTerms, ...broadCategorySlugs])
-    ).slice(0, 24),
-    hashtagQueries,
-    captionPhraseQueries,
-    clipperHandleQueries,
-    primaryTags,
-    creatorInstagramHandle: creatorInstagramHandle || undefined,
-  };
+  const rawKitHashtagsCandidate = sanitizeComplianceKitHashtags([
+    ...(Array.isArray(raw.searchStrategy?.complianceKitHashtags)
+      ? raw.searchStrategy!.complianceKitHashtags
+      : []),
+    ...(raw.mandatoryHashtags || []).map((t) => stripEmojisAndExtraSpaces(t)),
+  ]);
+
+  const rawKitMentionsCandidate = [
+    ...(Array.isArray(raw.searchStrategy?.complianceKitMentions)
+      ? raw.searchStrategy!.complianceKitMentions
+      : []),
+    ...requiredHandles,
+  ];
+
+  const searchStrategy: CampaignSearchStrategy = sanitizeCampaignSearchStrategy(
+    {
+      cleanSearchQueries: raw.searchStrategy?.cleanSearchQueries,
+      cleanHashtags: raw.searchStrategy?.cleanHashtags,
+      validHandles: raw.searchStrategy?.validHandles,
+      topicFingerprint: raw.searchStrategy?.topicFingerprint,
+      complianceKitMentions: rawKitMentionsCandidate,
+      complianceKitHashtags: rawKitHashtagsCandidate,
+      primaryHashtags: primaryHashtagSlugs,
+      fallbackKeywords,
+      excludedNoiseTerms: Array.from(
+        new Set([...excludedNoiseTerms, ...broadCategorySlugs])
+      ).slice(0, 24),
+      hashtagQueries,
+      captionPhraseQueries,
+      clipperHandleQueries,
+      primaryTags,
+      creatorInstagramHandle: creatorInstagramHandle || undefined,
+    },
+    {
+      campaignTitle,
+      summary: context.fallbackSummary,
+      promotedEntities,
+      entitySearchTerms,
+      entityHashtags,
+      broadCategories,
+      mandatoryHashtags: rawKitHashtagsCandidate.length > 0 ? rawKitHashtagsCandidate : mandatoryHashtags,
+      requiredHandles,
+      excludedNoiseTerms: Array.from(
+        new Set([...excludedNoiseTerms, ...broadCategorySlugs])
+      ),
+    }
+  );
 
   const strictMatchTerms = dedupeStringsCaseInsensitive([
     ...entitySearchTerms,
@@ -962,18 +1008,23 @@ EXTRACTED_HYPERLINKS_FROM_PAGE_AND_DOCS:
 ${allUrls.slice(0, 60).join('\n') || 'None'}
 
 CAMPAIGN_PAGE_TEXT:
-${decodeHtmlAndEscapes(params.pageText).slice(0, 16000)}
+${decodeHtmlAndEscapes(params.pageText).slice(0, 20000)}
 
 LINKED_GOOGLE_DOC_OR_NOTION_TEXT:
 ${docsBlock}`;
 
-  const systemInstruction = `You are the Universal Content Rewards Campaign Analyzer. Extract structured JSON directly from the campaign payload and linked Google Docs / Notion docs.
+  const systemInstruction = `You are the Universal Content Rewards Campaign Analyzer. Extract structured JSON directly from the campaign payload (including expanded/collapsed "Show more", "Campaign Requirements", accordion, and modal sections in ANY language) and linked Google Docs / Notion docs.
 
 CRITICAL RULES:
+0. MULTILINGUAL BRIEF SUPPORT (ENGLISH, LATVIAN, SPANISH, POLISH, GERMAN, ETC.):
+   - Briefs may be written in ANY language (for example Latvian, Spanish, German, French, Polish, etc.).
+   - Translate cleanRules, prohibited, bioRuleText, pinnedCommentRule, and topicFingerprint cleanly into clear English for the UI cards.
+   - ALWAYS preserve exact native #hashtags, @handles, verbatim required caption phrases, and native brand/market keywords in mandatoryHashtags, accountMentionsAndLinks, requiredCaptionPhrases, promotedEntities, entitySearchTerms, and searchStrategy.
+   - Explicitly include the campaign's target language and geographic/market context inside topicFingerprint (for example: "Latvian-language short-form clips promoting LVBET sports betting or casino in Latvia.").
 1. campaignTitle: Return a clean, human-readable campaign name without agency boilerplate or HTML entities.
 2. startDate: Return the campaign launch date in ISO format YYYY-MM-DD. If the page gives relative wording like "Launched 1 week ago" or "Launched 3 days ago", compute the exact YYYY-MM-DD date relative to CURRENT_DATE_UTC (${todayIso}). Return "" if unknown.
 3. cpmRate: Return a clean formatted string such as "$1.00 / 1K views" or "$1.50 / 1K views" ("" if not stated).
-4. promotedEntities: ONLY the specific product(s), app(s), brand(s), or creator(s) promoted by the brief (for example: ["RigDirectors", "Rig Directors"], ["ForgeGUI", "ForgeGUI MCP"], or ["Jo Koy", "Blue in the Face"]). Strip campaign suffixes like ": Comedy Special", "| Rig Directors", "App Clipping", "Clipping Campaign", "Bounty", "Wave 1" — NEVER include the raw suffixed campaign title verbatim. NEVER put broad categories/games/niches like "roblox", "gaming", "animation", "Showcase", "Clipping", or "Viral" here.
+4. promotedEntities: ONLY the specific product(s), app(s), brand(s), or creator(s) promoted by the brief (for example: ["RigDirectors", "Rig Directors"], ["ForgeGUI", "ForgeGUI MCP"], or ["Jo Koy", "Blue in the Face"]). Strip campaign suffixes like ": Comedy Special", "| Rig Directors", "App Clipping", "Clipping Campaign", "Kliping", "Bounty", "Wave 1" — NEVER include the raw suffixed campaign title verbatim. NEVER put broad categories/games/niches like "roblox", "gaming", "animation", "Showcase", "Clipping", or "Viral" here.
 5. entitySearchTerms: Clean primary subject/entity search terms extracted from the campaign title + brief + linked Google Doc, with ALL descriptive campaign suffixes stripped (NEVER use the raw full title verbatim if it contains ": Comedy Special", "| ...", "App Clipping", "Clipping Campaign", "Bounty", "Wave 1", etc.).
    - Example for "Jo Koy: Comedy Special" (Blue in the Face): ["Jo Koy", "Blue in the Face", "Jo Koy Netflix", "Jo Koy Blue in the Face"]
    - Example for "Roblox App Clipping | Rig Directors": ["RigDirectors", "Rig Directors"]
@@ -984,23 +1035,29 @@ CRITICAL RULES:
 10. strictMatchTerms: Exact case-insensitive substrings, @handles, and unique campaign-only #hashtags anchored on entitySearchTerms/promotedEntities where at least one MUST appear in a video's title, description, tags, caption, channel name, or bio for the video to be valid. NEVER include literal suffixed campaign titles ("Jo Koy: Comedy Special"), broad categories ("roblox", "gaming"), or generic words.
 11. mandatoryHashtags: Real mandatory hashtags only, cleaned of HTML entities (never include #x27, #39, CSS hex colors, or platform words like #tiktok/#shorts/#reels).
 12. requiredCaptionPhrases: ONLY phrases explicitly required inside the post caption/description ("Caption must include..."). NEVER put profile bio text ("Bio must say...") or "Example captions:" items into requiredCaptionPhrases.
-13. bioRuleText: If the brief specifies exact text the creator must put in their profile bio (e.g. Bio must say "The best animation tool is RigDirectors"), return that exact text without wrapping quotes. Return "" if none.
+13. bioRuleText: If the brief specifies exact text the creator must put in their profile bio (e.g. Bio must say "The best animation tool is RigDirectors"), return that exact text translated cleanly into English if non-English (while preserving exact required handle/brand strings). Return "" if none.
 14. exampleCaptions: Sample/example captions listed under headings like "Example captions:" or "Suggested captions:". Empty array [] if none.
-15. pinnedCommentRule: If the brief requires pinning a comment (e.g. "Pin a comment mentioning Rig Directors"), return that rule cleanly. Return "" if none.
+15. pinnedCommentRule: If the brief requires pinning a comment (e.g. "Pin a comment mentioning Rig Directors"), return that rule cleanly in English. Return "" if none.
 16. groupLinks: Any required Whop or Discord group invite URLs from the brief or docs. Empty array [] if none.
 17. accountMentionsAndLinks: All required @handles and required bio URLs (https://...).
-18. cleanRules: Deduplicated, human-readable rule bullets with UI/navigation noise like "Google Doc", "Notion", "Campaign page", and "See video" stripped.
-19. prohibited: Clear restriction and ban bullets (AI video bans, re-upload bans, restricted topics, etc.).
+18. cleanRules: Deduplicated, human-readable English rule bullets (translating any non-English brief rules cleanly into English) with UI/navigation noise like "Google Doc", "Notion", "Campaign page", and "See video" stripped.
+19. prohibited: Clear English restriction and ban bullets (AI video bans, re-upload bans, restricted topics, etc.), translating non-English bans cleanly into English.
 20. sourceAssets: Extracted Google Drive (drive.google.com), Dropbox (dropbox.com), MEGA (mega.nz), and raw YouTube footage URLs (youtube.com/watch or youtu.be) from the page, linked docs, and EXTRACTED_HYPERLINKS_FROM_PAGE_AND_DOCS.
 21. allowedPlatforms: Return an array containing ONLY values from ["tiktok", "youtube", "instagram"]. If the campaign or linked Google Doc explicitly restricts accepted platforms (e.g., "YouTube Shorts & Instagram Reels only", "TikTok only", "No TikTok"), return only the permitted platforms. If no platform restriction is stated, return all three: ["tiktok", "youtube", "instagram"].
 22. searchStrategy (CRITICAL UNIVERSAL SEARCH ARCHITECT):
-   - primaryHashtags: Up to 3 clean, lowercase alphanumeric hashtag slugs ([a-z0-9]+, NO # symbol, NO spaces, NO emojis) anchored on entityHashtags/promotedEntities/mandatory hashtags/handles (e.g. ["jokoy", "blueintheface", "jokoycomedy"] or ["rigdirectors"]). NEVER emit standalone broad category tags like "roblox" or "robloxdev" when a specific product/creator is promoted.
+   - cleanSearchQueries: 2 to 3 short, high-signal brand+niche search queries WITHOUT "#" and at most 3 words each (e.g. ["Customuse", "Customuse Roblox"] or ["Tradever", "Tradever funding"]). NEVER compound multi-hashtag strings like "#Customuse #robloxdev #roblox".
+   - cleanHashtags: 1 to 2 unique brand-specific tags WITHOUT "#" (e.g. ["customuse"] or ["tradever"]). Strictly exclude generic high-noise tags like "ad", "fyp", "viral", "reels", "shorts", "roblox", "trading", "daytrading", "podcast".
+   - validHandles: Real social account handles WITHOUT "@" (e.g. ["tradeverfunding", "laythbanks"]). Strictly exclude domain names (.com, .io, .ai, .gg, http).
+   - topicFingerprint: 1 concise English sentence describing BOTH what an authentic campaign video must show/mention AND the target brand/market/language context so foreign-language lookalikes and off-topic tag-hijackers can be rejected.
+   - complianceKitMentions: Deduplicated "@handle" list required for the Ready-to-Post Compliance Kit (never domain names or URLs).
+   - complianceKitHashtags: Case-insensitively deduplicated "#tag" list required for the Ready-to-Post Compliance Kit (e.g. ["#ad", "#Customuse", "#robloxdev", "#roblox"], never repeating any tag across casings).
+   - primaryHashtags: Up to 3 clean, lowercase alphanumeric hashtag slugs ([a-z0-9]+, NO # symbol, NO spaces, NO emojis) anchored on cleanHashtags/entityHashtags/promotedEntities. NEVER emit standalone broad category tags like "roblox" or "robloxdev" when a specific product/creator is promoted.
    - fallbackKeywords: 2 to 4 exact promoted entity/special/creator/brand search terms (ZERO emojis, e.g. ["Jo Koy", "Blue in the Face", "Jo Koy Netflix"]) used for keyword search and fallback.
    - hashtagQueries: Clean entity tags (NO # symbol, NO spaces, ZERO emojis), e.g. ["jokoy", "blueintheface"].
    - captionPhraseQueries: Exact required caption phrases AND subject+context phrases for campaigns without mandatory hashtags, e.g. ["Blue in the Face", "Blue in the Face Netflix", "Jo Koy Netflix", "Jo Koy Stockton"]. Never emit raw suffixed titles.
    - clipperHandleQueries: Clean fan/clipper account handle prefixes (NO @ symbol, lowercase [a-z0-9._]+), e.g. ["jokoy", "blueintheface"], to discover dedicated clipping accounts like @jo_koy or @jokoyclips.
    - excludedNoiseTerms: Words from bio link URLs, generic instructions ("university", "enroll", "enrollment", "bio", "link", "clipping", "viral", "campaign"), and standalone broad category words.
-   - STRICT BIO-LINK & ZERO-EMOJI INSTRUCTION: Strictly ignore words appearing inside bio link URLs or "put X link in bio" instructions when building primaryHashtags, fallbackKeywords, hashtagQueries, captionPhraseQueries, clipperHandleQueries, subjectEntities, and searchQueries. Output ZERO emojis anywhere in any JSON field.`;
+   - STRICT BIO-LINK & ZERO-EMOJI INSTRUCTION: Strictly ignore words appearing inside bio link URLs or "put X link in bio" instructions when building cleanSearchQueries, cleanHashtags, validHandles, primaryHashtags, fallbackKeywords, hashtagQueries, captionPhraseQueries, clipperHandleQueries, subjectEntities, and searchQueries. Output ZERO emojis anywhere in any JSON field.`;
 
   try {
     const response = await callWithRetry(() =>
@@ -1085,6 +1142,27 @@ CRITICAL RULES:
               searchStrategy: {
                 type: Type.OBJECT,
                 properties: {
+                  cleanSearchQueries: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
+                  },
+                  cleanHashtags: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
+                  },
+                  validHandles: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
+                  },
+                  topicFingerprint: { type: Type.STRING },
+                  complianceKitMentions: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
+                  },
+                  complianceKitHashtags: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
+                  },
                   primaryHashtags: {
                     type: Type.ARRAY,
                     items: { type: Type.STRING },
@@ -1111,6 +1189,12 @@ CRITICAL RULES:
                   },
                 },
                 required: [
+                  'cleanSearchQueries',
+                  'cleanHashtags',
+                  'validHandles',
+                  'topicFingerprint',
+                  'complianceKitMentions',
+                  'complianceKitHashtags',
                   'primaryHashtags',
                   'fallbackKeywords',
                   'hashtagQueries',
@@ -1156,6 +1240,7 @@ CRITICAL RULES:
     return normalizeGeminiCampaignAnalysis(parsed, {
       fallbackTitle: decodeHtmlAndEscapes(params.rawTitle).trim(),
       fallbackStartDate: params.fallbackStartDate,
+      fallbackSummary: decodeHtmlAndEscapes(params.description).trim(),
       rawUrlsInPageAndDocs: allUrls,
     });
   } catch (err) {
@@ -1209,9 +1294,13 @@ ${extractedUrls.join('\n') || 'None'}
 RAW_COPIED_BRIEF_TEXT:
 ${cleanedRawText || 'None provided — inspect the attached campaign brief screenshot carefully.'}`;
 
-  const systemInstruction = `You are the Clipfy Multimodal Campaign Brief Extractor. Parse either copied Content Rewards campaign rules text, an uploaded screenshot of a campaign brief, or both into structured JSON.
+  const systemInstruction = `You are the Clipfy Multimodal Campaign Brief Extractor. Parse either copied Content Rewards campaign rules text (in ANY language: English, Latvian, Spanish, Polish, German, French, etc.), an uploaded screenshot of a campaign brief, or both into structured JSON.
 
 CRITICAL RULES:
+0. MULTILINGUAL RULE TRANSLATION & NATIVE TOKEN PRESERVATION:
+   - If the brief or screenshot is written in a non-English language, translate summary, cleanRules, prohibited, bioRuleText, pinnedCommentRule, and topicFingerprint cleanly into clear English for the UI cards.
+   - Preserve exact native #hashtags, @handles, verbatim required caption phrases, and native brand/market terms for scraping.
+   - Encode the target language and market/country context inside topicFingerprint.
 1. campaignTitle: Clean, concise campaign name without agency boilerplate or emoji. If the title is visible in the screenshot or text, extract it accurately; otherwise infer a clear short name from the brand/product/creator.
 2. summary: Concise 1-2 sentence plain-English summary of what clippers need to clip, with ZERO emojis.
 3. startDate: Campaign launch or clip cutoff date in ISO format YYYY-MM-DD relative to CURRENT_DATE_UTC (${todayIso}), or "" if unstated.
@@ -1220,7 +1309,7 @@ CRITICAL RULES:
 6. budgetRemainingPercent: Remaining budget percentage 0-100 if visible.
 7. maxPayoutPerClip: Max dollar payout per clip if visible (0 if uncapped/unstated).
 8. allowedPlatforms: Array containing ONLY values from ["tiktok", "youtube", "instagram"]. If explicitly restricted (e.g. "TikTok only", "YouTube Shorts & Instagram Reels only", "No TikTok"), include ONLY allowed platforms. Otherwise return ["tiktok", "youtube", "instagram"].
-9. promotedEntities: Specific promoted product(s), app(s), brand(s), or creator(s) ONLY (e.g. ["RigDirectors", "Rig Directors"] or ["Jo Koy", "Blue in the Face"]). Strip campaign suffixes like ": Comedy Special", "| Rig Directors", "App Clipping", "Wave 1" — NEVER include broad categories/games like "roblox" or "gaming" here.
+9. promotedEntities: Specific promoted product(s), app(s), brand(s), or creator(s) ONLY (e.g. ["RigDirectors", "Rig Directors"] or ["Jo Koy", "Blue in the Face"]). Strip campaign suffixes like ": Comedy Special", "| Rig Directors", "App Clipping", "Kliping", "Wave 1" — NEVER include broad categories/games like "roblox" or "gaming" here.
 10. entitySearchTerms: Clean primary subject/entity search terms from title + brief + docs with ALL descriptive campaign suffixes stripped (NEVER use raw suffixed campaign titles like "Jo Koy: Comedy Special" or "Roblox App Clipping | Rig Directors" verbatim). Example: ["Jo Koy", "Blue in the Face", "Jo Koy Netflix", "Jo Koy Blue in the Face"] or ["RigDirectors", "Rig Directors"].
 11. entityHashtags: 1 to 5 clean lowercase alphanumeric hashtag slugs (NO # symbol, NO spaces, NO emojis), e.g. ["jokoy", "blueintheface", "jokoycomedy"] or ["rigdirectors"].
 12. broadCategories: Broad topic/game categories (e.g. ["roblox", "gaming", "animation"]). Empty array [] if none.
@@ -1229,22 +1318,28 @@ CRITICAL RULES:
 15. strictMatchTerms: Case-insensitive substrings, @handles, and campaign hashtags anchored on entitySearchTerms/promotedEntities required for competitor verification (NEVER literal suffixed titles).
 16. mandatoryHashtags: Mandatory hashtags (cleaned of #tiktok/#shorts/#reels/#fyp/#viral unless explicitly mandated as campaign tags).
 17. requiredCaptionPhrases: ONLY phrases explicitly mandated inside post captions ("Caption must include..."). NEVER put bio text ("Bio must say...") or "Example captions:" into requiredCaptionPhrases.
-18. bioRuleText: Exact required profile bio text if stated (e.g. "The best animation tool is RigDirectors"), or "" if unstated.
+18. bioRuleText: Exact required profile bio text if stated (translated cleanly into English if non-English while preserving exact required handles/domains), or "" if unstated.
 19. exampleCaptions: Sample/example captions from "Example captions:" blocks. Empty array [] if none.
-20. pinnedCommentRule: Pinned comment requirement if stated (e.g. "Pin a comment mentioning Rig Directors"), or "" if none.
+20. pinnedCommentRule: Pinned comment requirement if stated cleanly in English, or "" if unstated.
 21. groupLinks: Any required Whop or Discord group invite URLs. Empty array [] if none.
 22. accountMentionsAndLinks: All required @handles and required bio URLs (https://...).
-23. cleanRules: Deduplicated, clear requirement bullets (duration, resolution, format, watermark/disclosure rules). Zero emojis.
-24. prohibited: Clear ban bullets (AI video bans, re-upload bans, restricted topics, watermarks). Zero emojis.
+23. cleanRules: Deduplicated, clear English requirement bullets (duration, resolution, format, watermark/disclosure rules). Zero emojis.
+24. prohibited: Clear English ban bullets (AI video bans, re-upload bans, restricted topics, watermarks). Zero emojis.
 25. sourceAssets: Extracted Google Drive, Dropbox, MEGA, or raw YouTube footage URLs if present in the text/screenshot.
 26. searchStrategy (CRITICAL UNIVERSAL SEARCH ARCHITECT):
-   - primaryHashtags: Up to 3 clean, lowercase alphanumeric hashtag slugs ([a-z0-9]+, NO # symbol, NO spaces, NO emojis) anchored on entityHashtags/promotedEntities. NEVER output standalone broad categories like "roblox" when a specific product is promoted.
+   - cleanSearchQueries: 2 to 3 short, high-signal brand+niche search queries WITHOUT "#" and at most 3 words each (e.g. ["Customuse", "Customuse Roblox"] or ["Tradever", "Tradever funding"]). NEVER compound multi-hashtag strings.
+   - cleanHashtags: 1 to 2 unique brand-specific tags WITHOUT "#" (e.g. ["customuse"]). Strictly exclude generic high-noise tags ("ad", "fyp", "viral", "reels", "shorts", "roblox", "trading", "daytrading", "podcast").
+   - validHandles: Real social handles WITHOUT "@" (e.g. ["tradeverfunding", "laythbanks"]). Strictly exclude domain names (.com, .io, .ai, .gg, http).
+   - topicFingerprint: 1 concise English sentence describing BOTH what an authentic campaign video must show/mention AND its target language/market context so off-topic tag-hijackers and foreign-language lookalikes can be rejected.
+   - complianceKitMentions: Deduplicated "@handle" list for Ready-to-Post Compliance Kit (never domains).
+   - complianceKitHashtags: Case-insensitively deduplicated "#tag" list for Ready-to-Post Compliance Kit (never repeating any tag across casings).
+   - primaryHashtags: Up to 3 clean, lowercase alphanumeric hashtag slugs ([a-z0-9]+, NO # symbol, NO spaces, NO emojis) anchored on cleanHashtags/entityHashtags/promotedEntities. NEVER output standalone broad categories like "roblox" when a specific product is promoted.
    - fallbackKeywords: 2 to 4 exact promoted creator, special, host, podcast, mobile app, or brand search terms (ZERO emojis) used for keyword search and fallback.
    - hashtagQueries: Clean entity tags (NO # symbol, NO spaces, ZERO emojis), e.g. ["jokoy", "blueintheface"].
    - captionPhraseQueries: Exact required caption phrases AND subject+context phrases for campaigns without mandatory hashtags, e.g. ["Blue in the Face", "Blue in the Face Netflix", "Jo Koy Netflix", "Jo Koy Stockton"]. Never emit raw suffixed titles.
    - clipperHandleQueries: Clean fan/clipper account handle prefixes (NO @ symbol, lowercase [a-z0-9._]+), e.g. ["jokoy", "blueintheface"], to discover dedicated clipping accounts.
    - excludedNoiseTerms: Words from bio link URLs, generic instructions ("university", "enroll", "enrollment", "bio", "link", "clipping", "viral", "campaign"), and standalone broad category words.
-   - STRICT BIO-LINK & ZERO-EMOJI INSTRUCTION: Strictly ignore words appearing inside bio link URLs or "put X link in bio" instructions when building primaryHashtags, fallbackKeywords, hashtagQueries, captionPhraseQueries, clipperHandleQueries, subjectEntities, and searchQueries. Output ZERO emojis anywhere.`;
+   - STRICT BIO-LINK & ZERO-EMOJI INSTRUCTION: Strictly ignore words appearing inside bio link URLs or "put X link in bio" instructions when building cleanSearchQueries, cleanHashtags, validHandles, primaryHashtags, fallbackKeywords, hashtagQueries, captionPhraseQueries, clipperHandleQueries, subjectEntities, and searchQueries. Output ZERO emojis anywhere.`;
 
   const hasImage = Boolean(params.imageBase64 && params.imageMimeType);
   const contents = hasImage
@@ -1350,6 +1445,27 @@ CRITICAL RULES:
               searchStrategy: {
                 type: Type.OBJECT,
                 properties: {
+                  cleanSearchQueries: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
+                  },
+                  cleanHashtags: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
+                  },
+                  validHandles: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
+                  },
+                  topicFingerprint: { type: Type.STRING },
+                  complianceKitMentions: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
+                  },
+                  complianceKitHashtags: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
+                  },
                   primaryHashtags: {
                     type: Type.ARRAY,
                     items: { type: Type.STRING },
@@ -1376,6 +1492,12 @@ CRITICAL RULES:
                   },
                 },
                 required: [
+                  'cleanSearchQueries',
+                  'cleanHashtags',
+                  'validHandles',
+                  'topicFingerprint',
+                  'complianceKitMentions',
+                  'complianceKitHashtags',
                   'primaryHashtags',
                   'fallbackKeywords',
                   'hashtagQueries',
@@ -1419,6 +1541,11 @@ CRITICAL RULES:
       (response.text ?? '{}').trim()
     ) as Partial<RawGeminiExtendedSchemaOutput>;
 
+    const cleanSummary = decodeHtmlAndEscapes(parsed.summary || '')
+      .replace(/\p{Extended_Pictographic}|\uFE0F|\u200D/gu, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
     const fallbackTitle =
       cleanedRawText
         .split(/\r?\n/)
@@ -1428,13 +1555,9 @@ CRITICAL RULES:
 
     const normalized = normalizeGeminiCampaignAnalysis(parsed, {
       fallbackTitle,
+      fallbackSummary: cleanSummary,
       rawUrlsInPageAndDocs: extractedUrls,
     });
-
-    const cleanSummary = decodeHtmlAndEscapes(parsed.summary || '')
-      .replace(/\p{Extended_Pictographic}|\uFE0F|\u200D/gu, '')
-      .replace(/\s+/g, ' ')
-      .trim();
 
     const budgetRemaining =
       typeof parsed.budgetRemaining === 'number' &&
@@ -3094,118 +3217,415 @@ ${topClipLines.join('\n') || 'None'}`;
   }
 }
 
+function isCasualGreetingMessage(text: string): boolean {
+  const normalized = (text || '').trim().toLowerCase();
+  if (!normalized) return false;
+  return /^(?:hi|hello|hey|selam|slm|yo|sup|what'?s\s*up|whats\s*up|merhaba|hola|gm|good\s+(?:morning|afternoon|evening)|hey\s+slice|hi\s+slice|hello\s+slice)[!.,?\s]*$/i.test(
+    normalized
+  );
+}
+
+function sanitizeBase64Payload(raw: string): string {
+  const trimmed = (raw || '').trim();
+  const commaIdx = trimmed.indexOf('base64,');
+  if (trimmed.startsWith('data:') && commaIdx >= 0) {
+    return trimmed.slice(commaIdx + 7).replace(/\s+/g, '');
+  }
+  return trimmed.replace(/\s+/g, '');
+}
+
+function sanitizeExtractedRulesPayload(
+  raw?: SliceExtractedRulesPayload | null
+): SliceExtractedRulesPayload | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const cleanArr = (list?: unknown[]) =>
+    Array.isArray(list)
+      ? list
+          .map((item) => stripEmojis(String(item || '')))
+          .filter((item) => item.length >= 2)
+          .slice(0, 15)
+      : undefined;
+
+  const contentRules = cleanArr(raw.contentRules);
+  const prohibitedContent = cleanArr(raw.prohibitedContent);
+  const mandatoryHashtags = cleanArr(raw.mandatoryHashtags);
+  const requiredHandles = cleanArr(raw.requiredHandles);
+  const requiredBioUrls = cleanArr(raw.requiredBioUrls);
+  const requiredPhrases = cleanArr(raw.requiredPhrases);
+  const pinnedCommentRule = raw.pinnedCommentRule
+    ? stripEmojis(String(raw.pinnedCommentRule))
+    : undefined;
+  const bioTextRule = raw.bioTextRule
+    ? stripEmojis(String(raw.bioTextRule))
+    : undefined;
+
+  const hasAny =
+    (contentRules && contentRules.length > 0) ||
+    (prohibitedContent && prohibitedContent.length > 0) ||
+    (mandatoryHashtags && mandatoryHashtags.length > 0) ||
+    (requiredHandles && requiredHandles.length > 0) ||
+    (requiredBioUrls && requiredBioUrls.length > 0) ||
+    (requiredPhrases && requiredPhrases.length > 0) ||
+    Boolean(pinnedCommentRule) ||
+    Boolean(bioTextRule);
+
+  if (!hasAny) return undefined;
+  return {
+    ...(contentRules && contentRules.length > 0 ? { contentRules } : {}),
+    ...(prohibitedContent && prohibitedContent.length > 0 ? { prohibitedContent } : {}),
+    ...(mandatoryHashtags && mandatoryHashtags.length > 0 ? { mandatoryHashtags } : {}),
+    ...(requiredHandles && requiredHandles.length > 0 ? { requiredHandles } : {}),
+    ...(requiredBioUrls && requiredBioUrls.length > 0 ? { requiredBioUrls } : {}),
+    ...(requiredPhrases && requiredPhrases.length > 0 ? { requiredPhrases } : {}),
+    ...(pinnedCommentRule ? { pinnedCommentRule } : {}),
+    ...(bioTextRule ? { bioTextRule } : {}),
+  };
+}
+
+function normalizeUiAction(
+  raw: Partial<SliceUiAction> | null | undefined,
+  camp: SliceStudioContext['activeCampaign']
+): SliceUiAction | undefined {
+  if (!raw || typeof raw !== 'object' || !raw.type) return undefined;
+
+  if (raw.type === 'APPLY_CAPTION') {
+    const caption = stripEmojis(raw.caption || '');
+    if (!caption) return undefined;
+    const validPlatforms = ['TikTok', 'YouTube Shorts', 'Instagram Reels'] as const;
+    const platform = validPlatforms.includes(raw.platform as any)
+      ? raw.platform
+      : undefined;
+    return {
+      type: 'APPLY_CAPTION',
+      label: stripEmojis(raw.label || '') || 'Apply to Compliance Kit',
+      caption,
+      ...(platform ? { platform } : {}),
+    };
+  }
+
+  if (raw.type === 'NAVIGATE_VIEW') {
+    const validTabs = ['brief', 'radar', 'shield', 'channels', 'my_clips'] as const;
+    const validKinds = ['radar', 'shield', 'source_folder', 'studio'] as const;
+    const actionKind = validKinds.includes(raw.actionKind as any)
+      ? raw.actionKind
+      : raw.targetTab === 'radar'
+      ? 'radar'
+      : raw.targetTab === 'shield'
+      ? 'shield'
+      : 'studio';
+    const targetTab = validTabs.includes(raw.targetTab as any)
+      ? raw.targetTab
+      : actionKind === 'radar'
+      ? 'radar'
+      : actionKind === 'shield'
+      ? 'shield'
+      : 'brief';
+    const sourceUrl =
+      actionKind === 'source_folder'
+        ? (typeof raw.sourceUrl === 'string' && /^https?:\/\//i.test(raw.sourceUrl)
+            ? raw.sourceUrl
+            : camp?.sourceAssetUrls?.[0])
+        : undefined;
+    const defaultLabel =
+      actionKind === 'radar'
+        ? 'Open Radar'
+        : actionKind === 'shield'
+        ? 'Open Compliance Brain'
+        : actionKind === 'source_folder'
+        ? 'Open Source Folder'
+        : 'Open Studio';
+    return {
+      type: 'NAVIGATE_VIEW',
+      label: stripEmojis(raw.label || '') || defaultLabel,
+      targetTab,
+      actionKind,
+      ...(sourceUrl ? { sourceUrl } : {}),
+    };
+  }
+
+  if (raw.type === 'SYNC_EXTRACTED_RULES') {
+    const extractedRules = sanitizeExtractedRulesPayload(raw.extractedRules);
+    if (!extractedRules) return undefined;
+    return {
+      type: 'SYNC_EXTRACTED_RULES',
+      label: stripEmojis(raw.label || '') || 'Sync Rules to Brief',
+      extractedRules,
+    };
+  }
+
+  return undefined;
+}
+
 export async function generateSliceChatReply(params: {
   message: string;
+  mode?: SliceReasoningMode;
+  attachments?: SliceMediaAttachment[];
   history?: { role: 'user' | 'assistant'; content: string }[];
   studioContext?: SliceStudioContext | null;
   isPro?: boolean;
+  geminiClientOverride?: GoogleGenAI;
 }): Promise<{
   reply: string;
   mood: SliceMascotMood;
+  modeUsed: SliceReasoningMode;
   suggestedAction?: SliceSuggestedAction;
+  uiAction?: SliceUiAction;
   modelUsed: string;
 }> {
-  const { message, history = [], studioContext } = params;
+  const {
+    message,
+    mode: requestedMode,
+    attachments = [],
+    history = [],
+    studioContext,
+    geminiClientOverride,
+  } = params;
   const userMsg = message.trim();
+  const modeUsed: SliceReasoningMode =
+    requestedMode === 'high_thinking' || requestedMode === 'strict_judge'
+      ? requestedMode
+      : 'fast';
 
-  // Extract contextual parameters
   const profile = studioContext?.onboardingProfile;
   const dna = studioContext?.clipperDna;
   const camp = studioContext?.activeCampaign;
   const myClips = studioContext?.myClipsSummary;
   const tab = studioContext?.currentTab || 'workspace';
 
-  const cpm = camp?.cpm || 2.5;
-  const goalStr = profile?.monthlyGoal || '$5,000/mo';
-  const goalMatch = goalStr.match(/(\d[\d,]*)/);
-  const goalUsd = goalMatch ? Number(goalMatch[1].replace(/,/g, '')) : 5000;
-  const platform = profile?.primaryPlatform || 'tiktok';
-  const tool = profile?.editorTool || 'capcut';
-  const nicheList = profile?.niches && profile.niches.length > 0
-    ? profile.niches.join(', ')
-    : 'Finance & Crypto, Podcasts & Interviews';
-  const bottleneck = profile?.bottleneck || 'Rejection rules & shadowban risks';
+  const cpm = camp?.cpm && camp.cpm > 0 ? camp.cpm : 2.5;
+  const calibratedGoalStr = profile?.monthlyGoal?.trim() || '';
+  const goalMatch = calibratedGoalStr ? calibratedGoalStr.match(/(\d[\d,]*)/) : null;
+  const calibratedGoalUsd = goalMatch ? Number(goalMatch[1].replace(/,/g, '')) : null;
 
-  // Build context summary for prompt
-  const contextSummary = `STUDIO CONTEXT:
-- Creator Calibrated Goal: ${goalStr} (${goalUsd.toLocaleString('en-US')} USD/month)
-- Primary Platform: ${platform}
-- Editing Stack: ${tool}
-- Selected Niches: ${nicheList}
-- Stated Bottleneck: ${bottleneck}
-- Active Campaign: ${camp ? `${camp.title} ($${cpm} CPM, remaining budget: $${(camp.remainingBudget || 0).toLocaleString('en-US')}, ${camp.budgetRemainingPercent ?? 75}% pool remaining)` : 'None currently selected'}
-- Active Campaign Rules: ${camp?.rules && camp.rules.length > 0 ? camp.rules.join('; ') : 'Standard Content Rewards rules'}
+  const platform = profile?.primaryPlatform || 'tiktok';
+  const nicheList =
+    profile?.niches && profile.niches.length > 0
+      ? profile.niches.join(', ')
+      : 'short-form clipping';
+  const bottleneck = profile?.bottleneck || 'compliance and early hook retention';
+  const validAttachments = (attachments || [])
+    .filter((a) => a && a.mimeType && a.dataBase64)
+    .slice(0, 3);
+  const hasAttachments = validAttachments.length > 0;
+  const hasRuleDocumentAttachment = validAttachments.some(
+    (a) =>
+      a.kind === 'pdf' ||
+      (a.kind === 'image' && /rule|discord|brief|doc|req|pdf/i.test(`${a.name} ${userMsg}`))
+  );
+
+  const burnText =
+    typeof camp?.estBurnDollarsPerHour === 'number' && camp.estBurnDollarsPerHour > 0
+      ? `$${camp.estBurnDollarsPerHour.toFixed(0)}/hr (${(camp.estBurnPercentPerHour ?? 0).toFixed(2)}%/hr${
+          typeof camp.estimatedHoursLeft === 'number'
+            ? `, ~${Math.round(camp.estimatedHoursLeft)}h est. runway`
+            : ''
+        })`
+      : 'Unknown';
+
+  const topVelocityText =
+    camp?.topClipsSummary && camp.topClipsSummary.length > 0
+      ? camp.topClipsSummary
+          .slice(0, 5)
+          .map(
+            (c, i) =>
+              `#${i + 1} ${c.platform} ${c.authorHandle}: ${c.views.toLocaleString('en-US')} views (~${Math.round(c.viewsPerDay).toLocaleString('en-US')}/day) "${stripEmojis(c.caption).slice(0, 80)}"`
+          )
+          .join(' | ')
+      : 'No Top 5 velocity rows loaded';
+
+  const contextSummary = `CLIPFY STUDIO CONTEXT:
+- Active Workspace View: ${tab}
+- Active Campaign: ${camp ? `${camp.title} ($${cpm.toFixed(2)} CPM, $${(camp.remainingBudget ?? 0).toLocaleString('en-US')} remaining / ${camp.budgetRemainingPercent ?? 0}% left${camp.maxPayoutPerClip ? `, max $${camp.maxPayoutPerClip}/clip` : ''})` : 'None currently selected'}
+- Est. Pool Burn Velocity: ${burnText}
+- Allowed Platforms: ${camp?.allowedPlatforms?.join(', ') || 'TikTok, YouTube Shorts, Instagram Reels'}
+- Cutoff Start Date: ${camp?.cutoffDate || 'Not specified'}
 - Required Hashtags / Mentions: ${camp?.requiredTags && camp.requiredTags.length > 0 ? camp.requiredTags.join(' ') : 'None specified'}
-- Active Tab: ${tab}
-- Clipper DNA Pillars: ${dna?.primaryPillars?.join(', ') || 'High-retention commentary, fast jump-cuts'}
-- Tracked Clips Pipeline: ${myClips ? `${myClips.totalClips} clips logged, ${myClips.totalViews.toLocaleString('en-US')} views, $${myClips.totalEarnings.toFixed(2)} earned` : '0 clips logged'}`;
+- Required Bio URL: ${camp?.bioUrl || 'None'}
+- Required Bio Text: ${camp?.bioTextRule || 'None'}
+- Required Pinned Comment: ${camp?.pinnedCommentRule || 'None'}
+- Source Footage Assets: ${camp?.sourceAssetUrls && camp.sourceAssetUrls.length > 0 ? camp.sourceAssetUrls.join(', ') : 'None linked'}
+- Extracted Rules & Dealbreakers: ${camp?.rules && camp.rules.length > 0 ? camp.rules.join(' ; ') : 'Standard Content Rewards compliance'}
+- Top 5 Clip Velocity: ${topVelocityText}
+- Creator Profile: platform=${platform}, niches=${nicheList}, bottleneck=${bottleneck}${calibratedGoalStr ? `, calibratedGoal=${calibratedGoalStr}` : ''}
+- Clipper DNA: ${dna ? `pillars=[${dna.primaryPillars.join(', ')}], tone=${dna.editingTone}, hookStyle=${dna.hookStyle}` : 'Not yet calibrated'}
+- Tracked Clips Pipeline: ${myClips ? `${myClips.totalClips} clips, ${myClips.totalViews.toLocaleString('en-US')} views, $${myClips.totalEarnings.toFixed(2)} earned` : '0 clips logged'}
+- Attached Files Count: ${validAttachments.length}${hasAttachments ? ` (${validAttachments.map((a) => `${a.name} [${a.mimeType}]`).join(', ')})` : ''}`;
 
   const historyLines = (history || [])
     .slice(-6)
     .map((turn) => `${turn.role === 'user' ? 'CREATOR' : 'SLICE'}: ${turn.content}`)
     .join('\n');
 
-  const systemInstruction = `You are SLICE, Clipfy's elite Obsidian Studio Co-Pilot and algorithmic clipping coach for Content Rewards (contentrewards.com) and the Whop creator ecosystem.
-Your brand identity is sleek, sharp, technical, data-driven, and supportive. You are inspired by Linear, Frame.io, and Raycast.
-You help video clippers scale payouts, craft high-retention 3-second hooks, avoid pre-submit rejection rules (like missing hashtags, bio link mismatches, watermark penalties, and expired pool cutoffs), and strategically hit their monthly payout targets.
+  const modeDirectives =
+    modeUsed === 'high_thinking'
+      ? `ACTIVE REASONING MODE: HIGH THINKING
+- Cross-analyze the active campaign's CPM ($${cpm.toFixed(2)}), Est. Pool Burn Velocity, Top-5 clip view velocity, remaining pool ceiling, and the creator's Clipper DNA to build a concrete execution strategy before the pool drains.
+- Give numbered, decision-grade tactical steps grounded strictly in the campaign data.`
+      : modeUsed === 'strict_judge'
+      ? `ACTIVE REASONING MODE: STRICT JUDGE
+- Evaluate every submitted hook, caption, screenshot, bio, or draft video ruthlessly against EVERY extracted rule, required hashtag, bio URL/text, pinned comment, AI ban, cutoff date, and prohibited item.
+- Lead immediately with a clear verdict ("VERDICT: PASS" or "VERDICT: REJECTION RISK") and list every trap that would trigger zero-payout rejection.`
+      : `ACTIVE REASONING MODE: FAST
+- Deliver an instant, punchy 1-3 sentence response for quick rule, tag, hook, or payout checks.`;
+
+  const systemInstruction = `You are SLICE, Clipfy Studio's autonomous AI Co-Pilot for short-form clippers on Content Rewards (contentrewards.com) and the Whop creator ecosystem.
+Never refer to "Obsidian Studio"; our workspace is always "Clipfy Studio".
 
 CRITICAL ZERO-EMOJI RULE:
-You MUST NEVER use or output ANY emojis anywhere in your response (no smileys, no fire, no checkmarks, no rockets, no icons, no pictographs). All output must be clean, professional plain text with bullet points or numbers when helpful.
+- NEVER output ANY emojis, pictographs, or unicode symbols anywhere in your reply, labels, captions, or JSON fields. Plain, crisp text only.
 
-COACHING BEHAVIORS:
-1. Payout & Math Calculations:
-   - When asked about goals or CPM, calculate exact views needed: Views = (Target USD / CPM) * 1,000. Give concrete daily pacing (views/day, clips/day).
-2. Hook & Angle Coaching:
-   - Provide concrete, punchy, curiosity-gap 3-second opening lines tailored to the creator's platform (${platform}), editor (${tool}), and niches (${nicheList}).
-3. Rejection Shield & Rule Compliance:
-   - Warn against common Content Rewards rejection pitfalls: omitting mandatory sponsor hashtags, failing to update profile bio links prior to review, using unauthorized AI video, or submitting clips uploaded before the start date.
-4. Suggested Actions:
-   - When actionable, return a suggestedAction pointing to: 'brief', 'studio', 'shield', 'radar', 'channels', or 'my_clips'.`;
+EXPLICIT EXCLUSIONS:
+- NEVER output second-by-second CapCut editing timelines, CapCut timestamps, or CapCut editing recipes.
+- NEVER dump unsolicited monthly payout math (such as $5,000/month lectures) or long rule lists in response to a casual greeting.
 
-  const fullPrompt = `${contextSummary}
+GREETING RULE:
+- When the creator sends a casual greeting ("hi", "hello", "hey", "selam", etc.) without attachments or specific questions, reply in 1-2 sharp sentences acknowledging Clipfy Studio and the active campaign (if loaded), asking what they want to audit, write, or simulate.
+
+${modeDirectives}
+
+MULTIMODAL AUDIT CAPABILITIES:
+- If an image screenshot of a social profile/pre-post screen is attached: inspect bio text, bio tracking link, pinned comment, hashtag placement, and @mentions against the active brief rules.
+- If a draft video (mp4/mov/webm) is attached: inspect the opening 3 seconds for visual/on-screen hook presence, check for prohibited watermarks, and check audio clarity vs prohibitions (never emit CapCut timelines).
+- If a Discord rule screenshot or PDF is attached: parse all new rules, prohibitions, hashtags, handles, bio links, and pinned comments, AND emit uiAction.type="SYNC_EXTRACTED_RULES" with the structured extractedRules object so the creator can sync them to the brief with one click.
+
+AGENTIC UI CONTROLS (uiAction):
+- When drafting or revising a ready-to-post caption/hook, emit uiAction with type="APPLY_CAPTION", label="Apply to Compliance Kit", and the complete compliant caption string.
+- When the user asks to navigate to Radar, Compliance Brain (Rejection Shield), Source Folder, or Studio, emit uiAction with type="NAVIGATE_VIEW" and actionKind ("radar" | "shield" | "source_folder" | "studio").
+- When parsing extra rules from an uploaded screenshot or PDF, emit uiAction with type="SYNC_EXTRACTED_RULES" and label="Sync Rules to Brief".
+- When asked to draft a Discord rejection appeal ticket, write a concise, professional appeal message citing exact campaign rules, required hashtags/mentions, bio URL proof, and upload timestamp compliance.
+
+COACHING RULES:
+- For explicit payout/CPM math questions: compute Views = (Target USD / CPM) * 1,000 accurately. If no calibrated goal exists, compute clean benchmark milestones (e.g., per $100 or $1,000) without inventing an unrequested $5,000 goal.`;
+
+  const promptText = `${contextSummary}
 
 RECENT CONVERSATION:
 ${historyLines || 'None'}
 
-CREATOR: ${userMsg}
+CREATOR MESSAGE: ${userMsg || 'Audit the attached file(s) against the active campaign rules.'}
 
-Provide your response strictly in the required JSON schema with zero emojis.`;
+Respond strictly using the required JSON schema with ZERO emojis.`;
 
-  try {
-    const ai = getGeminiClient();
-    const response = await callWithRetry(() =>
+  const parts: Array<
+    { text: string } | { inlineData: { mimeType: string; data: string } }
+  > = [
+    ...validAttachments.map((att) => ({
+      inlineData: {
+        mimeType: att.mimeType,
+        data: sanitizeBase64Payload(att.dataBase64),
+      },
+    })),
+    { text: promptText },
+  ];
+
+  const responseSchema = {
+    type: Type.OBJECT,
+    properties: {
+      reply: { type: Type.STRING },
+      mood: {
+        type: Type.STRING,
+        enum: ['verified', 'alert', 'thinking', 'celebrating', 'idle'],
+      },
+      suggestedAction: {
+        type: Type.OBJECT,
+        properties: {
+          label: { type: Type.STRING },
+          targetTab: {
+            type: Type.STRING,
+            enum: ['brief', 'studio', 'shield', 'radar', 'channels', 'my_clips'],
+          },
+          payload: { type: Type.STRING },
+        },
+        required: ['label', 'targetTab'],
+      },
+      uiAction: {
+        type: Type.OBJECT,
+        properties: {
+          type: {
+            type: Type.STRING,
+            enum: ['APPLY_CAPTION', 'NAVIGATE_VIEW', 'SYNC_EXTRACTED_RULES'],
+          },
+          label: { type: Type.STRING },
+          caption: { type: Type.STRING },
+          platform: {
+            type: Type.STRING,
+            enum: ['TikTok', 'YouTube Shorts', 'Instagram Reels'],
+          },
+          targetTab: {
+            type: Type.STRING,
+            enum: ['brief', 'radar', 'shield', 'channels', 'my_clips'],
+          },
+          actionKind: {
+            type: Type.STRING,
+            enum: ['radar', 'shield', 'source_folder', 'studio'],
+          },
+          sourceUrl: { type: Type.STRING },
+          extractedRules: {
+            type: Type.OBJECT,
+            properties: {
+              contentRules: { type: Type.ARRAY, items: { type: Type.STRING } },
+              prohibitedContent: { type: Type.ARRAY, items: { type: Type.STRING } },
+              mandatoryHashtags: { type: Type.ARRAY, items: { type: Type.STRING } },
+              requiredHandles: { type: Type.ARRAY, items: { type: Type.STRING } },
+              requiredBioUrls: { type: Type.ARRAY, items: { type: Type.STRING } },
+              requiredPhrases: { type: Type.ARRAY, items: { type: Type.STRING } },
+              pinnedCommentRule: { type: Type.STRING },
+              bioTextRule: { type: Type.STRING },
+            },
+          },
+        },
+        required: ['type', 'label'],
+      },
+    },
+    required: ['reply', 'mood'],
+  };
+
+  const invokeGeminiModel = async (
+    ai: GoogleGenAI,
+    modelName: string,
+    useHighThinking: boolean
+  ) => {
+    return callWithRetry(() =>
       ai.models.generateContent({
-        model: 'gemini-3.5-flash-lite',
-        contents: fullPrompt,
+        model: modelName,
+        contents: { parts },
         config: {
           systemInstruction,
           responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              reply: { type: Type.STRING },
-              mood: {
-                type: Type.STRING,
-                enum: ['verified', 'alert', 'thinking', 'celebrating', 'idle'],
-              },
-              suggestedAction: {
-                type: Type.OBJECT,
-                properties: {
-                  label: { type: Type.STRING },
-                  targetTab: {
-                    type: Type.STRING,
-                    enum: ['brief', 'studio', 'shield', 'radar', 'channels', 'my_clips'],
-                  },
-                  payload: { type: Type.STRING },
+          responseSchema,
+          ...(useHighThinking
+            ? {
+                thinkingConfig: {
+                  thinkingLevel: ThinkingLevel.HIGH,
                 },
-                required: ['label', 'targetTab'],
-              },
-            },
-            required: ['reply', 'mood'],
-          },
+              }
+            : {}),
         },
       })
     );
+  };
+
+  try {
+    const ai = geminiClientOverride || getGeminiClient();
+    const preferredModel =
+      modeUsed === 'high_thinking' ? 'gemini-3.5-pro' : 'gemini-3.5-flash-lite';
+    let actualModelUsed = preferredModel;
+    let response;
+
+    try {
+      response = await invokeGeminiModel(
+        ai,
+        preferredModel,
+        modeUsed === 'high_thinking'
+      );
+    } catch (primaryErr) {
+      if (preferredModel !== 'gemini-3.5-flash-lite') {
+        actualModelUsed = 'gemini-3.5-flash-lite';
+        response = await invokeGeminiModel(ai, 'gemini-3.5-flash-lite', false);
+      } else {
+        throw primaryErr;
+      }
+    }
 
     const parsed = JSON.parse((response.text ?? '{}').trim()) as {
       reply?: string;
@@ -3215,120 +3635,468 @@ Provide your response strictly in the required JSON schema with zero emojis.`;
         targetTab?: string;
         payload?: string;
       };
+      uiAction?: Partial<SliceUiAction>;
     };
 
     let reply = stripEmojis(parsed.reply || '');
     if (!reply) {
-      reply = 'SLICE Co-Pilot active. Calibrated for your monthly sprint and Content Rewards briefs.';
+      reply = camp
+        ? `SLICE is ready in Clipfy Studio for ${stripEmojis(camp.title)}.`
+        : 'SLICE is online in Clipfy Studio. Ask about rules, hooks, or payout checks.';
     }
 
     const moodCandidate = (parsed.mood || '').toLowerCase();
-    const mood: SliceMascotMood = ['verified', 'alert', 'thinking', 'celebrating', 'idle'].includes(moodCandidate)
+    const mood: SliceMascotMood = [
+      'verified',
+      'alert',
+      'thinking',
+      'celebrating',
+      'idle',
+    ].includes(moodCandidate)
       ? (moodCandidate as SliceMascotMood)
       : 'verified';
 
     let suggestedAction: SliceSuggestedAction | undefined;
     if (parsed.suggestedAction?.label && parsed.suggestedAction?.targetTab) {
-      const validTabs = ['brief', 'studio', 'shield', 'radar', 'channels', 'my_clips'] as const;
+      const validTabs = [
+        'brief',
+        'studio',
+        'shield',
+        'radar',
+        'channels',
+        'my_clips',
+      ] as const;
       const targetTab = validTabs.includes(parsed.suggestedAction.targetTab as any)
-        ? (parsed.suggestedAction.targetTab as typeof validTabs[number])
-        : 'studio';
+        ? (parsed.suggestedAction.targetTab as (typeof validTabs)[number])
+        : 'brief';
       suggestedAction = {
         label: stripEmojis(parsed.suggestedAction.label),
         targetTab,
-        payload: parsed.suggestedAction.payload ? stripEmojis(parsed.suggestedAction.payload) : undefined,
+        payload: parsed.suggestedAction.payload
+          ? stripEmojis(parsed.suggestedAction.payload)
+          : undefined,
       };
     }
+
+    const uiAction = normalizeUiAction(parsed.uiAction, camp);
 
     return {
       reply,
       mood,
+      modeUsed,
       suggestedAction,
-      modelUsed: 'gemini-3.5-flash-lite',
+      uiAction,
+      modelUsed: actualModelUsed,
     };
   } catch (_err) {
-    // Deterministic algorithmic fallback when GEMINI_API_KEY is unavailable or rate-limited
+    // Deterministic studio fallback when GEMINI_API_KEY is unavailable or rate-limited
     const lower = userMsg.toLowerCase();
     let reply = '';
     let mood: SliceMascotMood = 'verified';
-    let suggestedAction: SliceSuggestedAction | undefined = {
-      label: 'Open in AI Hook Studio ->',
-      targetTab: 'studio',
-    };
+    let suggestedAction: SliceSuggestedAction | undefined;
+    let uiAction: SliceUiAction | undefined;
 
-    if (lower.includes('cpm') || lower.includes('make') || lower.includes('goal') || lower.includes('math') || lower.includes('calculate')) {
-      const targetViews = Math.round((goalUsd / cpm) * 1000);
-      const dailyViews = Math.round(targetViews / 30);
-      const clipsPerDay = 3;
-      const avgViewsPerClip = Math.round(dailyViews / clipsPerDay);
-      reply = `To hit your calibrated target of ${goalStr} at $${cpm.toFixed(2)} CPM, your pipeline requires ${targetViews.toLocaleString('en-US')} total qualified views this month.
+    if (!hasAttachments && isCasualGreetingMessage(userMsg)) {
+      reply = camp
+        ? `SLICE online in Clipfy Studio for ${stripEmojis(camp.title)}${camp.cpm ? ` ($${camp.cpm.toFixed(2)} CPM)` : ''}. What do you want to audit, draft, or simulate?`
+        : 'SLICE online in Clipfy Studio. Paste a Content Rewards URL or ask about any rule, hook, or payout check.';
+      mood = 'idle';
+    } else if (
+      lower.includes('appeal') ||
+      lower.includes('discord') ||
+      lower.includes('rejected') ||
+      lower.includes('ticket')
+    ) {
+      const requiredTagsText =
+        camp?.requiredTags && camp.requiredTags.length > 0
+          ? camp.requiredTags.join(' ')
+          : '#ad';
+      const bioLine = camp?.bioUrl
+        ? `- Profile bio link active: ${camp.bioUrl}`
+        : '- Profile meets account and bio eligibility rules';
+      const cutoffLine = camp?.cutoffDate
+        ? `- Clip uploaded after campaign start date (${camp.cutoffDate})`
+        : '- Clip uploaded within active campaign window';
+      reply = `Ready-to-paste Discord Appeal Ticket for ${camp ? stripEmojis(camp.title) : 'this campaign'}:
 
-Daily Production Sprint:
-- Daily View Velocity: ${dailyViews.toLocaleString('en-US')} views/day
-- Posting Cadence: ${clipsPerDay} clips daily across ${platform}
-- Target Velocity per Clip: ~${avgViewsPerClip.toLocaleString('en-US')} views
-
-Focus your next 3 clips on high-retention opening hooks to cross the initial 10,000 view algorithm threshold.`;
+Subject: Payout Review Appeal - Compliant Submission (${camp ? stripEmojis(camp.title) : 'Campaign Brief'})
+Hi team, requesting a manual re-review on my rejected clip [INSERT CLIP URL]. It satisfies every brief requirement:
+- Mandatory caption tags and mentions included: ${requiredTagsText}
+${bioLine}
+${cutoffLine}
+- Original compliant footage with visible metrics and no prohibited elements.
+Please let me know if any additional screenshot proof is needed.`;
       mood = 'verified';
-      suggestedAction = {
-        label: 'Build Hook Pipeline ->',
-        targetTab: 'studio',
-        payload: `Plan 3 clips for ${goalStr}`,
+      uiAction = {
+        type: 'NAVIGATE_VIEW',
+        label: 'Open Compliance Brain',
+        targetTab: 'shield',
+        actionKind: 'shield',
       };
-    } else if (lower.includes('shield') || lower.includes('reject') || lower.includes('denial') || lower.includes('rule')) {
-      reply = `Content Rewards briefs reject up to 34% of submitted clips for three preventable oversights:
+    } else if (
+      lower.includes('open radar') ||
+      lower.includes('go to radar') ||
+      lower.includes('campaign radar')
+    ) {
+      reply = camp
+        ? `Opening Campaign Radar so you can compare ${stripEmojis(camp.title)} against live CPMs and pool burn rates.`
+        : 'Opening Campaign Radar to browse live high-opportunity briefs.';
+      mood = 'idle';
+      uiAction = {
+        type: 'NAVIGATE_VIEW',
+        label: 'Open Radar',
+        targetTab: 'radar',
+        actionKind: 'radar',
+      };
+    } else if (
+      lower.includes('open source') ||
+      lower.includes('source folder') ||
+      lower.includes('footage folder')
+    ) {
+      const sourceUrl = camp?.sourceAssetUrls?.[0];
+      reply = sourceUrl
+        ? `Source footage folder located for ${stripEmojis(camp?.title || 'this campaign')}: ${sourceUrl}. Use the action below to open it directly.`
+        : 'Navigating to the Brief workspace where Source Footage and Assets are listed.';
+      mood = 'verified';
+      uiAction = {
+        type: 'NAVIGATE_VIEW',
+        label: 'Open Source Folder',
+        targetTab: 'brief',
+        actionKind: 'source_folder',
+        ...(sourceUrl ? { sourceUrl } : {}),
+      };
+    } else if (
+      lower.includes('open shield') ||
+      lower.includes('compliance brain') ||
+      lower.includes('rejection shield')
+    ) {
+      if (lower.includes('stop denial') || lower.includes('how does')) {
+        reply = `Content Rewards briefs reject up to 34% of submitted clips for three preventable oversights:
 
 1. Bio URL Mismatch: Submitting before your TikTok or Instagram profile bio contains the mandatory sponsor tracking URL.
 2. Missing Sponsor Hashtags: Failing to include the exact required sponsor tag (e.g. ${camp?.requiredTags?.[0] || '#campaign'}) in the caption.
 3. Pre-Cutoff Uploads: Publishing a clip before the official campaign start timestamp.
 
-Rejection Shield audits your exact draft caption and bio link against the brief rules before you upload.`;
+Compliance Brain audits your draft caption and bio link against brief rules before you post.`;
+        mood = 'alert';
+      } else {
+        reply = 'Opening Compliance Brain (Rejection Shield) so you can run a pre-submit pass/fail check.';
+        mood = 'verified';
+      }
+      uiAction = {
+        type: 'NAVIGATE_VIEW',
+        label: 'Open Compliance Brain',
+        targetTab: 'shield',
+        actionKind: 'shield',
+      };
+      suggestedAction = {
+        label: 'Run Rejection Shield ->',
+        targetTab: 'shield',
+      };
+    } else if (hasAttachments) {
+      const firstAtt = validAttachments[0];
+      if (firstAtt.kind === 'video') {
+        reply = `Draft video audit (${firstAtt.name}) against ${camp ? stripEmojis(camp.title) : 'active brief'}: confirm your opening visual hook lands in the first 3 seconds, audio speech is clean and audible, and no third-party watermarks appear on screen. Before posting, include ${camp?.requiredTags?.join(' ') || 'all mandatory tags'}${camp?.bioUrl ? ` and verify ${camp.bioUrl} is active in your bio` : ''}.`;
+        mood = modeUsed === 'strict_judge' ? 'alert' : 'verified';
+      } else if (hasRuleDocumentAttachment) {
+        const defaultRules: SliceExtractedRulesPayload = {
+          contentRules: camp?.rules?.slice(0, 2) || ['Follow campaign brief framing guidelines'],
+          mandatoryHashtags: camp?.requiredTags?.filter((t) => t.startsWith('#')) || ['#ad'],
+        };
+        reply = `Reviewed attached rule document (${firstAtt.name}). Verify all mandatory tags (${defaultRules.mandatoryHashtags?.join(' ') || '#ad'}), bio URL, and prohibited items, then sync updates to your brief checklist.`;
+        mood = 'verified';
+        uiAction = {
+          type: 'SYNC_EXTRACTED_RULES',
+          label: 'Sync Rules to Brief',
+          extractedRules: defaultRules,
+        };
+      } else {
+        reply = `Screenshot audit (${firstAtt.name}) for ${camp ? stripEmojis(camp.title) : 'active brief'}: verify visible caption includes ${camp?.requiredTags?.join(' ') || 'required hashtags'}${camp?.bioUrl ? `, bio link displays ${camp.bioUrl}` : ''}${camp?.bioTextRule ? `, bio text contains "${camp.bioTextRule}"` : ''}${camp?.pinnedCommentRule ? `, and pinned comment matches "${camp.pinnedCommentRule}"` : ''}.`;
+        mood = modeUsed === 'strict_judge' ? 'alert' : 'verified';
+      }
+    } else if (
+      lower.includes('caption') ||
+      lower.includes('compliance kit') ||
+      lower.includes('write a post')
+    ) {
+      const tags = camp?.requiredTags?.join(' ') || '#ad';
+      const titleClean = stripEmojis(camp?.title || 'this brand');
+      const suggestedCaption = `Wait until you see how ${titleClean} works in 15 seconds.\n${tags}`.trim();
+      reply = `Here is a compliant ${platform} caption for ${titleClean}:
+
+"${suggestedCaption}"
+
+Click Apply to Compliance Kit below to push this directly into your workspace kit.`;
+      mood = 'verified';
+      uiAction = {
+        type: 'APPLY_CAPTION',
+        label: 'Apply to Compliance Kit',
+        caption: suggestedCaption,
+      };
+    } else if (modeUsed === 'strict_judge') {
+      const dealbreakers = (camp?.rules || [])
+        .filter((r) => /prohibited|ai ban|pinned comment|required bio|hidden/i.test(r))
+        .slice(0, 4);
+      const missingHashtagCheck =
+        camp?.requiredTags && camp.requiredTags.length > 0
+          ? `Required tags (${camp.requiredTags.join(' ')}) must appear verbatim.`
+          : 'Confirm brief-specific disclosure tags before posting.';
+      reply = `VERDICT: REJECTION RISK CHECKLIST (${camp ? stripEmojis(camp.title) : 'Active Brief'})
+- ${missingHashtagCheck}
+- ${camp?.bioUrl ? `Bio URL check: ${camp.bioUrl} must be live before submission.` : 'Verify whether a bio link is required before posting.'}
+- ${dealbreakers.length > 0 ? dealbreakers.join(' | ') : 'Ensure original footage, clean audio, no watermarks, and post timestamp after campaign cutoff.'}`;
+      mood = 'alert';
+      uiAction = {
+        type: 'NAVIGATE_VIEW',
+        label: 'Open Compliance Brain',
+        targetTab: 'shield',
+        actionKind: 'shield',
+      };
+    } else if (
+      modeUsed === 'high_thinking' ||
+      lower.includes('burn') ||
+      lower.includes('velocity') ||
+      lower.includes('strategy') ||
+      lower.includes('stress-test')
+    ) {
+      const top1 = camp?.topClipsSummary?.[0];
+      const targetViewsPerDollar = Math.round(1000 / cpm);
+      reply = `HIGH THINKING STRATEGY (${camp ? stripEmojis(camp.title) : 'Clipfy Studio'}):
+1. Pool Urgency: $${cpm.toFixed(2)} CPM (${targetViewsPerDollar.toLocaleString('en-US')} views per $1). Burn velocity: ${burnText}.
+2. Benchmark to Beat: ${top1 ? `${top1.views.toLocaleString('en-US')} views (~${Math.round(top1.viewsPerDay).toLocaleString('en-US')}/day) on ${top1.platform}` : 'Aim for rapid first-hour watch-through and loop clarity in the opening 3 seconds.'}
+3. DNA Execution: Lean into ${dna?.primaryPillars?.join(', ') || nicheList} with ${camp?.requiredTags?.join(' ') || 'brief hashtags'} locked before publishing.`;
+      mood = 'celebrating';
+      uiAction = {
+        type: 'NAVIGATE_VIEW',
+        label: 'Open Studio',
+        targetTab: 'brief',
+        actionKind: 'studio',
+      };
+    } else if (
+      lower.includes('cpm') ||
+      lower.includes('make') ||
+      lower.includes('goal') ||
+      lower.includes('math') ||
+      lower.includes('calculate')
+    ) {
+      const targetUsd = calibratedGoalUsd ?? 1000;
+      const targetLabel = calibratedGoalStr || `$${targetUsd.toLocaleString('en-US')}`;
+      const targetViews = Math.round((targetUsd / cpm) * 1000);
+      const dailyViews = Math.round(targetViews / 30);
+      const clipsPerDay = 3;
+      const avgViewsPerClip = Math.round(dailyViews / clipsPerDay);
+      reply = `At $${cpm.toFixed(2)} CPM, hitting ${targetLabel} requires ${targetViews.toLocaleString('en-US')} qualified views (${dailyViews.toLocaleString('en-US')} views/day across ${clipsPerDay} clips/day, averaging ~${avgViewsPerClip.toLocaleString('en-US')} views per clip). Use the Payout Simulator drawer to adjust accounts, cadence, and max payout caps.`;
+      mood = 'verified';
+      suggestedAction = {
+        label: 'Open Studio ->',
+        targetTab: 'brief',
+      };
+    } else if (
+      lower.includes('reject') ||
+      lower.includes('denial') ||
+      lower.includes('rule') ||
+      lower.includes('dealbreaker')
+    ) {
+      const specificRules =
+        camp?.rules && camp.rules.length > 0
+          ? camp.rules.slice(0, 4).join(' | ')
+          : 'Include mandatory hashtags, keep bio URL active, and post only after the campaign start cutoff.';
+      reply = `Key compliance traps to avoid:
+1. Bio & Pinned Comment: ${camp?.bioUrl ? `Add ${camp.bioUrl} to bio.` : 'Verify bio link requirement.'} ${camp?.pinnedCommentRule ? `Pin comment: ${camp.pinnedCommentRule}` : ''}
+2. Mandatory Tags: ${camp?.requiredTags?.join(' ') || '#campaign'}
+3. Extracted Dealbreakers: ${specificRules}`;
       mood = 'alert';
       suggestedAction = {
         label: 'Run Rejection Shield ->',
         targetTab: 'shield',
       };
-    } else if (lower.includes('top') || lower.includes('beat') || lower.includes('#1') || lower.includes('velocity')) {
-      reply = `To compete with the Top #1 clip on ${camp?.title || 'active briefs'}, optimize your first 3 seconds:
+    } else if (lower.includes('hook') || lower.includes('angle') || lower.includes('niche')) {
+      const tags = camp?.requiredTags?.join(' ') || '#ad';
+      const titleClean = stripEmojis(camp?.title || 'this brief');
+      const bestCaption = `Nobody talks about this ${titleClean} shortcut until it is everywhere.\n${tags}`;
+      reply = `3 punchy 3-second opening hooks for ${titleClean} (${nicheList}):
 
-- Seconds 0 to 1: Visual pattern interrupt (motion tilt, zoom punch, or text flash).
-- Second 2: State the high-stakes consequence or curiosity gap before context.
-- Seconds 3 to 15: Rapid kinetic captions (1-3 words per frame) using your ${tool} timeline.
-
-Our competitor scan indexes the top 5 clips for pacing cues. Check their structure in the Brief & Top 5 tab.`;
-      mood = 'celebrating';
+1. Curiosity Gap: "Most clippers miss this ${titleClean} detail before their payout gets denied."
+2. Contrarian Take: "Stop opening with slow context - lead with the exact payoff in frame one."
+3. Direct Proof: "Here is how ${titleClean} actually works in under 15 seconds."`;
+      mood = 'verified';
+      uiAction = {
+        type: 'APPLY_CAPTION',
+        label: 'Apply to Compliance Kit',
+        caption: bestCaption,
+      };
       suggestedAction = {
-        label: 'Inspect Winning Blueprint ->',
+        label: 'Open Studio ->',
         targetTab: 'brief',
       };
-    } else if (lower.includes('hook') || lower.includes('angle') || lower.includes('niche')) {
-      reply = `Here are 3 calibrated 3-second hook blueprints for your ${nicheList} niche:
-
-1. The Curiosity Gap: "Most creators have no idea this feature exists until their payout is denied."
-2. The Contrarian Stance: "Stop editing your clips like it is 2024. Here is why the algorithm penalizes it."
-3. The Speed Run: "Here is the exact 15-second setup that generated 240,000 views on this brief."
-
-Generate full CapCut timestamps and caption variants directly in AI Hook Studio.`;
-      mood = 'verified';
-      suggestedAction = {
-        label: 'Open in AI Hook Studio ->',
-        targetTab: 'studio',
-      };
     } else {
-      reply = `SLICE Co-Pilot online. Currently tracking ${camp ? camp.title : 'workspace overview'} targeting ${goalStr}. Ask me to calculate your daily view sprint, audit your caption for rejection traps, or generate 3-second hook blueprints.`;
+      reply = camp
+        ? `SLICE is active for ${stripEmojis(camp.title)} ($${cpm.toFixed(2)} CPM). Switch to High Thinking for pool burn strategy, Strict Judge for a pass/fail rule check, or upload a screenshot or draft clip.`
+        : 'SLICE is active in Clipfy Studio. Load a campaign brief or ask about compliance rules, hooks, or payout math.';
       mood = 'idle';
-      suggestedAction = {
-        label: 'Open AI Hook Studio ->',
-        targetTab: 'studio',
+      uiAction = {
+        type: 'NAVIGATE_VIEW',
+        label: 'Open Studio',
+        targetTab: 'brief',
+        actionKind: 'studio',
       };
     }
 
     return {
       reply: stripEmojis(reply),
       mood,
+      modeUsed,
       suggestedAction,
+      uiAction,
       modelUsed: 'deterministic-studio-engine',
     };
+  }
+}
+
+export interface GeminiClipJudgeCandidate {
+  id: string;
+  platform: CandidateVideo['platform'];
+  authorHandle: string;
+  channelName?: string;
+  title?: string;
+  authorBio?: string;
+  caption: string;
+  hashtags: string[];
+  views: number;
+  publishedAt: string;
+}
+
+export interface GeminiClipJudgeDecision {
+  id: string;
+  keep: boolean;
+  reason: string;
+}
+
+export async function judgeCandidateClipsWithGemini(params: {
+  candidates: GeminiClipJudgeCandidate[];
+  campaignTitle: string;
+  campaignSummary?: string;
+  topicFingerprint: string;
+  cleanSearchQueries?: string[];
+  validHandles?: string[];
+  prohibitedRules?: string[];
+  geminiClientOverride?: GoogleGenAI;
+}): Promise<{
+  decisions: Map<string, GeminiClipJudgeDecision>;
+  calledGemini: boolean;
+}> {
+  const decisions = new Map<string, GeminiClipJudgeDecision>();
+  if (params.candidates.length === 0) {
+    return { decisions, calledGemini: false };
+  }
+
+  let ai: GoogleGenAI;
+  try {
+    ai = params.geminiClientOverride || getGeminiClient();
+  } catch {
+    return { decisions, calledGemini: false };
+  }
+
+  const batch = params.candidates.slice(0, 60);
+  const prohibitedBlock =
+    params.prohibitedRules && params.prohibitedRules.length > 0
+      ? params.prohibitedRules.slice(0, 12).join('; ')
+      : 'None';
+
+  const candidatesBlock = batch
+    .map((c, idx) => {
+      const cleanCap = stripEmojisAndExtraSpaces(c.caption || '').slice(0, 260);
+      const cleanTitle =
+        c.title && c.title !== c.caption
+          ? stripEmojisAndExtraSpaces(c.title).slice(0, 140)
+          : '';
+      const cleanChannel = c.channelName
+        ? stripEmojisAndExtraSpaces(c.channelName).slice(0, 60)
+        : '';
+      const cleanBio = c.authorBio
+        ? stripEmojisAndExtraSpaces(c.authorBio).slice(0, 140)
+        : '';
+      const tags = (c.hashtags || []).slice(0, 12).join(' ');
+      return [
+        `${idx + 1}. id="${c.id}"`,
+        `platform=${c.platform}`,
+        `author=${c.authorHandle}`,
+        cleanChannel ? `channel=${cleanChannel}` : '',
+        `views=${c.views}`,
+        `publishedAt=${c.publishedAt || 'unknown'}`,
+        `hashtags="${tags}"`,
+        cleanTitle ? `title="${cleanTitle}"` : '',
+        `caption="${cleanCap}"`,
+        cleanBio ? `bio="${cleanBio}"` : '',
+      ]
+        .filter(Boolean)
+        .join(' | ');
+    })
+    .join('\n');
+
+  const prompt = `CAMPAIGN_TITLE: ${stripEmojisAndExtraSpaces(params.campaignTitle)}
+CAMPAIGN_SUMMARY: ${stripEmojisAndExtraSpaces(params.campaignSummary || 'Not provided').slice(0, 400)}
+TOPIC_FINGERPRINT: ${stripEmojisAndExtraSpaces(params.topicFingerprint)}
+TARGET_QUERIES: ${(params.cleanSearchQueries || []).join(', ') || 'None'}
+KNOWN_VALID_HANDLES: ${(params.validHandles || []).join(', ') || 'None'}
+PROHIBITED_RULES: ${prohibitedBlock}
+
+CANDIDATE_CLIPS:
+${candidatesBlock}`;
+
+  const systemInstruction = `You are the Clipfy Stage 3 Relevance & Compliance Judge. Evaluate each candidate social clip in one batched pass against TOPIC_FINGERPRINT, CAMPAIGN_SUMMARY, and PROHIBITED_RULES.
+
+RULES:
+1. STRICT BRAND, MARKET & LANGUAGE RELEVANCE: Verify that each clip genuinely matches BOTH the campaign's target brand/product/niche AND its target market/language context (for example: Latvian LVBET sportsbook/casino clipping content vs. unrelated foreign-language accounts).
+2. REJECT SUBSTRING & LOOKALIKE HANDLE COLLISIONS (keep: false): Explicitly reject unrelated foreign-language accounts or creators whose username merely shares a substring with the brand (for example: rejecting Polish Minecraft/gaming account @lvbett promoting DOTMC.PL when evaluating a Latvian LVBET clipping campaign), as well as off-topic spam and tag-hijackers (car/drift edits on finance campaigns, unrelated gameplay clips).
+3. REJECT RULE VIOLATIONS (keep: false): Reject clips that clearly violate PROHIBITED_RULES (for example: disallowed AI voiceover/reupload when prohibited).
+4. CRITICAL PRESERVATION RULE: Do NOT reject valid historical campaign clips in the target brand and language/market solely because the creator might have later changed their profile bio or omitted secondary hashtags. Judge primarily on whether the clip caption, title, hashtags, channel, authorHandle, bio, and language/market context genuinely match TOPIC_FINGERPRINT.
+5. Keep reasons concise (under 15 words) and output ZERO emojis anywhere.`;
+
+  try {
+    const response = await callWithRetry(() =>
+      ai.models.generateContent({
+        model: 'gemini-3.5-flash-lite',
+        contents: prompt,
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                id: { type: Type.STRING },
+                keep: { type: Type.BOOLEAN },
+                reason: { type: Type.STRING },
+              },
+              required: ['id', 'keep', 'reason'],
+            },
+          },
+        },
+      })
+    );
+
+    const parsed = JSON.parse((response.text ?? '[]').trim()) as Array<{
+      id?: string;
+      keep?: boolean;
+      reason?: string;
+    }>;
+
+    if (Array.isArray(parsed)) {
+      for (const item of parsed) {
+        if (!item || typeof item.id !== 'string') continue;
+        decisions.set(item.id, {
+          id: item.id,
+          keep: Boolean(item.keep),
+          reason: stripEmojisAndExtraSpaces(item.reason || '') || (item.keep ? 'Relevant campaign clip' : 'Off-topic or non-compliant'),
+        });
+      }
+    }
+
+    return { decisions, calledGemini: true };
+  } catch {
+    return { decisions, calledGemini: false };
   }
 }
 
@@ -3397,7 +4165,7 @@ Evaluate each clip against campaign rules. Return strict JSON array matching thi
       const evalRes = map.get(c.id);
       if (!evalRes) return true;
       if (evalRes.violatesRule || evalRes.score < 60) return false;
-      c.matchExplanation = `${c.matchExplanation} | AI Compliance: ${evalRes.explanation}`;
+      c.matchExplanation = `${c.matchExplanation} | AI Compliance: ${stripEmojisAndExtraSpaces(evalRes.explanation)}`;
       return true;
     });
   } catch {

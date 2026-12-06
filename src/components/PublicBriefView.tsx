@@ -157,6 +157,24 @@ export function PublicBriefView({
           <div className="space-y-6">
             {/* Hero Brief Overview Card */}
             <section className="bg-[#111113] border border-zinc-800 rounded-2xl p-5 sm:p-7 space-y-6">
+              {/* Top Studio Header & Badge */}
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-zinc-800/80">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-500/10 border border-emerald-500/30 text-[11px] font-code font-semibold text-emerald-300">
+                  Audited with Clipfy Studio
+                </span>
+                {snapshot.brandLogoUrl && sanitizeHttpUrl(snapshot.brandLogoUrl) && (
+                  <a
+                    href={sanitizeHttpUrl(snapshot.brandLogoUrl)!}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#09090B] border border-zinc-800 hover:border-zinc-700 text-xs font-medium text-zinc-300 transition-colors"
+                  >
+                    <span>Download Brand Logo</span>
+                    <ExternalLink className="w-3.5 h-3.5 text-zinc-400" />
+                  </a>
+                )}
+              </div>
+
               <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-5">
                 <div className="space-y-3 flex-1 min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
@@ -219,18 +237,25 @@ export function PublicBriefView({
 
               {/* Metrics Grid */}
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 pt-4 border-t border-zinc-800/80">
-                <div className="rounded-xl bg-[#09090B] border border-zinc-800 p-3.5">
+                <div className="rounded-xl bg-[#09090B] border border-zinc-800 p-3.5 space-y-1">
                   <div className="text-[11px] font-code text-zinc-400 flex items-center gap-1.5">
                     <DollarSign className="w-3.5 h-3.5 text-emerald-400" />
                     CPM Rate
                   </div>
-                  <div className="text-lg font-bold text-emerald-400 mt-1 font-code">
+                  <div className="text-lg font-bold text-emerald-400 font-code">
                     ${Number(snapshot.cpmRate || 0).toLocaleString('en-US', {
                       minimumFractionDigits: 2,
                       maximumFractionDigits: 2,
                     })}{' '}
                     / 1K
                   </div>
+                  {snapshot.platformCpms && (snapshot.platformCpms.tiktok !== undefined || snapshot.platformCpms.instagram !== undefined || snapshot.platformCpms.youtube !== undefined) && (
+                    <div className="pt-1 text-[10px] font-code text-zinc-400 flex flex-wrap gap-2">
+                      {snapshot.platformCpms.tiktok !== undefined && <span>TikTok ${snapshot.platformCpms.tiktok.toFixed(2)}</span>}
+                      {snapshot.platformCpms.instagram !== undefined && <span>IG ${snapshot.platformCpms.instagram.toFixed(2)}</span>}
+                      {snapshot.platformCpms.youtube !== undefined && <span>YT ${snapshot.platformCpms.youtube.toFixed(2)}</span>}
+                    </div>
+                  )}
                 </div>
 
                 <div className="rounded-xl bg-[#09090B] border border-zinc-800 p-3.5">

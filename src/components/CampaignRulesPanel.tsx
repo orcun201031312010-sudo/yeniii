@@ -52,6 +52,8 @@ import {
   inferRecurringHashtagsFromClips,
   isStandaloneSourceLabelNoise,
   normalizeAllowedPlatforms,
+  sanitizeComplianceKitHashtags,
+  sanitizeComplianceKitMentions,
   selectPrimaryRequiredBioUrl,
   stripTrailingSourceLabel,
 } from '../../shared/engine';
@@ -79,6 +81,9 @@ interface CampaignRulesPanelProps {
   watchingBusy?: boolean;
   isPro?: boolean;
   onOpenUpgrade?: () => void;
+  customCaptionOverride?: string;
+  onClearCustomCaptionOverride?: () => void;
+  highlightStudioAnchor?: boolean;
 }
 
 type KitPlatform = 'TikTok' | 'YouTube Shorts' | 'Instagram Reels';
@@ -123,6 +128,9 @@ export function CampaignRulesPanel({
   watchingBusy = false,
   isPro = false,
   onOpenUpgrade,
+  customCaptionOverride,
+  onClearCustomCaptionOverride,
+  highlightStudioAnchor = false,
 }: CampaignRulesPanelProps) {
   const channelFit = useMemo(
     () => (clipperDna ? computeCampaignChannelFit(clipperDna, campaign) : null),
@@ -219,15 +227,18 @@ export function CampaignRulesPanel({
   const accountMaterials = (campaign.materials || []).filter(
     (m) => m.type === 'Example Account' || m.type === 'Example Channel'
   );
-  const allHandles = dedupeNormalizedHandles([
-    ...(rules.requiredHandles || []),
-    ...accountMaterials
-      .map((m) => {
-        const match = m.url.match(/@[A-Za-z0-9._-]+/);
-        return match ? match[0] : m.label;
-      })
-      .filter(Boolean),
-  ]);
+  const allHandles = sanitizeComplianceKitMentions(
+    dedupeNormalizedHandles([
+      ...(campaign.searchStrategy?.complianceKitMentions || []),
+      ...(rules.requiredHandles || []),
+      ...accountMaterials
+        .map((m) => {
+          const match = m.url.match(/@[A-Za-z0-9._-]+/);
+          return match ? match[0] : '';
+        })
+        .filter(Boolean),
+    ])
+  );
 
   const hasCpm =
     typeof campaign.cpmRate === 'number' &&
@@ -321,14 +332,37 @@ export function CampaignRulesPanel({
     return [...pool].sort((a, b) => (b.views || 0) - (a.views || 0))[0] || null;
   }, [topOrAllVideos]);
 
-  const readyToPostKit = useMemo(
-    () => buildReadyToPostCaption(campaign, kitPlatform),
-    [campaign, kitPlatform]
-  );
-
   const effectiveHashtags = useMemo(() => {
-    return rules.mandatoryHashtags || [];
-  }, [rules.mandatoryHashtags]);
+    const rawTags =
+      campaign.adminOverrideHashtags && campaign.adminOverrideHashtags.length > 0
+        ? campaign.adminOverrideHashtags
+        : campaign.searchStrategy?.complianceKitHashtags &&
+          campaign.searchStrategy.complianceKitHashtags.length > 0
+        ? campaign.searchStrategy.complianceKitHashtags
+        : rules.mandatoryHashtags || [];
+    return sanitizeComplianceKitHashtags(rawTags);
+  }, [
+    campaign.adminOverrideHashtags,
+    campaign.searchStrategy?.complianceKitHashtags,
+    rules.mandatoryHashtags,
+  ]);
+
+  const readyToPostKit = useMemo(() => {
+    const base = buildReadyToPostCaption(campaign, kitPlatform);
+    const trimmedOverride = (customCaptionOverride || '').trim();
+    if (!trimmedOverride) return base;
+    const missingHandles = allHandles.filter(
+      (h) => !trimmedOverride.toLowerCase().includes(h.toLowerCase())
+    );
+    const missingTags = effectiveHashtags.filter(
+      (t) => !trimmedOverride.toLowerCase().includes(t.toLowerCase())
+    );
+    const tail = [...missingHandles, ...missingTags].join(' ').trim();
+    return {
+      ...base,
+      caption: tail ? `${trimmedOverride}\n${tail}` : trimmedOverride,
+    };
+  }, [campaign, kitPlatform, customCaptionOverride, allHandles, effectiveHashtags]);
 
   const checklistItems = useMemo(() => {
     const items: { id: string; label: string }[] = [];
@@ -1379,7 +1413,15 @@ export function CampaignRulesPanel({
           </div>
 
           {/* Card 3: Instant Studio Actions */}
-          <div className="rounded-lg bg-[#09090B] border border-zinc-800/80 p-4 flex flex-col justify-between gap-3">
+          <div
+            id="instant-studio-actions"
+            tabIndex={-1}
+            className={`rounded-lg bg-[#09090B] border p-4 flex flex-col justify-between gap-3 transition-all outline-none ${
+              highlightStudioAnchor
+                ? 'border-emerald-400/70 ring-2 ring-emerald-400/30'
+                : 'border-zinc-800/80'
+            }`}
+          >
             <div className="space-y-1">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
                 <Zap className="w-3.5 h-3.5 text-amber-400 shrink-0" strokeWidth={1.75} />
@@ -1464,8 +1506,14 @@ export function CampaignRulesPanel({
 
       {/* Ready-to-Post Compliance Kit + Pre-Post Checklist */}
       <div
+        id="ready-to-post-compliance-kit"
+        tabIndex={-1}
         aria-label="Ready-to-Post Compliance Kit"
-        className="relative z-10 rounded-lg bg-[#09090B] border border-zinc-800/80 p-4 sm:p-5 space-y-4"
+        className={`relative z-10 rounded-lg bg-[#09090B] border p-4 sm:p-5 space-y-4 transition-all outline-none ${
+          highlightStudioAnchor
+            ? 'border-emerald-400/70 ring-2 ring-emerald-400/30'
+            : 'border-zinc-800/80'
+        }`}
       >
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="space-y-0.5">
@@ -1511,10 +1559,26 @@ export function CampaignRulesPanel({
           {/* Caption & Bio Link */}
           <div className="rounded-lg bg-[#111113] border border-white/[0.08] p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-medium text-zinc-400">
-                {kitPlatform} Caption
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-medium text-zinc-400">
+                  {kitPlatform} Caption
+                </span>
+                {Boolean(customCaptionOverride?.trim()) && (
+                  <span className="text-[11px] font-medium text-emerald-400">
+                    SLICE Applied
+                  </span>
+                )}
+              </div>
               <div className="flex flex-wrap items-center gap-2">
+                {Boolean(customCaptionOverride?.trim()) && onClearCustomCaptionOverride && (
+                  <button
+                    type="button"
+                    onClick={onClearCustomCaptionOverride}
+                    className="h-8 px-2.5 rounded-lg bg-[#18181B] border border-zinc-800 hover:border-zinc-700 text-xs font-medium text-zinc-300 hover:text-zinc-100 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                  >
+                    Reset
+                  </button>
+                )}
                 {readyToPostKit.bioText && (
                   <button
                     type="button"
@@ -1648,8 +1712,10 @@ export function CampaignRulesPanel({
 
       {/* Source Footage & Assets Bar */}
       <div
+        id="source-footage-assets"
+        tabIndex={-1}
         aria-label="Source Footage and Assets"
-        className="rounded-lg bg-[#09090B] border border-zinc-800/80 p-4 space-y-3"
+        className="rounded-lg bg-[#09090B] border border-zinc-800/80 p-4 space-y-3 outline-none"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">

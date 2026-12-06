@@ -267,10 +267,12 @@ export function createAnalyzeRawRouter(
       };
       let queriesUsed: string[] = [];
       let platformDiagnostics: { tiktok?: string; youtube?: string; instagram?: string } = {};
+      let discoveryGeminiCallCount = 0;
 
       const shouldRunDiscovery =
         body.runDiscovery !== false &&
         (extracted.searchQueries.length > 0 ||
+          (extracted.searchStrategy?.cleanSearchQueries?.length ?? 0) > 0 ||
           (extracted.searchStrategy?.primaryHashtags.length ?? 0) > 0 ||
           (extracted.searchStrategy?.fallbackKeywords.length ?? 0) > 0);
       if (shouldRunDiscovery) {
@@ -299,6 +301,7 @@ export function createAnalyzeRawRouter(
           kpis = discovery.kpis;
           queriesUsed = discovery.queriesUsed;
           platformDiagnostics = discovery.platformDiagnostics;
+          discoveryGeminiCallCount = discovery.geminiCallCount || 0;
         } catch {
           // Keep structured rules even if external competitor discovery fails
         }
@@ -386,7 +389,7 @@ export function createAnalyzeRawRouter(
         if (!db.systemConfig.telemetry) {
           db.systemConfig.telemetry = { geminiCalls: 0, crayoJobs: 0, cacheHits: 0 };
         }
-        db.systemConfig.telemetry.geminiCalls += 1;
+        db.systemConfig.telemetry.geminiCalls += 1 + discoveryGeminiCallCount;
 
         appendActivity(db, {
           userId: req.user!.id,

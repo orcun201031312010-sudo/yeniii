@@ -20,6 +20,7 @@ import {
   extractRulesDeterministically,
   inspectCrJwtExpiry,
   isDirectSocialVideoUrl,
+  isDomainLikeHandle,
   mergeRules,
   normalizeCampaignSlug,
   normalizeContentRewardsUrl,
@@ -736,7 +737,9 @@ function isLoginGateHtml(html: string): boolean {
     /\b(sign\s+in\s+to\s+(?:continue|view|content\s*rewards)|log\s+in\s+to\s+(?:continue|view|content\s*rewards)|welcome\s+back,\s+sign\s+in|continue\s+with\s+google)\b/i.test(
       text
     ) &&
-    !/\b(rules|requirements|hashtags?|prohibited|max\s*payout|cpm)\b/i.test(combinedPayload)
+    !/\b(rules|requirements|hashtags?|prohibited|max\s*payout|cpm|noteikumi|prasības|prasibas|aizliegts|atļauts|reglas|requisitos|prohibido|richtlinien|règles|1k|views)\b/i.test(
+      combinedPayload
+    )
   ) {
     return true;
   }
@@ -814,7 +817,7 @@ function extractBalancedJsonSnippets(text: string): Record<string, unknown>[] {
 
   // Extract JSON objects embedded in RSC flight lines (e.g. "3:{...}" or raw "{...}")
   let i = 0;
-  while (i < text.length && objects.length < 180) {
+  while (i < text.length && objects.length < 400) {
     const start = text.indexOf('{', i);
     if (start < 0) break;
 
@@ -1056,15 +1059,59 @@ function findFallbackCampaignShapeNode(
   return null;
 }
 
+function extractTaggedContainers(html: string, openTagRegex: RegExp): string[] {
+  const fragments: string[] = [];
+  let match: RegExpExecArray | null;
+  const rx = new RegExp(openTagRegex.source, openTagRegex.flags.includes('g') ? openTagRegex.flags : `${openTagRegex.flags}g`);
+  while ((match = rx.exec(html)) !== null) {
+    const tagName = (match[1] || '').toLowerCase();
+    if (!tagName) continue;
+    const startIdx = match.index;
+    const openEnd = startIdx + match[0].length;
+    const tagTokenRx = new RegExp(`<(\\/)?${tagName}\\b[^>]*>`, 'gi');
+    tagTokenRx.lastIndex = openEnd;
+    let depth = 1;
+    let endIdx = -1;
+    let tokenMatch: RegExpExecArray | null;
+    while ((tokenMatch = tagTokenRx.exec(html)) !== null) {
+      if (tokenMatch[1] === '/') {
+        depth -= 1;
+        if (depth === 0) {
+          endIdx = tokenMatch.index + tokenMatch[0].length;
+          break;
+        }
+      } else if (!tokenMatch[0].endsWith('/>')) {
+        depth += 1;
+      }
+      if (tokenMatch.index - startIdx > 120_000) break;
+    }
+    if (endIdx > startIdx) {
+      fragments.push(html.slice(startIdx, endIdx));
+      rx.lastIndex = endIdx;
+    }
+  }
+  return fragments;
+}
+
 function stripSiblingCampaignBleed(html: string, targetSlug: string): string {
   // Remove header, nav, footer, aside sidebars that list unrelated campaigns
   let scoped = html
     .replace(/<(?:header|nav|footer|aside)\b[\s\S]*?<\/(?:header|nav|footer|aside)>/gi, ' ');
 
-  // Prefer <main> if it contains content
+  // Prefer <main> if it contains content, while ALSO preserving modal/dialog/portal/accordion/details containers outside <main>
   const mainMatch = scoped.match(/<main\b[^>]*>([\s\S]*?)<\/main>/i);
   if (mainMatch?.[1] && stripHtmlToText(mainMatch[1]).length > 40) {
-    scoped = mainMatch[1];
+    const outsideMain = scoped.replace(mainMatch[0], ' ');
+    const portalFragments = extractTaggedContainers(
+      outsideMain,
+      /<(div|section|article|dialog|details)\b[^>]*(?:role=["']dialog["']|aria-modal=["']true["']|data-radix-portal|data-state=["'](?:open|closed)["']|class=["'][^"']*(?:accordion|collapsible|requirements|brief|modal|drawer|dialog|line-clamp)[^"']*["'])[^>]*>/i
+    );
+    const detailsFragments = extractTaggedContainers(outsideMain, /<(details)\b[^>]*>/i);
+    const extraFragments = Array.from(new Set([...portalFragments, ...detailsFragments]));
+    scoped =
+      extraFragments.length > 0
+        ? `${mainMatch[1]}\n${extraFragments.join('\n')}`
+        : mainMatch[1];
   }
 
   // Strip anchor cards linking to OTHER /c/campaigns/<other-slug>
@@ -1393,16 +1440,75 @@ export function isolateTargetCampaignContent(
       }
     }
 
-    const ruleParts = [
-      ...flattenRuleValue(matchedNode.rules),
-      ...flattenRuleValue(matchedNode.requirements),
-      ...flattenRuleValue(matchedNode.instructions),
-      ...flattenRuleValue(matchedNode.guidelines),
-      ...flattenRuleValue(matchedNode.prohibited),
-      ...flattenRuleValue(matchedNode.prohibitedContent),
-    ].filter(Boolean);
-    if (ruleParts.length > 0) {
-      jsonRulesText = Array.from(new Set(ruleParts)).join('\n');
+    const expandedRuleKeys = [
+      'rules',
+      'requirements',
+      'instructions',
+      'guidelines',
+      'prohibited',
+      'prohibitedContent',
+      'brief',
+      'briefText',
+      'expandedBrief',
+      'fullBrief',
+      'campaignBrief',
+      'fullDescription',
+      'contentGuidelines',
+      'restrictions',
+      'dosAndDonts',
+      'doNot',
+      'captionRules',
+      'bioRequirements',
+      'faq',
+      'steps',
+      'eligibility',
+      'details',
+      'campaignDetails',
+      'sections',
+      'accordions',
+      'terms',
+      'notes',
+      'additionalNotes',
+    ] as const;
+
+    const ruleParts: string[] = [];
+    for (const rk of expandedRuleKeys) {
+      if (matchedNode[rk] !== undefined) {
+        ruleParts.push(...flattenRuleValue(matchedNode[rk]));
+      }
+    }
+
+    // Aggregate secondary RSC/JSON objects belonging to the same campaign (e.g. collapsed modal/accordion chunks)
+    for (const extraObj of parsedJsonObjects) {
+      if (!extraObj || extraObj === matchedNode) continue;
+      const slugHint = [
+        extraObj.slug,
+        extraObj.campaignSlug,
+        extraObj.crCampaignId,
+      ].find((v): v is string => typeof v === 'string');
+      if (slugHint && normalizeCampaignSlug(slugHint) !== targetSlug) continue;
+      for (const rk of [
+        'rules',
+        'requirements',
+        'instructions',
+        'guidelines',
+        'prohibited',
+        'prohibitedContent',
+        'expandedBrief',
+        'fullBrief',
+        'contentGuidelines',
+        'accordions',
+        'faq',
+      ]) {
+        if (extraObj[rk] !== undefined) {
+          ruleParts.push(...flattenRuleValue(extraObj[rk]));
+        }
+      }
+    }
+
+    const dedupedRuleParts = Array.from(new Set(ruleParts.filter(Boolean)));
+    if (dedupedRuleParts.length > 0) {
+      jsonRulesText = dedupedRuleParts.join('\n');
     }
 
     const rawTags = [
@@ -1414,7 +1520,20 @@ export function isolateTargetCampaignContent(
       jsonHashtags = sanitizeHashtagList(rawTags);
     }
 
-    extractedUrls = collectUrlsFromUnknown(matchedNode);
+    const urlSet = new Set<string>(collectUrlsFromUnknown(matchedNode));
+    for (const extraObj of parsedJsonObjects) {
+      const serialized = (() => {
+        try {
+          return JSON.stringify(extraObj);
+        } catch {
+          return '';
+        }
+      })();
+      if (serialized && /(?:topVideos|topClips|leaderboard|submissions|docs\.google\.com|notion\.so)/i.test(serialized)) {
+        for (const u of collectUrlsFromUnknown(extraObj)) urlSet.add(u);
+      }
+    }
+    extractedUrls = Array.from(urlSet);
     const econAndDates = extractNodeEconomicsAndDates(matchedNode);
     nextjsEconomics = econAndDates.economics;
     jsonStartDate = econAndDates.startDate;
@@ -1636,6 +1755,101 @@ export function extractContentRewardsEmbeddedTopVideoUrls(
   }
 
   return Array.from(result);
+}
+
+export function extractHarvestedCreatorHandles(
+  embeddedTopVideoUrls: string[],
+  jsonNodes: unknown[] = []
+): string[] {
+  const seen = new Map<string, string>();
+  const addHandle = (raw: unknown) => {
+    if (typeof raw !== 'string') return;
+    const bare = decodeHtmlAndEscapes(raw)
+      .trim()
+      .replace(/^@+/, '')
+      .replace(/[^A-Za-z0-9._-]/g, '');
+    const lower = bare.toLowerCase();
+    if (
+      bare.length < 2 ||
+      bare.length > 40 ||
+      lower === 'creator' ||
+      lower === 'user' ||
+      lower === 'username' ||
+      lower === 'cliplaunch' ||
+      ['reel', 'reels', 'p', 'explore', 'stories', 'accounts', 'shorts', 'watch'].includes(lower) ||
+      isDomainLikeHandle(bare)
+    ) {
+      return;
+    }
+    if (!seen.has(lower)) {
+      seen.set(lower, bare);
+    }
+  };
+
+  for (const rawUrl of embeddedTopVideoUrls) {
+    if (typeof rawUrl !== 'string') continue;
+    try {
+      const parsed = new URL(rawUrl.trim());
+      const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+      const ttOrYt = parsed.pathname.match(/\/@([A-Za-z0-9._-]{2,40})(?:\/|$)/);
+      if (ttOrYt?.[1] && (host.includes('tiktok.com') || host.includes('youtube.com'))) {
+        addHandle(ttOrYt[1]);
+      }
+      if (host.includes('instagram.com')) {
+        const igMatch = parsed.pathname.match(/^\/([A-Za-z0-9._-]{2,40})\/(?:reel|reels|p)\//i);
+        if (igMatch?.[1]) addHandle(igMatch[1]);
+      }
+    } catch {
+      // Ignore invalid URL
+    }
+  }
+
+  const scanNodes = (node: unknown, depth = 0) => {
+    if (node == null || depth > 12) return;
+    if (Array.isArray(node)) {
+      for (const item of node) scanNodes(item, depth + 1);
+      return;
+    }
+    if (typeof node === 'object') {
+      const obj = node as Record<string, unknown>;
+      for (const [key, val] of Object.entries(obj)) {
+        if (
+          /^(?:topVideos|topClips|leaderboard|submissions|recentSubmissions|winningClips|winningVideos|clips|videos|posts|entries)$/i.test(
+            key
+          ) &&
+          Array.isArray(val)
+        ) {
+          for (const item of val) {
+            if (item && typeof item === 'object') {
+              const rec = item as Record<string, unknown>;
+              addHandle(
+                rec.authorHandle ??
+                  rec.handle ??
+                  rec.username ??
+                  rec.creatorHandle ??
+                  rec.clipperHandle ??
+                  rec.creator ??
+                  rec.author
+              );
+              const potentialUrl =
+                rec.videoUrl ?? rec.url ?? rec.postUrl ?? rec.link ?? rec.clipUrl;
+              if (typeof potentialUrl === 'string') {
+                const m = potentialUrl.match(/\/@([A-Za-z0-9._-]{2,40})(?:\/|$)/);
+                if (m?.[1]) addHandle(m[1]);
+              }
+            }
+          }
+        }
+        scanNodes(val, depth + 1);
+      }
+    }
+  };
+
+  for (const node of jsonNodes) {
+    scanNodes(node);
+  }
+
+  return Array.from(seen.values()).slice(0, 10);
 }
 
 function extractTitleAndMetaFromHtml(
@@ -2028,6 +2242,7 @@ export interface CampaignScrapeResult {
   strictMatchTerms: string[];
   searchStrategy?: CampaignSearchStrategy;
   embeddedTopVideoUrls: string[];
+  harvestedCreatorHandles?: string[];
   cpmRateText: string;
   economics: {
     cpmRate: number;
@@ -3026,10 +3241,10 @@ export async function fetchAndParseCampaign(params: {
     isolated.rulesText ? `Embedded Rules:\n${isolated.rulesText}` : '',
     isolated.hashtags.length > 0 ? `Embedded Hashtags: ${isolated.hashtags.join(', ')}` : '',
     isolated.endDate ? `Cutoff Date: ${isolated.endDate}` : '',
+    stripHtmlToText(isolated.isolatedHtml).slice(0, 10_000),
     isolated.nextjsPayloadText
       ? `Next.js Payload:\n${isolated.nextjsPayloadText}`
       : '',
-    stripHtmlToText(isolated.isolatedHtml),
   ]
     .filter(Boolean)
     .join('\n')
@@ -3268,17 +3483,27 @@ export async function fetchAndParseCampaign(params: {
   diagnostics.push(`Allowed platforms: ${allowedPlatforms.join(', ')}`);
 
   const docExampleUrls = extractDocExampleUrls(fetchedDocsForGemini.map((d) => d.text));
+  const combinedJsonNodes = [
+    ...(isolated.matchedNodeObj ? [isolated.matchedNodeObj] : []),
+    ...(isolated.parsedJsonObjects || []),
+  ];
   const embeddedTopVideoUrls = extractContentRewardsEmbeddedTopVideoUrls(
     html,
-    [
-      ...(isolated.matchedNodeObj ? [isolated.matchedNodeObj] : []),
-      ...(isolated.parsedJsonObjects || []),
-    ],
+    combinedJsonNodes,
     docExampleUrls
+  );
+  const harvestedCreatorHandles = extractHarvestedCreatorHandles(
+    embeddedTopVideoUrls,
+    combinedJsonNodes
   );
   if (embeddedTopVideoUrls.length > 0) {
     diagnostics.push(
       `Extracted ${embeddedTopVideoUrls.length} embedded Top Video URL(s) from Content Rewards page: ${embeddedTopVideoUrls.slice(0, 3).join(', ')}`
+    );
+  }
+  if (harvestedCreatorHandles.length > 0) {
+    diagnostics.push(
+      `Harvested ${harvestedCreatorHandles.length} clipper handle(s) from Top Videos: ${harvestedCreatorHandles.slice(0, 5).join(', ')}`
     );
   }
 
@@ -3307,6 +3532,7 @@ export async function fetchAndParseCampaign(params: {
     strictMatchTerms: aiAnalysis.strictMatchTerms,
     searchStrategy: aiAnalysis.searchStrategy,
     embeddedTopVideoUrls,
+    harvestedCreatorHandles,
     cpmRateText: aiAnalysis.cpmRateText,
     economics,
     botStatusUpdates,

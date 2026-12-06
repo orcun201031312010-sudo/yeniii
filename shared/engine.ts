@@ -7,6 +7,7 @@ import type {
   CampaignChannelFit,
   CampaignKPIs,
   CampaignRules,
+  CampaignSearchStrategy,
   CandidateVideo,
   CapCutBlueprintItem,
   ClipperDNA,
@@ -1305,6 +1306,373 @@ const EXTRA_GENERIC_HANDLE_NOISE = new Set([
   'cliplaunch',
 ]);
 
+const DOMAIN_OR_URL_HANDLE_RE =
+  /(?:\.(?:com|net|org|io|ai|co|gg|tv|me|xyz|app|online|tech|dev|info|biz)\b|https?:)/i;
+
+export const STRATEGY_HIGH_NOISE_TAGS = new Set([
+  'ad',
+  'fyp',
+  'foryou',
+  'foryoupage',
+  'viral',
+  'reels',
+  'reel',
+  'shorts',
+  'short',
+  'tiktok',
+  'youtube',
+  'instagram',
+  'roblox',
+  'robloxdev',
+  'trading',
+  'daytrading',
+  'podcast',
+  'podcasts',
+  'clip',
+  'clips',
+  'clipping',
+  'trending',
+  'explore',
+  'video',
+  'videos',
+  'mindset',
+  'motivation',
+  'motivational',
+  'success',
+  'business',
+  'entrepreneur',
+  'finance',
+  'gaming',
+  'comedy',
+  'car',
+  'cars',
+]);
+
+export function isDomainLikeHandle(raw: string): boolean {
+  const cleaned = decodeHtmlAndEscapes(raw || '').trim();
+  if (!cleaned) return true;
+  if (DOMAIN_OR_URL_HANDLE_RE.test(cleaned)) return true;
+  if (cleaned.includes('/')) return true;
+  return false;
+}
+
+export function sanitizeComplianceKitMentions(rawHandles: string[]): string[] {
+  const handleMap = new Map<string, string>();
+  for (const raw of rawHandles) {
+    if (typeof raw !== 'string') continue;
+    const strippedPlatformSuffix = decodeHtmlAndEscapes(raw)
+      .replace(
+        /\s*\((?:Instagram|TikTok|YouTube|YouTube\s*Shorts|Instagram\s*Reels|X|Twitter|IG|TT|YT)[^)]*\)\s*$/i,
+        ''
+      )
+      .trim();
+    if (!strippedPlatformSuffix || isDomainLikeHandle(strippedPlatformSuffix)) {
+      continue;
+    }
+    const atMatch = strippedPlatformSuffix.match(/@([A-Za-z0-9._-]{2,50})/);
+    const candidate = atMatch
+      ? `@${atMatch[1]}`
+      : /^[A-Za-z0-9._-]{2,40}$/.test(strippedPlatformSuffix)
+      ? `@${strippedPlatformSuffix}`
+      : '';
+    const clean = candidate.replace(/[.,;:!?]+$/, '').trim();
+    if (!clean.startsWith('@') || clean.length < 3) continue;
+    if (isDomainLikeHandle(clean)) continue;
+    const bare = clean.slice(1).toLowerCase().replace(/^[._]+|[._]+$/g, '');
+    if (bare.length < 2) continue;
+    if (GLOBAL_NOISE_HANDLES.has(bare) || EXTRA_GENERIC_HANDLE_NOISE.has(bare)) continue;
+    if (!handleMap.has(bare)) {
+      handleMap.set(bare, `@${clean.slice(1).replace(/^[._]+|[._]+$/g, '')}`);
+    }
+  }
+  return Array.from(handleMap.values());
+}
+
+export function sanitizeComplianceKitHashtags(rawTags: string[]): string[] {
+  const seen = new Map<string, string>();
+  for (const raw of rawTags) {
+    if (typeof raw !== 'string') continue;
+    const decoded = decodeHtmlAndEscapes(raw)
+      .replace(/\p{Extended_Pictographic}|\uFE0F|\u200D/gu, '')
+      .trim();
+    if (!decoded) continue;
+    const parts = decoded.split(/[\s,]+/).filter(Boolean);
+    for (const part of parts) {
+      const clean = part.replace(/[^#A-Za-z0-9_]/g, '');
+      if (!clean) continue;
+      const withHash = clean.startsWith('#') ? clean : `#${clean}`;
+      const body = withHash.slice(1);
+      if (body.length < 2) continue;
+      if (/^x[0-9a-f]{2,4}$/i.test(body)) continue;
+      if (/^u[0-9a-f]{4}$/i.test(body)) continue;
+      if (/^\d+$/.test(body)) continue;
+      if (/^(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(body)) continue;
+      const lower = withHash.toLowerCase();
+      if (
+        lower === '#fyp' ||
+        lower === '#foryou' ||
+        lower === '#viral' ||
+        lower === '#tiktok' ||
+        lower === '#instagram' ||
+        lower === '#youtube'
+      ) {
+        continue;
+      }
+      if (!seen.has(lower)) {
+        seen.set(lower, withHash);
+      }
+    }
+  }
+  return Array.from(seen.values());
+}
+
+export function sanitizeCampaignSearchStrategy(
+  raw: Partial<CampaignSearchStrategy> | undefined,
+  context: {
+    campaignTitle?: string;
+    summary?: string;
+    promotedEntities?: string[];
+    entitySearchTerms?: string[];
+    entityHashtags?: string[];
+    broadCategories?: string[];
+    mandatoryHashtags?: string[];
+    requiredHandles?: string[];
+    excludedNoiseTerms?: string[];
+  } = {}
+): CampaignSearchStrategy {
+  const cleanText = (s: string): string =>
+    decodeHtmlAndEscapes(s || '')
+      .replace(/\p{Extended_Pictographic}|\uFE0F|\u200D/gu, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const rawTitle = cleanText(context.campaignTitle || '');
+  const strippedTitle = hasStripWorthyTitleSuffix(rawTitle)
+    ? stripAgencyNoiseFromTitle(rawTitle)
+    : rawTitle;
+  const rawTitleLower =
+    rawTitle && strippedTitle && rawTitle.toLowerCase() !== strippedTitle.toLowerCase()
+      ? rawTitle.toLowerCase()
+      : '';
+
+  const noiseSet = new Set<string>([
+    ...Array.from(STRATEGY_HIGH_NOISE_TAGS),
+    ...(context.excludedNoiseTerms || []).map((t) => cleanText(t).toLowerCase().replace(/^[#@]+/, '')),
+    ...(raw?.excludedNoiseTerms || []).map((t) => cleanText(t).toLowerCase().replace(/^[#@]+/, '')),
+  ]);
+
+  const promotedSlugs = (context.promotedEntities || [])
+    .map((e) => cleanText(e).toLowerCase().replace(/[^a-z0-9]/g, ''))
+    .filter((s) => s.length >= 3);
+
+  const broadSlugs = new Set(
+    (context.broadCategories || [])
+      .map((c) => cleanText(c).toLowerCase().replace(/[^a-z0-9]/g, ''))
+      .filter((s) => s.length >= 3 && !promotedSlugs.some((p) => p.includes(s)))
+  );
+
+  // 1. cleanSearchQueries: 2-3 short brand+niche queries, NO '#', <= 3 words, never compound multi-hashtag strings
+  const querySeen = new Set<string>();
+  const cleanSearchQueries: string[] = [];
+  const rawQueryCandidates = [
+    ...(Array.isArray(raw?.cleanSearchQueries) ? raw!.cleanSearchQueries : []),
+    ...(Array.isArray(raw?.fallbackKeywords) ? raw!.fallbackKeywords : []),
+    ...(Array.isArray(raw?.captionPhraseQueries) ? raw!.captionPhraseQueries : []),
+    ...(context.entitySearchTerms || []),
+    ...(context.promotedEntities || []),
+  ];
+  const pushCleanQuery = (item: string) => {
+    const t = cleanText(item);
+    if (!t) return;
+    // Reject any query containing hashtags, URLs/domains, or > 3 words
+    if (t.includes('#')) return;
+    if (isDomainLikeHandle(t)) return;
+    if (rawTitleLower && t.toLowerCase() === rawTitleLower) return;
+    const noAt = t.replace(/^@+/, '').replace(/\s+/g, ' ').trim();
+    if (!noAt) return;
+    const words = noAt.split(/\s+/).filter(Boolean);
+    if (words.length === 0 || words.length > 3) return;
+    const bounded = words.join(' ');
+    if (bounded.length < 3) return;
+    const compact = bounded.toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (compact.length < 3) return;
+    if (
+      noiseSet.has(bounded.toLowerCase()) ||
+      noiseSet.has(compact) ||
+      (broadSlugs.has(compact) && !promotedSlugs.some((p) => compact.includes(p)))
+    ) {
+      return;
+    }
+    const key = bounded.toLowerCase();
+    if (!querySeen.has(key) && cleanSearchQueries.length < 3) {
+      querySeen.add(key);
+      cleanSearchQueries.push(bounded);
+    }
+  };
+  for (const item of rawQueryCandidates) {
+    pushCleanQuery(item);
+    if (cleanSearchQueries.length >= 3) break;
+  }
+  if (cleanSearchQueries.length === 0 && strippedTitle) {
+    pushCleanQuery(strippedTitle);
+  }
+
+  // 2. cleanHashtags: 1-2 unique brand-specific tags WITHOUT '#', excluding high-noise generic tags
+  const hashtagSeen = new Set<string>();
+  const cleanHashtags: string[] = [];
+  const rawTagCandidates = [
+    ...(Array.isArray(raw?.cleanHashtags) ? raw!.cleanHashtags : []),
+    ...(Array.isArray(raw?.primaryHashtags) ? raw!.primaryHashtags : []),
+    ...(context.entityHashtags || []),
+    ...(context.promotedEntities || []),
+    ...(context.mandatoryHashtags || []),
+  ];
+  for (const item of rawTagCandidates) {
+    const t = cleanText(item);
+    if (!t || isDomainLikeHandle(t)) continue;
+    const slug = t.toLowerCase().replace(/^#+/, '').replace(/[^a-z0-9_]/g, '');
+    if (slug.length < 3) continue;
+    if (STRATEGY_HIGH_NOISE_TAGS.has(slug)) continue;
+    if (broadSlugs.has(slug) && !promotedSlugs.some((p) => slug.includes(p))) continue;
+    if (
+      noiseSet.has(slug) &&
+      !promotedSlugs.some((p) => slug.includes(p) || p.includes(slug))
+    ) {
+      continue;
+    }
+    if (!hashtagSeen.has(slug)) {
+      hashtagSeen.add(slug);
+      cleanHashtags.push(slug);
+      if (cleanHashtags.length >= 2) break;
+    }
+  }
+
+  // 3. validHandles: real social handles WITHOUT '@', strictly excluding domain names & URLs
+  const sanitizedMentions = sanitizeComplianceKitMentions([
+    ...(Array.isArray(raw?.validHandles) ? raw!.validHandles : []),
+    ...(Array.isArray(raw?.complianceKitMentions) ? raw!.complianceKitMentions : []),
+    ...(context.requiredHandles || []),
+    ...(raw?.creatorInstagramHandle ? [raw.creatorInstagramHandle] : []),
+  ]);
+  const validHandles = sanitizedMentions.map((h) => h.replace(/^@+/, ''));
+
+  // 4. complianceKitMentions: deduplicated @handle list (never domains)
+  const kitMentionInput =
+    Array.isArray(raw?.complianceKitMentions) && raw!.complianceKitMentions.length > 0
+      ? raw!.complianceKitMentions
+      : context.requiredHandles || [];
+  const complianceKitMentions = sanitizeComplianceKitMentions(kitMentionInput);
+
+  // 5. complianceKitHashtags: case-insensitively deduplicated #tag list
+  const kitTagInput =
+    Array.isArray(raw?.complianceKitHashtags) && raw!.complianceKitHashtags.length > 0
+      ? raw!.complianceKitHashtags
+      : context.mandatoryHashtags || [];
+  const complianceKitHashtags = sanitizeComplianceKitHashtags(kitTagInput);
+
+  // 6. topicFingerprint: 1-sentence description of what an authentic campaign video must show/mention
+  const rawFingerprint = cleanText(raw?.topicFingerprint || '');
+  const brandLabel =
+    cleanSearchQueries[0] ||
+    (context.promotedEntities || [])[0] ||
+    strippedTitle ||
+    rawTitle ||
+    'the promoted brand';
+  const topicFingerprint =
+    rawFingerprint.length >= 16
+      ? rawFingerprint
+      : cleanText(
+          `Videos must authentically showcase, discuss, or promote ${brandLabel}${
+            context.summary ? ` (${cleanText(context.summary).slice(0, 140)})` : ''
+          }.`
+        );
+
+  const primaryHashtags = Array.from(
+    new Set([
+      ...cleanHashtags,
+      ...((Array.isArray(raw?.primaryHashtags) ? raw!.primaryHashtags : [])
+        .map((t) => cleanText(t).toLowerCase().replace(/[^a-z0-9]/g, ''))
+        .filter((s) => s.length >= 3 && !STRATEGY_HIGH_NOISE_TAGS.has(s))),
+    ])
+  ).slice(0, 3);
+
+  const rawFallbackCleaned = (Array.isArray(raw?.fallbackKeywords) ? raw!.fallbackKeywords : [])
+    .map((k) => cleanText(k))
+    .filter((k) => k.length >= 3 && !isDomainLikeHandle(k));
+  const fallbackKeywords = Array.from(
+    new Set(
+      rawFallbackCleaned.length > 0 ? rawFallbackCleaned : cleanSearchQueries
+    )
+  ).slice(0, 4);
+
+  const excludedNoiseTerms = Array.from(
+    new Set([
+      ...(raw?.excludedNoiseTerms || []).map((t) => cleanText(t).toLowerCase()),
+      ...(context.excludedNoiseTerms || []).map((t) => cleanText(t).toLowerCase()),
+    ].filter(Boolean))
+  ).slice(0, 24);
+
+  const hashtagQueries = Array.from(
+    new Set([
+      ...cleanHashtags,
+      ...primaryHashtags,
+      ...((Array.isArray(raw?.hashtagQueries) ? raw!.hashtagQueries : [])
+        .map((t) => cleanText(t).toLowerCase().replace(/[^a-z0-9]/g, ''))
+        .filter((s) => s.length >= 3 && !STRATEGY_HIGH_NOISE_TAGS.has(s))),
+    ])
+  ).slice(0, 5);
+
+  const captionPhraseQueries = Array.from(
+    new Set([
+      ...cleanSearchQueries,
+      ...((Array.isArray(raw?.captionPhraseQueries) ? raw!.captionPhraseQueries : [])
+        .map((q) => cleanText(q))
+        .filter((q) => q.length >= 3 && !isDomainLikeHandle(q))),
+    ])
+  ).slice(0, 6);
+
+  const clipperHandleQueries = Array.from(
+    new Set([
+      ...validHandles.map((h) => h.toLowerCase()),
+      ...((Array.isArray(raw?.clipperHandleQueries) ? raw!.clipperHandleQueries : [])
+        .map((h) => cleanText(h).replace(/^@+/, '').toLowerCase())
+        .filter((h) => h.length >= 3 && !isDomainLikeHandle(h))),
+    ])
+  ).slice(0, 4);
+
+  const primaryTags = Array.from(
+    new Set([
+      ...cleanHashtags,
+      ...((Array.isArray(raw?.primaryTags) ? raw!.primaryTags : [])
+        .map((t) => cleanText(t).toLowerCase().replace(/[^a-z0-9]/g, ''))
+        .filter((s) => s.length >= 3 && !STRATEGY_HIGH_NOISE_TAGS.has(s))),
+    ])
+  ).slice(0, 2);
+
+  const creatorInstagramHandle =
+    validHandles[0] ||
+    (raw?.creatorInstagramHandle && !isDomainLikeHandle(raw.creatorInstagramHandle)
+      ? cleanText(raw.creatorInstagramHandle).replace(/^@+/, '').toLowerCase()
+      : undefined);
+
+  return {
+    cleanSearchQueries,
+    cleanHashtags,
+    validHandles,
+    topicFingerprint,
+    complianceKitMentions,
+    complianceKitHashtags,
+    primaryHashtags,
+    fallbackKeywords,
+    excludedNoiseTerms,
+    hashtagQueries,
+    captionPhraseQueries,
+    clipperHandleQueries,
+    primaryTags,
+    ...(creatorInstagramHandle ? { creatorInstagramHandle } : {}),
+  };
+}
+
 export function dedupeNormalizedHandles(rawHandles: string[]): string[] {
   const handleMap = new Map<string, string>();
   for (const raw of rawHandles) {
@@ -1320,15 +1688,11 @@ export function dedupeNormalizedHandles(rawHandles: string[]): string[] {
     const clean = candidate.replace(/[.,;:!?]+$/, '').trim();
     if (!clean.startsWith('@') || clean.length < 3) continue;
 
-    // Filter out domains with TLDs (.com, .io, .ai, .gg, etc.)
-    const bare = clean.slice(1).toLowerCase();
-    if (
-      /\b(?:com|net|org|io|ai|co|gg|xyz|app|online|tech|dev|me|info|biz)\b/i.test(bare) ||
-      /\./.test(bare)
-    ) {
+    if (isDomainLikeHandle(clean)) {
       continue;
     }
 
+    const bare = clean.slice(1).toLowerCase();
     if (GLOBAL_NOISE_HANDLES.has(bare) || EXTRA_GENERIC_HANDLE_NOISE.has(bare)) continue;
     if (!handleMap.has(bare)) {
       handleMap.set(bare, clean);
@@ -3776,7 +4140,12 @@ export function buildReadyToPostCaption(
     }
   }
 
-  const handles = dedupeNormalizedHandles(rules?.requiredHandles || []);
+  const rawKitMentions =
+    campaign.searchStrategy?.complianceKitMentions &&
+    campaign.searchStrategy.complianceKitMentions.length > 0
+      ? campaign.searchStrategy.complianceKitMentions
+      : rules?.requiredHandles || [];
+  const handles = sanitizeComplianceKitMentions(rawKitMentions);
   if (handles.length > 0) {
     parts.push(handles.join(' '));
   }
@@ -3784,6 +4153,9 @@ export function buildReadyToPostCaption(
   const explicitTags =
     campaign.adminOverrideHashtags && campaign.adminOverrideHashtags.length > 0
       ? campaign.adminOverrideHashtags
+      : campaign.searchStrategy?.complianceKitHashtags &&
+        campaign.searchStrategy.complianceKitHashtags.length > 0
+      ? campaign.searchStrategy.complianceKitHashtags
       : rules?.mandatoryHashtags || [];
 
   const platformTag =
@@ -3793,13 +4165,12 @@ export function buildReadyToPostCaption(
       ? '#reels'
       : '';
 
+  const dedupedExplicit = sanitizeComplianceKitHashtags(explicitTags);
   const uniqueTagsMap = new Map<string, string>();
-  for (const t of explicitTags) {
-    if (!t) continue;
-    const cleanTag = t.startsWith('#') ? t : `#${t}`;
-    const key = cleanTag.toLowerCase();
+  for (const t of dedupedExplicit) {
+    const key = t.toLowerCase();
     if (!uniqueTagsMap.has(key)) {
-      uniqueTagsMap.set(key, cleanTag);
+      uniqueTagsMap.set(key, t);
     }
   }
   if (platformTag) {
