@@ -80,8 +80,13 @@ async function startServer() {
   app.use('/api/billing', billingRouter);
   app.use('/api/webhooks', whopWebhookRouter);
   app.use('/api/timestamps', timestampsRouter);
+  app.use('/api/youtube-timestamps', timestampsRouter);
   app.use('/api/inspect-folder', folderInspectorRouter);
   app.use('/api/campaigns', campaignsRouter);
+  app.post('/api/analyze', (req, res, next) => {
+    req.url = '/analyze';
+    campaignsRouter(req, res, next);
+  });
   app.use('/api/analyze-batch', analyzeBatchRouter);
   app.use('/api/analyze-raw', analyzeRawRouter);
   app.use('/api/copilot', copilotRouter);
@@ -90,6 +95,10 @@ async function startServer() {
   app.use('/api/admin', adminRouter);
   app.use('/api/tracker', trackerRouter);
   app.use('/api/clips', trackerRouter);
+  app.post('/api/track-clip', (req, res, next) => {
+    req.url = '/clips';
+    trackerRouter(req, res, next);
+  });
   app.use('/api/channels', channelsRouter);
   app.use('/api/clipper-dna', clipperDnaRouter);
   app.use('/api/hooks', hooksRouter);
@@ -99,6 +108,10 @@ async function startServer() {
   app.use('/api/snapshots', snapshotsRouter);
   app.use('/api/uploads', uploadsRouter);
   app.use('/api/slice', sliceRouter);
+  app.post('/api/slice-chat', (req, res, next) => {
+    req.url = '/chat';
+    sliceRouter(req, res, next);
+  });
   app.use('/api/telemetry', telemetryRouter);
   app.use('/api/credits', creditsRouter);
   app.use('/api/pulse', pulseRouter);

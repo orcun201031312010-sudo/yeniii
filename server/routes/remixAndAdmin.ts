@@ -4,15 +4,18 @@ import { Router } from 'express';
 import multer from 'multer';
 import type {
   AdminHealthSubsystemCheck,
+  AdminLedgerItem,
   AdminOverview,
   AdminSystemHealthResponse,
   BotSessionEntry,
+  CreditLedgerEntry,
   FeaturedCampaignItem,
   HighIntentFreeUser,
   PromoCode,
   RemixJob,
   SupportChatMessage,
   SupportThread,
+  SupportTicket,
   User,
 } from '../../shared/types';
 import {
@@ -31,10 +34,12 @@ import {
   getDbSnapshot,
   getMonthlyAllocationForTier,
   getStorageMode,
+  getSupabaseKeyMode,
   grantCreditsToWallet,
   mutateDb,
   normalizeMaintenanceConfig,
   notifyWatchersOfLowBudget,
+  recordCookieHealthAlert,
   resolveEffectivePlanTier,
   sortPublicAuditFeed,
   syncUserCreditWallet,
@@ -44,6 +49,7 @@ import {
 } from '../db';
 import { registerMaintenanceAdminRoutes } from './maintenance';
 import { decryptSecret, encryptSecret, hashPassword, maskSecret } from '../vault';
+import { stripServerEmojis } from '../security/sliceGuard';
 import { assertSafeExternalUrl, SsrfValidationError } from '../security/ssrf';
 import {
   type AuthedRequest,
@@ -77,6 +83,15 @@ import {
 export const remixRouter = Router();
 export const adminRouter = Router();
 export const uploadsRouter = Router();
+
+let testLiveContentRewardsAccessFn: typeof testLiveContentRewardsAccess =
+  testLiveContentRewardsAccess;
+
+export function configureCookieHealthTesterForTest(
+  fn?: typeof testLiveContentRewardsAccess | null
+): void {
+  testLiveContentRewardsAccessFn = fn || testLiveContentRewardsAccess;
+}
 
 const mp4Upload = multer({
   storage: multer.diskStorage({
@@ -655,6 +670,11 @@ function buildAdminSystemStatus(db: ReturnType<typeof getDbSnapshot>) {
       : process.env.WHOP_WEBHOOK_SECRET
       ? 'env-configured'
       : undefined,
+    whopConnected: Boolean(
+      (process.env.WHOP_API_KEY || '').trim() ||
+        whopSecret ||
+        (process.env.WHOP_WEBHOOK_SECRET || '').trim()
+    ),
     whopWebhookLogs: (db.systemConfig.whopWebhookLogs || []).slice(0, 15),
     cacheHitsSaved,
     botStatus: db.systemConfig.botStatus,
@@ -672,6 +692,7 @@ function buildAdminSystemStatus(db: ReturnType<typeof getDbSnapshot>) {
       cacheHits: cacheHitsSaved,
     },
     storageMode: getStorageMode(),
+    supabaseKeyMode: getSupabaseKeyMode(),
     hasEnvContentRewardsCookie: Boolean(getEnvContentRewardsCookie()),
     hasSavedBotCookie: Boolean(
       db.systemConfig.botCookiesEncrypted ||
@@ -772,14 +793,20 @@ adminRouter.get('/overview', requireModeratorOrAdmin, (_req, res) => {
         userName: owner?.name,
       };
     }),
-    creditLedger: (db.creditLedger || []).slice(0, 100).map((entry) => {
-      const owner = userLookup.get(entry.userId);
-      return {
-        ...entry,
-        userEmail: owner?.email,
-        userName: owner?.name,
-      };
-    }),
+    creditLedger: [...(db.creditLedger || [])]
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+      .slice(0, 250)
+      .map((entry) => {
+        const owner = userLookup.get(entry.userId);
+        return {
+          ...entry,
+          type:
+            entry.type ||
+            (entry.delta < 0 ? 'CREDIT_DEDUCTION' : 'CREDIT_GRANT'),
+          userEmail: owner?.email,
+          userName: owner?.name,
+        };
+      }),
     adminAuditLogs: (db.adminAuditLogs || []).slice(0, 100),
     publishedClips: (db.publishedClips || []).slice(0, 50),
     highIntentFreeUsers: buildHighIntentFreeUsers(db),
@@ -787,7 +814,9 @@ adminRouter.get('/overview', requireModeratorOrAdmin, (_req, res) => {
       (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)
     ),
     supportTickets: [...(db.supportTickets || [])].sort(
-      (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)
+      (a, b) =>
+        Date.parse(b.updatedAt || b.createdAt) -
+        Date.parse(a.updatedAt || a.createdAt)
     ),
     supportThreads: [...(db.supportThreads || [])].sort((a, b) => {
       if (a.unreadByAdmin !== b.unreadByAdmin) {
@@ -797,6 +826,97 @@ adminRouter.get('/overview', requireModeratorOrAdmin, (_req, res) => {
     }),
   };
   res.json(overview);
+});
+
+type LedgerFilterCategory = 'all' | 'spend' | 'refund' | 'referral' | 'whop' | 'admin';
+
+function classifyLedgerCategory(
+  entry: CreditLedgerEntry
+): Exclude<LedgerFilterCategory, 'all'> {
+  const type = entry.type;
+  const reasonUpper = String(entry.reason || '').toUpperCase();
+  if (type === 'CREDIT_REFUND' || reasonUpper.includes('CREDIT_REFUND')) {
+    return 'refund';
+  }
+  if (type === 'WHOP_PRO_ACTIVATED' || reasonUpper.includes('WHOP')) {
+    return 'whop';
+  }
+  if (
+    type === 'REFERRAL_BONUS' ||
+    reasonUpper.includes('REFERRAL') ||
+    reasonUpper.includes('PARTNER')
+  ) {
+    return 'referral';
+  }
+  if (
+    type === 'CREDIT_DEDUCTION' ||
+    (entry.delta < 0 && type !== 'ADMIN_ADJUSTMENT')
+  ) {
+    return 'spend';
+  }
+  return 'admin';
+}
+
+adminRouter.get('/ledger', requireModeratorOrAdmin, (req: AuthedRequest, res) => {
+  const db = getDbSnapshot();
+  const userLookup = new Map(db.users.map((u) => [u.id, u]));
+  const rawType = String(req.query.type || 'all').trim().toLowerCase();
+  const filterType: LedgerFilterCategory =
+    rawType === 'spend' ||
+    rawType === 'refund' ||
+    rawType === 'referral' ||
+    rawType === 'whop' ||
+    rawType === 'admin'
+      ? rawType
+      : 'all';
+  const searchQuery = String(req.query.q || '').trim().toLowerCase();
+
+  const allEntries: AdminLedgerItem[] = [...(db.creditLedger || [])]
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+    .map((entry) => {
+      const owner = userLookup.get(entry.userId);
+      const inferredType: CreditLedgerEntry['type'] =
+        entry.type || (entry.delta < 0 ? 'CREDIT_DEDUCTION' : 'CREDIT_GRANT');
+      return {
+        ...entry,
+        type: inferredType,
+        userEmail: owner?.email,
+        userName: owner?.name,
+      };
+    });
+
+  const counts = {
+    all: allEntries.length,
+    spend: 0,
+    refund: 0,
+    referral: 0,
+    whop: 0,
+    admin: 0,
+  };
+
+  for (const item of allEntries) {
+    counts[classifyLedgerCategory(item)] += 1;
+  }
+
+  const filtered = allEntries.filter((item) => {
+    if (filterType !== 'all' && classifyLedgerCategory(item) !== filterType) {
+      return false;
+    }
+    if (!searchQuery) return true;
+    return (
+      String(item.reason || '').toLowerCase().includes(searchQuery) ||
+      String(item.type || '').toLowerCase().includes(searchQuery) ||
+      String(item.userEmail || '').toLowerCase().includes(searchQuery) ||
+      String(item.userName || '').toLowerCase().includes(searchQuery) ||
+      String(item.userId || '').toLowerCase().includes(searchQuery)
+    );
+  });
+
+  res.json({
+    ok: true,
+    ledger: filtered.slice(0, 250),
+    counts,
+  });
 });
 
 adminRouter.get('/users', requireAdmin, (_req, res) => {
@@ -848,6 +968,7 @@ adminRouter.post('/users', requireAdmin, async (req: AuthedRequest, res) => {
         passwordHash: hashPassword(password),
         is_admin: role === 'admin',
         isModerator: role === 'moderator',
+        role,
         credits: initialCredits,
         totalSpentCredits: 0,
         personalCrStatus: 'not_connected',
@@ -1045,6 +1166,11 @@ adminRouter.patch('/users/:id/role', requireAdmin, async (req: AuthedRequest, re
 
       if (typeof is_admin === 'boolean') target.is_admin = is_admin;
       if (typeof isModerator === 'boolean') target.isModerator = isModerator;
+      target.role = target.is_admin
+        ? 'admin'
+        : target.isModerator
+        ? 'moderator'
+        : 'creator';
       const roleLabel = target.is_admin
         ? 'Admin'
         : target.isModerator
@@ -1334,15 +1460,22 @@ adminRouter.post('/bots/health-check', requireAdmin, async (req: AuthedRequest, 
     const primary = (db.systemConfig.botPool || []).find(
       (b) => b.status === 'active'
     );
-    db.systemConfig.botStatus = primary
-      ? 'active'
-      : (db.systemConfig.botPool || []).length > 0
-      ? 'expired'
-      : 'not_configured';
     if (primary) {
       db.systemConfig.botCookiesEncrypted = primary.cookiesEncrypted;
       db.systemConfig.botCookieSummary = primary.cookieSummary;
+      db.systemConfig.botStatus = 'active';
+      db.systemConfig.cookieAuthAlert = null;
       db.systemConfig.botStatusMessage = 'Verified active via Bot Pool health check.';
+    } else if ((db.systemConfig.botPool || []).length > 0) {
+      recordCookieHealthAlert(db, {
+        statusCode: 401,
+        botStatus: 'expired',
+        message:
+          'All Content Rewards shared bot sessions failed health check. Update CONTENTREWARDS_COOKIE in Admin Console.',
+        sourceUrl: 'https://contentrewards.com',
+      });
+    } else {
+      db.systemConfig.botStatus = 'not_configured';
     }
 
     appendActivity(db, {
@@ -1770,49 +1903,155 @@ adminRouter.patch('/users/:id/manage', requireAdmin, async (req: AuthedRequest, 
   }
 });
 
+adminRouter.get('/cookie-health', requireAdmin, async (req: AuthedRequest, res) => {
+  const runLiveCheck = req.query.live === 'true' || req.query.live === '1';
+  const testUrl = typeof req.query.testUrl === 'string' ? req.query.testUrl.trim() : '';
+
+  if (testUrl) {
+    try {
+      assertSafeExternalUrl(testUrl, {
+        allowedHosts: ['contentrewards.com', 'www.contentrewards.com'],
+      });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: stripServerEmojis(
+          err instanceof SsrfValidationError ? err.message : 'Invalid testUrl.'
+        ),
+      });
+      return;
+    }
+  }
+
+  let liveResult: Awaited<ReturnType<typeof testLiveContentRewardsAccess>> | null = null;
+  if (runLiveCheck) {
+    const snap = getDbSnapshot();
+    liveResult = await testLiveContentRewardsAccessFn(
+      snap.systemConfig,
+      testUrl || undefined
+    );
+    await mutateDb((db) => {
+      if (liveResult!.status === 'healthy') {
+        db.systemConfig.botStatus = 'active';
+        db.systemConfig.cookieAuthAlert = null;
+        db.systemConfig.botStatusMessage = stripServerEmojis(liveResult!.message);
+      } else if (
+        liveResult!.httpStatus === 401 ||
+        liveResult!.httpStatus === 403 ||
+        liveResult!.status === 'expiring_blocked'
+      ) {
+        const statusCode: 401 | 403 = liveResult!.httpStatus === 403 ? 403 : 401;
+        recordCookieHealthAlert(db, {
+          statusCode,
+          botStatus:
+            liveResult!.httpStatus === 401 || liveResult!.httpStatus === 403
+              ? 'rejected'
+              : 'expired',
+          message: stripServerEmojis(liveResult!.message),
+          sourceUrl: testUrl || 'https://contentrewards.com',
+        });
+      } else {
+        db.systemConfig.botStatus = 'not_configured';
+        db.systemConfig.botStatusMessage = stripServerEmojis(liveResult!.message);
+      }
+      appendActivity(db, {
+        userId: req.user!.id,
+        type: 'auto_join',
+        title: `Cookie Health Check (${liveResult!.status})`,
+        detail: stripServerEmojis(liveResult!.message),
+        creditsDelta: 0,
+      });
+    });
+  }
+
+  const latestDb = getDbSnapshot();
+  const status = buildAdminSystemStatus(latestDb);
+  const healthy =
+    status.botStatus === 'active' &&
+    !status.cookieAuthAlert &&
+    (!liveResult || liveResult.status === 'healthy');
+
+  res.json({
+    ok: true,
+    healthy,
+    botStatus: status.botStatus,
+    botStatusMessage: stripServerEmojis(status.botStatusMessage || ''),
+    botCookieSummary: status.botCookieSummary || null,
+    cookieAuthAlert: status.cookieAuthAlert,
+    hasEnvContentRewardsCookie: status.hasEnvContentRewardsCookie,
+    hasSavedBotCookie: status.hasSavedBotCookie,
+    botPool: (latestDb.systemConfig.botPool || []).map(toPublicBotSession),
+    ...(liveResult
+      ? {
+          cookieHealth: {
+            ...liveResult,
+            message: stripServerEmojis(liveResult.message),
+          },
+        }
+      : {}),
+  });
+});
+
 adminRouter.post('/cookie-health/test', requireAdmin, async (req: AuthedRequest, res) => {
   const { testUrl } = (req.body || {}) as { testUrl?: string };
   if (testUrl && testUrl.trim()) {
     try {
-      assertSafeExternalUrl(testUrl.trim(), { extraAllowedHosts: ['contentrewards.com'] });
+      assertSafeExternalUrl(testUrl.trim(), {
+        allowedHosts: ['contentrewards.com', 'www.contentrewards.com'],
+      });
     } catch (err) {
       res.status(400).json({
-        error: err instanceof SsrfValidationError ? err.message : 'Invalid testUrl.',
+        ok: false,
+        error: stripServerEmojis(
+          err instanceof SsrfValidationError ? err.message : 'Invalid testUrl.'
+        ),
       });
       return;
     }
   }
 
   const snap = getDbSnapshot();
-  const result = await testLiveContentRewardsAccess(snap.systemConfig, testUrl);
+  const result = await testLiveContentRewardsAccessFn(snap.systemConfig, testUrl);
 
   await mutateDb((db) => {
     if (result.status === 'healthy') {
       db.systemConfig.botStatus = 'active';
       db.systemConfig.cookieAuthAlert = null;
-    } else if (result.httpStatus === 401 || result.httpStatus === 403) {
-      db.systemConfig.botStatus = 'rejected';
-      db.systemConfig.cookieAuthAlert = {
-        statusCode: result.httpStatus,
-        message: result.message,
-        detectedAt: result.checkedAt,
-      };
-    } else if (result.status === 'expiring_blocked') {
-      db.systemConfig.botStatus = 'expired';
+      db.systemConfig.botStatusMessage = stripServerEmojis(result.message);
+    } else if (
+      result.httpStatus === 401 ||
+      result.httpStatus === 403 ||
+      result.status === 'expiring_blocked'
+    ) {
+      const statusCode: 401 | 403 = result.httpStatus === 403 ? 403 : 401;
+      recordCookieHealthAlert(db, {
+        statusCode,
+        botStatus:
+          result.httpStatus === 401 || result.httpStatus === 403
+            ? 'rejected'
+            : 'expired',
+        message: stripServerEmojis(result.message),
+        sourceUrl: testUrl || 'https://contentrewards.com',
+      });
     } else {
       db.systemConfig.botStatus = 'not_configured';
+      db.systemConfig.botStatusMessage = stripServerEmojis(result.message);
     }
-    db.systemConfig.botStatusMessage = result.message;
     appendActivity(db, {
       userId: req.user!.id,
       type: 'auto_join',
       title: `Session Health Check (${result.status})`,
-      detail: result.message,
+      detail: stripServerEmojis(result.message),
       creditsDelta: 0,
     });
   });
 
-  res.json({ cookieHealth: result });
+  res.json({
+    cookieHealth: {
+      ...result,
+      message: stripServerEmojis(result.message),
+    },
+  });
 });
 
 adminRouter.post('/cookie-health/update', requireAdmin, async (req: AuthedRequest, res) => {
@@ -1833,7 +2072,7 @@ adminRouter.post('/cookie-health/update', requireAdmin, async (req: AuthedReques
       db.systemConfig.botCookiesEncrypted = encrypted;
       db.systemConfig.botCookieSummary = verified.summary;
       db.systemConfig.botStatus = verified.status;
-      db.systemConfig.botStatusMessage = verified.message;
+      db.systemConfig.botStatusMessage = stripServerEmojis(verified.message);
       db.systemConfig.auto_join_enabled = true;
       if (verified.status === 'active') {
         db.systemConfig.cookieAuthAlert = null;
@@ -1858,7 +2097,7 @@ adminRouter.post('/cookie-health/update', requireAdmin, async (req: AuthedReques
         userId: req.user!.id,
         type: 'auto_join',
         title: 'Admin Updated ContentRewards Session Cookie',
-        detail: verified.message,
+        detail: stripServerEmojis(verified.message),
         creditsDelta: 0,
       });
       appendAdminAuditLog(db, {
@@ -1870,28 +2109,41 @@ adminRouter.post('/cookie-health/update', requireAdmin, async (req: AuthedReques
       return db.systemConfig;
     });
 
-    const cookieHealth = await testLiveContentRewardsAccess(updatedConfig);
-    if (cookieHealth.httpStatus === 401 || cookieHealth.httpStatus === 403) {
+    const cookieHealth = await testLiveContentRewardsAccessFn(updatedConfig);
+    if (
+      cookieHealth.httpStatus === 401 ||
+      cookieHealth.httpStatus === 403 ||
+      cookieHealth.status === 'expiring_blocked'
+    ) {
+      const statusCode: 401 | 403 = cookieHealth.httpStatus === 403 ? 403 : 401;
       await mutateDb((db) => {
-        db.systemConfig.botStatus = 'rejected';
-        db.systemConfig.cookieAuthAlert = {
-          statusCode: cookieHealth.httpStatus as 401 | 403,
-          message: cookieHealth.message,
-          detectedAt: cookieHealth.checkedAt,
-        };
+        recordCookieHealthAlert(db, {
+          statusCode,
+          botStatus:
+            cookieHealth.httpStatus === 401 || cookieHealth.httpStatus === 403
+              ? 'rejected'
+              : 'expired',
+          message: stripServerEmojis(cookieHealth.message),
+          sourceUrl: 'https://contentrewards.com',
+        });
       });
     }
     res.json({
       ok: true,
-      cookieHealth,
+      cookieHealth: {
+        ...cookieHealth,
+        message: stripServerEmojis(cookieHealth.message),
+      },
       botStatus: verified.status,
       botCookieSummary: verified.summary,
-      message: verified.message,
+      message: stripServerEmojis(verified.message),
     });
   } catch (err) {
-    res
-      .status(400)
-      .json({ error: err instanceof Error ? err.message : 'Invalid cookie string.' });
+    res.status(400).json({
+      error: stripServerEmojis(
+        err instanceof Error ? err.message : 'Invalid cookie string.'
+      ),
+    });
   }
 });
 
@@ -2386,32 +2638,210 @@ adminRouter.delete('/promo-codes/:code', requireAdmin, async (req: AuthedRequest
   }
 });
 
-adminRouter.patch('/support-tickets/:id', requireModeratorOrAdmin, async (req: AuthedRequest, res) => {
-  const { status, adminNote } = (req.body || {}) as {
+async function handleSupportTicketUpdate(req: AuthedRequest, res: import('express').Response) {
+  const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
+    action?: unknown;
     status?: unknown;
     adminNote?: unknown;
+    replyText?: unknown;
+    creditDelta?: unknown;
+    creditReason?: unknown;
   };
+
+  const hasCreditDelta =
+    body.creditDelta !== undefined &&
+    body.creditDelta !== null &&
+    String(body.creditDelta).trim() !== '' &&
+    Number(body.creditDelta) !== 0;
+
+  let parsedCreditDelta = 0;
+  if (hasCreditDelta) {
+    if (!req.user?.is_admin) {
+      res.status(403).json({ ok: false, error: 'Admin privileges required' });
+      return;
+    }
+    parsedCreditDelta = Number(body.creditDelta);
+    if (
+      !Number.isInteger(parsedCreditDelta) ||
+      Math.abs(parsedCreditDelta) > 10000
+    ) {
+      res.status(400).json({
+        ok: false,
+        error: 'Provide a valid integer credit adjustment (-10000 to +10000).',
+      });
+      return;
+    }
+  }
+
+  const cleanReply = stripServerEmojis(
+    typeof body.replyText === 'string' ? body.replyText : ''
+  )
+    .trim()
+    .slice(0, 2000);
+  const cleanNote = stripServerEmojis(
+    typeof body.adminNote === 'string' ? body.adminNote : ''
+  )
+    .trim()
+    .slice(0, 1000);
+  const cleanCreditReason = stripServerEmojis(
+    typeof body.creditReason === 'string' ? body.creditReason : ''
+  )
+    .trim()
+    .slice(0, 200);
+
   try {
     const result = await mutateDb((db) => {
       if (!Array.isArray(db.supportTickets)) db.supportTickets = [];
+      if (!Array.isArray(db.supportThreads)) db.supportThreads = [];
       const ticket = db.supportTickets.find((t) => t.id === req.params.id);
       if (!ticket) throw new Error('Support ticket not found.');
-      if (status === 'open' || status === 'resolved') {
-        ticket.status = status;
-      } else {
+
+      const nowIso = new Date().toISOString();
+      if (body.action === 'resolve' || body.status === 'resolved') {
+        ticket.status = 'resolved';
+      } else if (body.action === 'reopen' || body.status === 'open') {
+        ticket.status = 'open';
+      } else if (!body.replyText && !hasCreditDelta && body.adminNote === undefined) {
         ticket.status = ticket.status === 'open' ? 'resolved' : 'open';
       }
-      if (typeof adminNote === 'string') {
-        ticket.adminNote = adminNote.trim() || undefined;
+
+      if (body.adminNote !== undefined) {
+        ticket.adminNote = cleanNote || undefined;
       }
-      return { ticket, supportTickets: db.supportTickets };
+
+      let targetUser =
+        (ticket.userId && db.users.find((u) => u.id === ticket.userId)) ||
+        db.users.find(
+          (u) => u.email.toLowerCase() === String(ticket.email || '').toLowerCase()
+        );
+
+      if (parsedCreditDelta !== 0) {
+        if (!targetUser) {
+          throw new Error(
+            'Cannot apply credit adjustment: no registered user account matches this ticket.'
+          );
+        }
+        const reasonText =
+          cleanCreditReason ||
+          `Support ticket adjustment (${ticket.id}) by ${req.user!.email}`;
+        const grantRes = grantCreditsToWallet(db, {
+          targetUserId: targetUser.id,
+          delta: parsedCreditDelta,
+          reason: stripServerEmojis(reasonText),
+          ledgerType: 'ADMIN_ADJUSTMENT',
+          resolveTeamPool: false,
+        });
+        if (!grantRes) {
+          throw new Error('Unable to update user credit wallet.');
+        }
+
+        ticket.creditAdjustmentDelta =
+          (Number(ticket.creditAdjustmentDelta) || 0) + parsedCreditDelta;
+
+        appendActivity(db, {
+          userId: targetUser.id,
+          type: 'admin_adjustment',
+          title: `Support Credit Adjustment (${parsedCreditDelta >= 0 ? `+${parsedCreditDelta}` : parsedCreditDelta} Cr)`,
+          detail: stripServerEmojis(
+            `${reasonText} · Balance: ${grantRes.wallet.balance} Cr`
+          ),
+          creditsDelta: parsedCreditDelta,
+        });
+        appendAdminAuditLog(db, {
+          actorEmail: req.user!.email,
+          action: 'credit_adjustment',
+          targetEmail: targetUser.email,
+          detail: stripServerEmojis(
+            `Support ticket ${ticket.id}: ${parsedCreditDelta >= 0 ? `+${parsedCreditDelta}` : parsedCreditDelta} Cr (${reasonText})`
+          ),
+        });
+        appendNotification(db, {
+          userId: targetUser.id,
+          type: 'plan_upgrade',
+          title: 'Support Credit Adjustment Applied',
+          message: stripServerEmojis(
+            `${parsedCreditDelta >= 0 ? `+${parsedCreditDelta}` : parsedCreditDelta} Studio Credits applied to your wallet regarding ticket "${ticket.subject || ticket.category}".`
+          ),
+          dedupeKey: `ticket_credit_${ticket.id}_${nowIso}`,
+        });
+      }
+
+      const replySummary =
+        cleanReply ||
+        (parsedCreditDelta !== 0
+          ? `Credit adjustment applied: ${parsedCreditDelta >= 0 ? `+${parsedCreditDelta}` : parsedCreditDelta} Credits.`
+          : '');
+
+      if (replySummary) {
+        ticket.adminReply = replySummary;
+        if (!Array.isArray(ticket.replies)) ticket.replies = [];
+        ticket.replies.push({
+          id: `trep_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          sender: 'admin',
+          text: replySummary,
+          createdAt: nowIso,
+          ...(parsedCreditDelta !== 0 ? { creditDelta: parsedCreditDelta } : {}),
+        });
+
+        const ticketEmail = String(ticket.email || '').trim().toLowerCase();
+        let thread = db.supportThreads.find(
+          (t) => t.userEmail.toLowerCase() === ticketEmail
+        );
+        const msgObj: SupportChatMessage = {
+          id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          sender: 'admin',
+          text: replySummary,
+          createdAt: nowIso,
+        };
+        if (thread) {
+          thread.messages.push(msgObj);
+          thread.unreadByAdmin = false;
+          thread.unreadByUser = true;
+          thread.status = ticket.status;
+          thread.updatedAt = nowIso;
+        } else if (ticketEmail) {
+          thread = {
+            id: `th_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            userEmail: ticketEmail,
+            userName: targetUser?.name || targetUser?.handle,
+            category: ticket.category,
+            status: ticket.status,
+            unreadByAdmin: false,
+            unreadByUser: true,
+            updatedAt: nowIso,
+            messages: [msgObj],
+          };
+          db.supportThreads.unshift(thread);
+        }
+      }
+
+      ticket.updatedAt = nowIso;
+
+      const sortedTickets: SupportTicket[] = [...db.supportTickets].sort(
+        (a, b) =>
+          Date.parse(b.updatedAt || b.createdAt) -
+          Date.parse(a.updatedAt || a.createdAt)
+      );
+      return {
+        ok: true,
+        ticket,
+        supportTickets: sortedTickets,
+        threads: db.supportThreads,
+      };
     });
     res.json(result);
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Unable to update ticket.';
-    res.status(msg === 'Support ticket not found.' ? 404 : 400).json({ error: msg });
+    const msg = stripServerEmojis(
+      err instanceof Error ? err.message : 'Unable to update ticket.'
+    );
+    res
+      .status(msg === 'Support ticket not found.' ? 404 : 400)
+      .json({ ok: false, error: msg });
   }
-});
+}
+
+adminRouter.patch('/support-tickets/:id', requireModeratorOrAdmin, handleSupportTicketUpdate);
+adminRouter.post('/support-tickets/:id/action', requireModeratorOrAdmin, handleSupportTicketUpdate);
 
 adminRouter.delete('/support-tickets/:id', requireAdmin, async (req: AuthedRequest, res) => {
   try {
@@ -2560,8 +2990,11 @@ export function buildAdminSystemHealth(
   nowMs = Date.now()
 ): AdminSystemHealthResponse {
   const storageMode = getStorageMode();
+  const supabaseKeyMode = getSupabaseKeyMode();
   const hasSupabaseEnv = Boolean(
-    process.env.SUPABASE_URL?.trim() && process.env.SUPABASE_SERVICE_ROLE_KEY?.trim()
+    process.env.SUPABASE_URL?.trim() &&
+      (process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
+        process.env.SUPABASE_ANON_KEY?.trim())
   );
   const supabaseConnected = storageMode === 'supabase' && hasSupabaseEnv;
 
@@ -2605,10 +3038,12 @@ export function buildAdminSystemHealth(
       label: 'Supabase Persistence',
       status: supabaseConnected ? 'connected' : 'missing',
       detail: supabaseConnected
-        ? 'clipfy_state active'
+        ? supabaseKeyMode === 'anon'
+          ? 'clipfy_state active (anon)'
+          : 'clipfy_state active (service_role)'
         : hasSupabaseEnv
         ? 'Env keys present; using local JSON fallback'
-        : 'Missing SUPABASE_URL or SERVICE_ROLE_KEY',
+        : 'Missing SUPABASE_URL or SERVICE_ROLE_KEY / ANON_KEY',
     },
     {
       id: 'gemini',
@@ -2713,3 +3148,7 @@ adminRouter.get('/health', requireAdmin, (_req: AuthedRequest, res) => {
 });
 
 registerMaintenanceAdminRoutes(adminRouter);
+
+adminRouter.all('*', requireAdmin, (_req, res) => {
+  res.status(404).json({ ok: false, error: 'Admin endpoint not found.' });
+});

@@ -4228,6 +4228,114 @@ Evaluate each clip against campaign rules. Return strict JSON array matching thi
   }
 }
 
+export interface ReceiptAuditResult {
+  isValidPayoutReceipt: boolean;
+  payoutStatus: 'Paid' | 'Completed' | 'Pending' | 'Rejected';
+  paidAmountUsd: number;
+  currency: string;
+  recipientHandleOrEmail: string;
+  campaignOrMerchantName: string;
+  receiptDate?: string;
+  confidence: number;
+  reason: string;
+}
+
+export async function auditPayoutReceiptWithGemini(params: {
+  imageBuffer: Buffer;
+  mimeType: string;
+  campaignTitle?: string;
+  expectedRecipient?: string;
+}): Promise<ReceiptAuditResult> {
+  const ai = getGeminiClient();
+  const prompt = `Analyze this uploaded payout confirmation screenshot. Determine if it is a genuine payment receipt showing money paid or completed to a clipper/creator for campaign earnings.
+CAMPAIGN CONTEXT: ${params.campaignTitle || 'General Clipping Campaign'}
+EXPECTED RECIPIENT: ${params.expectedRecipient || 'Any Creator'}
+
+Return strict JSON matching this schema:
+{
+  "isValidPayoutReceipt": boolean,
+  "payoutStatus": "Paid" | "Completed" | "Pending" | "Rejected",
+  "paidAmountUsd": number,
+  "currency": string,
+  "recipientHandleOrEmail": string,
+  "campaignOrMerchantName": string,
+  "receiptDate": string,
+  "confidence": number,
+  "reason": string
+}
+Ensure zero emojis are used in reason or strings.`;
+
+  try {
+    const response = await callWithRetry(() =>
+      ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: [
+          {
+            inlineData: {
+              mimeType: params.mimeType || 'image/png',
+              data: params.imageBuffer.toString('base64'),
+            },
+          },
+          prompt,
+        ],
+        config: {
+          systemInstruction: 'You are the Clipfy AI Payout Receipt Auditor. Verify payout screenshots strictly and objectively. Return valid JSON only with zero emojis.',
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              isValidPayoutReceipt: { type: Type.BOOLEAN },
+              payoutStatus: { type: Type.STRING },
+              paidAmountUsd: { type: Type.NUMBER },
+              currency: { type: Type.STRING },
+              recipientHandleOrEmail: { type: Type.STRING },
+              campaignOrMerchantName: { type: Type.STRING },
+              receiptDate: { type: Type.STRING },
+              confidence: { type: Type.NUMBER },
+              reason: { type: Type.STRING },
+            },
+            required: [
+              'isValidPayoutReceipt',
+              'payoutStatus',
+              'paidAmountUsd',
+              'currency',
+              'recipientHandleOrEmail',
+              'campaignOrMerchantName',
+              'confidence',
+              'reason',
+            ],
+          },
+        },
+      })
+    );
+
+    const parsed = JSON.parse((response.text ?? '{}').trim()) as ReceiptAuditResult;
+    return {
+      isValidPayoutReceipt: Boolean(parsed.isValidPayoutReceipt),
+      payoutStatus: parsed.payoutStatus || 'Completed',
+      paidAmountUsd: Number(parsed.paidAmountUsd) > 0 ? Number(parsed.paidAmountUsd) : 0,
+      currency: parsed.currency || 'USD',
+      recipientHandleOrEmail: stripEmojisAndExtraSpaces(parsed.recipientHandleOrEmail || ''),
+      campaignOrMerchantName: stripEmojisAndExtraSpaces(parsed.campaignOrMerchantName || ''),
+      receiptDate: parsed.receiptDate,
+      confidence: Number(parsed.confidence) || 0.9,
+      reason: stripEmojisAndExtraSpaces(parsed.reason || 'Verified payout receipt'),
+    };
+  } catch (err) {
+    return {
+      isValidPayoutReceipt: false,
+      payoutStatus: 'Rejected',
+      paidAmountUsd: 0,
+      currency: 'USD',
+      recipientHandleOrEmail: '',
+      campaignOrMerchantName: '',
+      confidence: 0,
+      reason: `Receipt audit failed: ${err instanceof Error ? err.message : 'Invalid image'}`,
+    };
+  }
+}
+
+
 
 
 

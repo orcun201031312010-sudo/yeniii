@@ -66,7 +66,7 @@ export function WorkspaceReferralsView({
       pushToast({
         kind: 'success',
         title: 'Partner Referral Link Copied',
-        detail: 'Both you and invited clippers earn +15 Studio Credits on signup.',
+        detail: 'Both you and invited clippers earn +15 Studio Credits after their first studio action.',
       });
       window.setTimeout(() => setCopiedLink(false), 2400);
     } catch {
@@ -176,7 +176,7 @@ export function WorkspaceReferralsView({
               Partner &amp; Affiliate Program
             </h1>
             <p className="text-xs text-zinc-400 max-w-2xl">
-              Invite fellow clippers to Clipfy. Every verified signup grants +15 Studio Credits to both of you, unlocking 30 Days Free Pro + 500 Cr at 3 referrals and a 5-Seat Agency Pool at 10 referrals.
+              Invite fellow clippers to Clipfy. Each signup enters Pending Verification and unlocks +15 Studio Credits for both users after their first campaign audit or clip log (max 2 signups per IP).
             </p>
           </div>
         </div>
@@ -201,6 +201,12 @@ export function WorkspaceReferralsView({
           </div>
         </div>
       </div>
+
+      {user.pendingReferral?.status === 'pending_verification' && (
+        <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+          <span className="font-semibold">Referral Bonus Pending Verification:</span> Complete a campaign analysis or log a valid clip URL to unlock +{user.pendingReferral.bonusAmount} Studio Credits for both you and your referrer.
+        </div>
+      )}
 
       {/* Hero Milestone Tracker Cards */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
@@ -450,6 +456,7 @@ export function WorkspaceReferralsView({
                     /(^[^@]{2})(.*)(@.*)/,
                     (_, a, _b, c) => `${a}***${c}`
                   );
+                  const status = ref.status || 'verified';
                   return (
                     <tr key={`${ref.email}-${idx}`} className="hover:bg-white/[0.02]">
                       <td className="py-3 px-4 font-code text-zinc-200">{maskedEmail}</td>
@@ -464,11 +471,17 @@ export function WorkspaceReferralsView({
                       </td>
                       <td className="py-3 px-4">
                         <span className="px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-[10px] font-semibold uppercase text-zinc-300">
-                          {ref.planTier || 'starter'}
+                          {ref.planTier || 'free'}
                         </span>
                       </td>
-                      <td className="py-3 px-4 text-right font-mono-num font-semibold text-emerald-400">
-                        Verified (+15 Cr)
+                      <td className="py-3 px-4 text-right font-mono-num font-semibold">
+                        {status === 'pending_verification' ? (
+                          <span className="text-amber-300">Pending Verification</span>
+                        ) : status === 'blocked_ip_limit' ? (
+                          <span className="text-rose-400">Blocked (IP Limit)</span>
+                        ) : (
+                          <span className="text-emerald-400">Verified (+15 Cr)</span>
+                        )}
                       </td>
                     </tr>
                   );

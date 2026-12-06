@@ -73,7 +73,7 @@ export const ReferralModal: React.FC<ReferralModalProps> = ({
       pushToast({
         kind: 'success',
         title: 'Referral Link Copied',
-        detail: 'Both you and invited clippers earn +15 Studio Credits on signup.',
+        detail: 'Both you and invited clippers earn +15 Studio Credits after their first studio action.',
       });
       setTimeout(() => setCopiedLink(false), 2400);
     } catch {
@@ -199,10 +199,16 @@ export const ReferralModal: React.FC<ReferralModalProps> = ({
               3 Referrals = 30 Days Free Pro
             </h2>
             <p className="text-xs text-zinc-400">
-              Earn +15 Credits for every verified clipper signup — plus +15 Credits for them on calibration.
+              Earn +15 Credits for every verified clipper signup — plus +15 Credits for them once they analyze a campaign or log a clip (max 2 signups per IP).
             </p>
           </div>
         </div>
+
+        {user.pendingReferral?.status === 'pending_verification' && (
+          <div className="mt-4 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
+            <span className="font-semibold">Referral Bonus Pending Verification:</span> Analyze any campaign or log a valid clip URL to unlock +{user.pendingReferral.bonusAmount} Studio Credits for both you and your referrer.
+          </div>
+        )}
 
         {/* 2-Tier Milestone Unlock Tracker */}
         <div className="mt-5 space-y-3">
@@ -402,21 +408,32 @@ export const ReferralModal: React.FC<ReferralModalProps> = ({
                   /(^[^@]{2})(.*)(@.*)/,
                   (_, a, _b, c) => a + '***' + c
                 );
+                const status = ref.status || 'verified';
                 return (
                   <div
                     key={idx}
                     className="flex items-center justify-between rounded-lg border border-zinc-800/80 bg-[#09090B] px-3 py-2 text-xs"
                   >
                     <span className="font-code text-zinc-300">{maskedEmail}</span>
-                    <span className="rounded-md bg-emerald-500/10 px-2 py-0.5 text-[11px] text-emerald-400 font-medium border border-emerald-500/20 font-mono-num">
-                      Verified (+15 Cr)
-                    </span>
+                    {status === 'pending_verification' ? (
+                      <span className="rounded-md bg-amber-500/10 px-2 py-0.5 text-[11px] text-amber-300 font-medium border border-amber-500/25 font-mono-num">
+                        Pending Verification
+                      </span>
+                    ) : status === 'blocked_ip_limit' ? (
+                      <span className="rounded-md bg-rose-500/10 px-2 py-0.5 text-[11px] text-rose-300 font-medium border border-rose-500/25 font-mono-num">
+                        Blocked (IP Limit)
+                      </span>
+                    ) : (
+                      <span className="rounded-md bg-emerald-500/10 px-2 py-0.5 text-[11px] text-emerald-400 font-medium border border-emerald-500/20 font-mono-num">
+                        Verified (+15 Cr)
+                      </span>
+                    )}
                   </div>
                 );
               })
             ) : (
               <div className="rounded-lg border border-dashed border-zinc-800 py-5 px-4 text-center text-xs text-zinc-500">
-                No verified referrals yet. Copy the Discord invite above to earn +15 Credits per signup toward 30 Days Free Pro.
+                No verified referrals yet. Invite clippers above — bonuses unlock once they complete their first campaign audit or clip log.
               </div>
             )}
           </div>

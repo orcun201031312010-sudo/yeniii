@@ -9,7 +9,7 @@ import {
   touchUserActivity,
 } from '../db';
 import { type AuthedRequest, requireAuth } from '../middleware/auth';
-import { createRateLimiter } from '../middleware/rateLimit';
+import { folderAndClipRateLimiter } from '../middleware/rateLimit';
 import { SsrfValidationError, assertSafeExternalUrl } from '../security/ssrf';
 import {
   applyFolderInspectorProGate,
@@ -21,16 +21,10 @@ export const folderInspectorRouter = Router();
 
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 
-const inspectRateLimiter = createRateLimiter({
-  windowMs: 60 * 1000,
-  maxRequests: 15,
-  message: 'Folder inspector rate limit reached. Please wait a moment.',
-});
-
 folderInspectorRouter.post(
   '/',
   requireAuth,
-  inspectRateLimiter,
+  folderAndClipRateLimiter,
   async (req: AuthedRequest, res) => {
     const { folderUrl, campaignId, forceRefresh } = (req.body || {}) as {
       folderUrl?: string;
@@ -40,9 +34,7 @@ folderInspectorRouter.post(
 
     let validatedUrl: string;
     try {
-      assertSafeExternalUrl(folderUrl || '', {
-        extraAllowedHosts: ['drive.google.com', 'dropbox.com'],
-      });
+      assertSafeExternalUrl(folderUrl || '');
       validatedUrl = validateRawFolderUrl(folderUrl || '').url;
     } catch (err) {
       res.status(400).json({

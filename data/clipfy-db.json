@@ -41,7 +41,9 @@
         "completedSteps": {},
         "awardedSteps": {},
         "dismissed": false
-      }
+      },
+      "role": "admin",
+      "whopVerified": false
     },
     {
       "id": "usr_1796375276102_blwhd7",
@@ -103,7 +105,9 @@
         "completedSteps": {},
         "awardedSteps": {},
         "dismissed": false
-      }
+      },
+      "role": "creator",
+      "whopVerified": false
     },
     {
       "id": "usr_1796375539301_i1sgf7",
@@ -165,7 +169,9 @@
         "completedSteps": {},
         "awardedSteps": {},
         "dismissed": false
-      }
+      },
+      "role": "creator",
+      "whopVerified": false
     },
     {
       "id": "usr_1796375774856_41gaxy",
@@ -208,7 +214,9 @@
         "completedSteps": {},
         "awardedSteps": {},
         "dismissed": false
-      }
+      },
+      "role": "creator",
+      "whopVerified": false
     },
     {
       "id": "LrZGstxZEtWT7LQJMKtOplyGxAi1",
@@ -251,7 +259,9 @@
         "completedSteps": {},
         "awardedSteps": {},
         "dismissed": false
-      }
+      },
+      "role": "admin",
+      "whopVerified": false
     },
     {
       "id": "usr_1796376641766_jz7zhy",
@@ -294,7 +304,9 @@
         "completedSteps": {},
         "awardedSteps": {},
         "dismissed": false
-      }
+      },
+      "role": "creator",
+      "whopVerified": false
     },
     {
       "id": "usr_1796376909906_uy3r5c",
@@ -337,7 +349,9 @@
         "completedSteps": {},
         "awardedSteps": {},
         "dismissed": false
-      }
+      },
+      "role": "creator",
+      "whopVerified": false
     },
     {
       "id": "usr_1796376958874_eacgyp",
@@ -380,13 +394,15 @@
         "completedSteps": {},
         "awardedSteps": {},
         "dismissed": false
-      }
+      },
+      "role": "creator",
+      "whopVerified": false
     },
     {
       "id": "usr_admin_a26b2bdc9292e178",
       "email": "orcunkaan@gmail.com",
       "name": "Orcun Kaan",
-      "passwordHash": "2148e3ced2f0fbcb43606c9abdfd84be:b7689a6eb4322ebbf8007bdaf1df018267ac290e4bf6d25ce823b4ae833fde01dd85e609f39473692b793d956911d0f8839678fc6262a40159f3d5e3e76e64ca",
+      "passwordHash": "5ea5345e38addba1a8738b8d048b2320:93af6c7726c3810b296d9bca6fd56447b721b2ca7f61b6ea206f6700475bcfe18a9e601535ecfc20f23129fb19647374d600c373fb03aa623ad047ef2c60bc15",
       "is_admin": true,
       "isModerator": false,
       "credits": 802,
@@ -649,7 +665,9 @@
         "dismissed": false,
         "updatedAt": "2026-12-05T13:22:37.176Z"
       },
-      "sliceChatUsageDate": "2026-12-06"
+      "sliceChatUsageDate": "2026-12-06",
+      "role": "admin",
+      "whopVerified": false
     },
     {
       "id": "usr_1796414069847_s1r1xh",
@@ -697,7 +715,9 @@
         "completedSteps": {},
         "awardedSteps": {},
         "dismissed": false
-      }
+      },
+      "role": "creator",
+      "whopVerified": false
     },
     {
       "id": "usr_1796461752911_e7dyfs",
@@ -746,7 +766,9 @@
         "completedSteps": {},
         "awardedSteps": {},
         "dismissed": false
-      }
+      },
+      "role": "creator",
+      "whopVerified": false
     },
     {
       "id": "usr_1796467526543_9u1tbk",
@@ -815,7 +837,9 @@
         "completedSteps": {},
         "awardedSteps": {},
         "dismissed": false
-      }
+      },
+      "role": "creator",
+      "whopVerified": false
     },
     {
       "id": "usr_1796555016662_yf1lv6",
@@ -877,7 +901,9 @@
       "stallScanUsageCount": 0,
       "sliceChatUsageCount": 0,
       "monthlyGoalUsd": 1500,
-      "streakDays": 0
+      "streakDays": 0,
+      "role": "creator",
+      "whopVerified": false
     },
     {
       "id": "usr_1796558233793_ew8ee7",
@@ -946,7 +972,138 @@
       "stallScanUsageCount": 0,
       "sliceChatUsageCount": 0,
       "monthlyGoalUsd": 1500,
-      "streakDays": 0
+      "streakDays": 0,
+      "role": "creator",
+      "whopVerified": false
+    },
+    {
+      "id": "usr_test_1796565901541",
+      "email": "testclipper@clipfy.studio",
+      "name": "Test Clipper",
+      "passwordHash": "hash",
+      "is_admin": false,
+      "planTier": "pro",
+      "credits": 100,
+      "totalSpentCredits": 0,
+      "personalCrStatus": "not_connected",
+      "referralCode": "CLIP-TEST",
+      "referredCount": 0,
+      "referredUsers": [],
+      "showOnLeaderboard": true,
+      "remixDefaults": {
+        "aspectRatio": "9:16",
+        "captionStyle": "bold_hormozi",
+        "autoIncludeMandatoryHashtags": true,
+        "autoIncludeRequiredCaption": true
+      },
+      "channelKits": [],
+      "remixBlueprints": [],
+      "createdAt": "2026-12-06T14:05:01.541Z",
+      "whopUsername": "testwhophandle",
+      "whopVerified": true,
+      "whopLinkedAt": "2026-12-06T14:05:01.541Z",
+      "isModerator": false,
+      "role": "creator",
+      "agencyTeamEmails": [],
+      "watchedCampaignSlugs": [],
+      "suspended": false,
+      "campaignsAnalyzedCount": 0,
+      "connectedYouTubeChannels": [],
+      "socialThemePages": [],
+      "xrayUsageCount": 0,
+      "stallScanUsageCount": 0,
+      "sliceChatUsageCount": 0,
+      "monthlyGoalUsd": 1500,
+      "streakDays": 0,
+      "leaderboardPrivacy": "public",
+      "activationChecklist": {
+        "completedSteps": {},
+        "awardedSteps": {},
+        "dismissed": false
+      },
+      "creditWallet": {
+        "balance": 100,
+        "monthlyAllocation": 500,
+        "ledger": []
+      }
+    },
+    {
+      "id": "usr_test_1796565965262",
+      "email": "testclipper@clipfy.studio",
+      "name": "Test Clipper",
+      "passwordHash": "hash",
+      "is_admin": false,
+      "planTier": "pro",
+      "credits": 100,
+      "totalSpentCredits": 0,
+      "personalCrStatus": "not_connected",
+      "referralCode": "CLIP-TEST",
+      "referredCount": 0,
+      "referredUsers": [],
+      "showOnLeaderboard": true,
+      "remixDefaults": {
+        "aspectRatio": "9:16",
+        "captionStyle": "bold_hormozi",
+        "autoIncludeMandatoryHashtags": true,
+        "autoIncludeRequiredCaption": true
+      },
+      "channelKits": [],
+      "remixBlueprints": [],
+      "createdAt": "2026-12-06T14:06:05.262Z",
+      "whopUsername": "testwhophandle",
+      "whopVerified": true,
+      "whopLinkedAt": "2026-12-06T14:06:05.262Z",
+      "isModerator": false,
+      "role": "creator",
+      "agencyTeamEmails": [],
+      "watchedCampaignSlugs": [],
+      "suspended": false,
+      "campaignsAnalyzedCount": 0,
+      "connectedYouTubeChannels": [],
+      "socialThemePages": [],
+      "xrayUsageCount": 0,
+      "stallScanUsageCount": 0,
+      "sliceChatUsageCount": 0,
+      "monthlyGoalUsd": 1500,
+      "streakDays": 0,
+      "leaderboardPrivacy": "public",
+      "activationChecklist": {
+        "completedSteps": {},
+        "awardedSteps": {},
+        "dismissed": false
+      },
+      "creditWallet": {
+        "balance": 100,
+        "monthlyAllocation": 500,
+        "ledger": []
+      }
+    },
+    {
+      "id": "usr_test_1796566003621",
+      "email": "testclipper@clipfy.studio",
+      "name": "Test Clipper",
+      "passwordHash": "hash",
+      "is_admin": false,
+      "planTier": "pro",
+      "credits": 100,
+      "totalSpentCredits": 0,
+      "personalCrStatus": "not_connected",
+      "referralCode": "CLIP-TEST",
+      "referredCount": 0,
+      "referredUsers": [],
+      "showOnLeaderboard": true,
+      "remixDefaults": {
+        "aspectRatio": "9:16",
+        "captionStyle": "bold_hormozi",
+        "autoIncludeMandatoryHashtags": true,
+        "autoIncludeRequiredCaption": true
+      },
+      "channelKits": [],
+      "remixBlueprints": [],
+      "createdAt": "2026-12-06T14:06:43.621Z",
+      "whopUsername": "testwhophandle",
+      "whopVerified": true,
+      "whopLinkedAt": "2026-12-06T14:06:43.621Z"
     }
   ],
   "systemConfig": {
@@ -15370,38 +15527,22 @@
   ],
   "publishedClips": [
     {
-      "id": "pclip_1796375614072_m1fvg",
-      "userId": "usr_1796375539301_i1sgf7",
-      "campaignId": "camp_usr_1796_segura",
-      "campaignTitle": "Tom Segura — Preposterous Clips Bounty",
-      "channelKitId": "kit_1796375575383_ldt0g",
+      "id": "pclip_test_1",
+      "userId": "usr_test_1796566003621",
+      "campaignId": "camp_1",
+      "campaignTitle": "Test Campaign",
       "platform": "tiktok",
-      "postUrl": "https://www.tiktok.com/@comedyclips_r2/video/743988776655",
-      "views": 10000,
-      "likes": 0,
+      "postUrl": "https://tiktok.com/@test/video/12345",
+      "views": 50000,
+      "likes": 2500,
       "cpmRate": 2,
-      "maxPayoutPerClip": 1000,
-      "estimatedEarnings": 20,
-      "lastSyncedAt": "2026-12-04T09:13:34.071Z",
-      "createdAt": "2026-12-04T09:13:34.071Z",
-      "status": "Posted"
-    },
-    {
-      "id": "pclip_1796375375397_62tei",
-      "userId": "usr_1796375276102_blwhd7",
-      "campaignId": "camp_usr_1796_segura",
-      "campaignTitle": "Tom Segura — Preposterous Clips Bounty",
-      "channelKitId": "kit_1796375330390_1o3lt",
-      "platform": "tiktok",
-      "postUrl": "https://www.tiktok.com/@verifyclips/video/743988776655",
-      "views": 10000,
-      "likes": 0,
-      "cpmRate": 2,
-      "maxPayoutPerClip": 1000,
-      "estimatedEarnings": 20,
-      "lastSyncedAt": "2026-12-04T09:09:35.396Z",
-      "createdAt": "2026-12-04T09:09:35.396Z",
-      "status": "Posted"
+      "maxPayoutPerClip": 500,
+      "estimatedEarnings": 100,
+      "status": "Paid",
+      "lastSyncedAt": "2026-12-06T14:06:43.621Z",
+      "createdAt": "2026-12-06T14:06:43.621Z",
+      "payoutVerified": true,
+      "verifiedPaidAmount": 150
     }
   ],
   "topVideosBySlug": {
@@ -23825,6 +23966,94 @@
   },
   "telemetryEvents": [
     {
+      "id": "tel_1796564218750_n0rwss",
+      "eventName": "onboarding_step_viewed",
+      "page": "/onboarding",
+      "sessionId": "43dd8c23-c29b-4903-88a8-8e4bd117e7ea",
+      "metadata": {
+        "step": 5,
+        "mode": "solo"
+      },
+      "timestamp": "2026-12-06T13:36:57.943Z"
+    },
+    {
+      "id": "tel_1796564216703_npiwem",
+      "eventName": "onboarding_step_viewed",
+      "page": "/onboarding",
+      "sessionId": "43dd8c23-c29b-4903-88a8-8e4bd117e7ea",
+      "metadata": {
+        "step": 4,
+        "mode": "solo"
+      },
+      "timestamp": "2026-12-06T13:36:55.881Z"
+    },
+    {
+      "id": "tel_1796564214557_sykipk",
+      "eventName": "onboarding_step_viewed",
+      "page": "/onboarding",
+      "sessionId": "43dd8c23-c29b-4903-88a8-8e4bd117e7ea",
+      "metadata": {
+        "step": 3,
+        "mode": "solo"
+      },
+      "timestamp": "2026-12-06T13:36:53.748Z"
+    },
+    {
+      "id": "tel_1796564211384_javaly",
+      "eventName": "onboarding_step_viewed",
+      "page": "/onboarding",
+      "sessionId": "43dd8c23-c29b-4903-88a8-8e4bd117e7ea",
+      "metadata": {
+        "step": 2,
+        "mode": "solo"
+      },
+      "timestamp": "2026-12-06T13:36:50.574Z"
+    },
+    {
+      "id": "tel_1796564208196_jru2uh",
+      "eventName": "onboarding_step_viewed",
+      "page": "/onboarding",
+      "sessionId": "43dd8c23-c29b-4903-88a8-8e4bd117e7ea",
+      "metadata": {
+        "step": 1,
+        "mode": "solo"
+      },
+      "timestamp": "2026-12-06T13:36:47.353Z"
+    },
+    {
+      "id": "tel_1796564208166_h7530b",
+      "eventName": "onboarding_step_viewed",
+      "page": "/onboarding",
+      "sessionId": "43dd8c23-c29b-4903-88a8-8e4bd117e7ea",
+      "metadata": {
+        "step": 1,
+        "mode": "solo"
+      },
+      "timestamp": "2026-12-06T13:36:47.352Z"
+    },
+    {
+      "id": "tel_1796564205069_cl77rk",
+      "eventName": "onboarding_step_viewed",
+      "page": "/onboarding",
+      "sessionId": "43dd8c23-c29b-4903-88a8-8e4bd117e7ea",
+      "metadata": {
+        "step": 1,
+        "mode": "solo"
+      },
+      "timestamp": "2026-12-06T13:36:43.104Z"
+    },
+    {
+      "id": "tel_1796564204528_u1qppo",
+      "eventName": "onboarding_step_viewed",
+      "page": "/onboarding",
+      "sessionId": "43dd8c23-c29b-4903-88a8-8e4bd117e7ea",
+      "metadata": {
+        "step": 1,
+        "mode": "solo"
+      },
+      "timestamp": "2026-12-06T13:36:43.104Z"
+    },
+    {
       "id": "tel_1796555016840_agpc0q",
       "eventName": "onboarding_completed",
       "page": "/onboarding",
@@ -24012,9 +24241,12 @@
     }
   ],
   "telemetryConsentCounts": {
-    "acceptedAll": 2,
+    "acceptedAll": 3,
     "essentialOnly": 5
   },
+  "browserDailyScans": {},
+  "ipDailyScans": {},
+  "referralSignupsByIp": {},
   "credits": {
     "usr_demo_admin": {
       "balance": 124,
@@ -24380,6 +24612,16 @@
           "timestamp": "2026-12-06T11:57:13.793Z"
         }
       ]
+    },
+    "usr_test_1796565901541": {
+      "balance": 100,
+      "monthlyAllocation": 500,
+      "ledger": []
+    },
+    "usr_test_1796565965262": {
+      "balance": 100,
+      "monthlyAllocation": 500,
+      "ledger": []
     }
   },
   "adminAuditLogs": []

@@ -3,8 +3,10 @@ import type { PublishedClip, PublishedClipStatus } from '../../shared/types';
 import {
   calculateEstimatedEarnings,
   computeMonthlyPayoutSummary,
+  extractHandleFromUrl,
   extractYouTubeVideoId,
   sanitizeMonthlyGoalUsd,
+  userHasLinkedHandle,
 } from '../../shared/engine';
 import {
   CREDIT_ACTION_COSTS,
@@ -12,13 +14,17 @@ import {
   chargeCreditsAtomic,
   completeActivationStep,
   getDbSnapshot,
+  grantCreditsToWallet,
   mutateDb,
   recordTrackedPayoutAuditFeedEntry,
   recordUserClipperStreak,
   refundCreditsAtomic,
   toPublicUser,
+  unlockPendingReferralBonusForUser,
 } from '../db';
 import { type AuthedRequest, requireAuth } from '../middleware/auth';
+import { folderAndClipRateLimiter } from '../middleware/rateLimit';
+import { stripServerEmojis, withUpstreamTimeout } from '../security/sliceGuard';
 import { SsrfValidationError, assertSafeExternalUrl } from '../security/ssrf';
 import { batchSyncPostMetrics, fetchLivePostMetrics } from '../services/discovery';
 import {
@@ -26,6 +32,12 @@ import {
   fetchYouTubeChannelAndShorts,
   shortMatchesCampaign,
 } from '../services/youtubeChannels';
+import multer from 'multer';
+import { auditPayoutReceiptWithGemini } from '../gemini';
+
+const DEFAULT_TRACKER_SYNC_TIMEOUT_MS = Number(
+  process.env.TRACKER_SYNC_TIMEOUT_MS || 60_000
+);
 
 const VALID_CLIP_STATUSES = new Set<PublishedClipStatus>([
   'Pending Review',
@@ -42,9 +54,19 @@ function normalizeClipStatus(raw: unknown): PublishedClipStatus {
     : 'Pending Review';
 }
 
-export const trackerRouter = Router();
+export function createTrackerRouter(options?: {
+  batchSyncFn?: typeof batchSyncPostMetrics;
+  batchYouTubeStatsFn?: typeof batchFetchYouTubeVideoStats;
+  timeoutMs?: number;
+}) {
+  const router = Router();
+  const batchSyncFn = options?.batchSyncFn || batchSyncPostMetrics;
+  const batchYouTubeStatsFn = options?.batchYouTubeStatsFn || batchFetchYouTubeVideoStats;
+  const syncTimeoutMs = options?.timeoutMs ?? DEFAULT_TRACKER_SYNC_TIMEOUT_MS;
 
-trackerRouter.use(requireAuth);
+  router.use(requireAuth);
+
+  const trackerRouter = router;
 
 function enrichTrackerPayload(
   clips: PublishedClip[],
@@ -147,7 +169,7 @@ trackerRouter.patch('/goal', (req: AuthedRequest, res) => {
   void handleUpdateMonthlyGoal(req, res);
 });
 
-trackerRouter.post('/clips', async (req: AuthedRequest, res) => {
+trackerRouter.post('/clips', folderAndClipRateLimiter, async (req: AuthedRequest, res) => {
   const { campaignId, channelKitId, postUrl, initialViews, status, notes } = req.body as {
     campaignId?: string;
     channelKitId?: string;
@@ -164,13 +186,23 @@ trackerRouter.post('/clips', async (req: AuthedRequest, res) => {
 
   let normalizedUrl: string;
   try {
-    normalizedUrl = assertSafeExternalUrl(postUrl.trim()).toString();
+    normalizedUrl = assertSafeExternalUrl(postUrl.trim(), {
+      allowedHosts: [
+        'tiktok.com',
+        'www.tiktok.com',
+        'youtube.com',
+        'www.youtube.com',
+        'youtu.be',
+        'instagram.com',
+        'www.instagram.com',
+      ],
+    }).toString();
   } catch (err) {
     res.status(400).json({
       error:
         err instanceof SsrfValidationError
           ? err.message
-          : 'Enter a valid clip post URL from TikTok, YouTube, or Instagram.',
+          : 'Enter a valid https:// clip post URL from TikTok, YouTube, or Instagram.',
     });
     return;
   }
@@ -183,6 +215,19 @@ trackerRouter.post('/clips', async (req: AuthedRequest, res) => {
   if (!campaign) {
     res.status(404).json({ error: 'Campaign not found.' });
     return;
+  }
+
+  const extractedHandle = extractHandleFromUrl(normalizedUrl);
+  if (extractedHandle && req.user) {
+    const userObj = snap.users.find((u) => u.id === req.user!.id);
+    if (userObj && Array.isArray(userObj.accountVault) && userObj.accountVault.length > 0) {
+      if (!userHasLinkedHandle(userObj, extractedHandle)) {
+        res.status(403).json({
+          error: 'Add this posting handle to your Account Vault before logging clips from this account',
+        });
+        return;
+      }
+    }
   }
 
   const liveMetrics = await fetchLivePostMetrics(
@@ -240,6 +285,7 @@ trackerRouter.post('/clips', async (req: AuthedRequest, res) => {
     if (user) {
       recordUserClipperStreak(db, user.id);
       completeActivationStep(db, user.id, 'log_first_clip');
+      unlockPendingReferralBonusForUser(db, user.id, 'clip_log');
     }
     if (newClip.estimatedEarnings > 0) {
       recordTrackedPayoutAuditFeedEntry(db, {
@@ -258,7 +304,7 @@ trackerRouter.post('/clips', async (req: AuthedRequest, res) => {
   res.status(201).json(payload);
 });
 
-trackerRouter.post('/sync', async (req: AuthedRequest, res) => {
+trackerRouter.post('/sync', folderAndClipRateLimiter, async (req: AuthedRequest, res) => {
   const chargeOutcome = await mutateDb((db) =>
     chargeCreditsAtomic(db, {
       actorUserId: req.user!.id,
@@ -283,9 +329,13 @@ trackerRouter.post('/sync', async (req: AuthedRequest, res) => {
       (c) => c.userId === req.user!.id
     );
 
-    const metricsByUrl = await batchSyncPostMetrics(
-      userClips.map((c) => c.postUrl),
-      snap.systemConfig
+    const metricsByUrl = await withUpstreamTimeout(
+      batchSyncFn(
+        userClips.map((c) => c.postUrl),
+        snap.systemConfig
+      ),
+      syncTimeoutMs,
+      'My Clips live metrics sync'
     );
 
     const updates = userClips.map((clip) => ({
@@ -337,16 +387,19 @@ trackerRouter.post('/sync', async (req: AuthedRequest, res) => {
     await refundCreditsAtomic({
       actorUserId: req.user!.id,
       amount: CREDIT_ACTION_COSTS.clips_sync,
-      reason: 'Refund: My Clips live metrics sync failed',
+      reason: 'CREDIT_REFUND: My Clips live metrics sync failed or timed out',
     });
+    const safeMsg = stripServerEmojis(
+      err instanceof Error ? err.message : 'Unable to sync tracked clips.'
+    );
     res.status(502).json({
       ok: false,
-      error: err instanceof Error ? err.message : 'Unable to sync tracked clips.',
+      error: safeMsg || 'Unable to sync tracked clips.',
     });
   }
 });
 
-trackerRouter.post('/sync-youtube', async (req: AuthedRequest, res) => {
+trackerRouter.post('/sync-youtube', folderAndClipRateLimiter, async (req: AuthedRequest, res) => {
   const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
     autoImportMatched?: boolean;
     campaignId?: string;
@@ -419,9 +472,13 @@ trackerRouter.post('/sync-youtube', async (req: AuthedRequest, res) => {
     }
   }
 
-  const statsMap = await batchFetchYouTubeVideoStats(
-    Array.from(clipVideoIds.values()),
-    snap.systemConfig
+  const statsMap = await withUpstreamTimeout(
+    batchYouTubeStatsFn(
+      Array.from(clipVideoIds.values()),
+      snap.systemConfig
+    ),
+    syncTimeoutMs,
+    'My Clips YouTube sync'
   );
 
   const payload = await mutateDb((db) => {
@@ -574,11 +631,14 @@ trackerRouter.post('/sync-youtube', async (req: AuthedRequest, res) => {
     await refundCreditsAtomic({
       actorUserId: req.user!.id,
       amount: CREDIT_ACTION_COSTS.clips_sync,
-      reason: 'Refund: My Clips YouTube sync failed',
+      reason: 'CREDIT_REFUND: My Clips YouTube sync failed or timed out',
     });
+    const safeMsg = stripServerEmojis(
+      err instanceof Error ? err.message : 'Unable to sync YouTube clips.'
+    );
     res.status(502).json({
       ok: false,
-      error: err instanceof Error ? err.message : 'Unable to sync YouTube clips.',
+      error: safeMsg || 'Unable to sync YouTube clips.',
     });
   }
 });
@@ -653,3 +713,119 @@ trackerRouter.delete('/clips/:id', async (req: AuthedRequest, res) => {
   });
   res.json(payload);
 });
+
+const upload = multer({ limits: { fileSize: 5 * 1024 * 1024 } });
+
+const handleVerifyPayout = async (req: AuthedRequest, res: import('express').Response) => {
+  const clipId = req.params.id;
+  const file = req.file;
+  if (!file || !file.buffer) {
+    res.status(400).json({ ok: false, error: 'A valid receipt image (PNG, JPG, WEBP, max 5MB) is required.' });
+    return;
+  }
+  if (!['image/png', 'image/jpeg', 'image/webp', 'image/jpg'].includes(file.mimetype)) {
+    res.status(400).json({ ok: false, error: 'Only PNG, JPG, and WEBP receipt images are accepted.' });
+    return;
+  }
+
+  const crypto = await import('node:crypto');
+  const receiptHash = crypto.createHash('sha256').update(file.buffer).digest('hex');
+
+  const dbSnapshotBefore = getDbSnapshot();
+  if (dbSnapshotBefore.usedReceiptHashes?.includes(receiptHash)) {
+    res.status(409).json({ ok: false, error: 'This receipt screenshot has already been verified and cannot be reused across clips.' });
+    return;
+  }
+
+  const clip = (dbSnapshotBefore.publishedClips || []).find(
+    (c) => c.id === clipId && c.userId === req.user!.id
+  );
+  if (!clip) {
+    res.status(404).json({ ok: false, error: 'Tracked clip not found.' });
+    return;
+  }
+
+  const campaign = dbSnapshotBefore.campaigns.find(
+    (c) => c.id === clip.campaignId || c.crCampaignId === clip.campaignId
+  );
+
+  try {
+    const auditResult = await auditPayoutReceiptWithGemini({
+      imageBuffer: file.buffer,
+      mimeType: file.mimetype,
+      campaignTitle: campaign?.title || clip.campaignTitle,
+      expectedRecipient: req.user!.name || req.user!.email,
+    });
+
+    if (!auditResult.isValidPayoutReceipt || auditResult.paidAmountUsd <= 0) {
+      res.status(400).json({
+        ok: false,
+        error: auditResult.reason || 'Gemini Vision could not verify a valid paid payout confirmation in this receipt screenshot.',
+        auditSummary: auditResult.reason,
+      });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const payload = await mutateDb((db) => {
+      if (!db.usedReceiptHashes) db.usedReceiptHashes = [];
+      if (db.usedReceiptHashes.includes(receiptHash)) {
+        throw new Error('This receipt screenshot has already been verified and cannot be reused.');
+      }
+      db.usedReceiptHashes.push(receiptHash);
+
+      const target = (db.publishedClips || []).find((c) => c.id === clipId && c.userId === req.user!.id);
+      if (!target) throw new Error('Tracked clip not found.');
+
+      target.payoutVerified = true;
+      target.verifiedPaidAmount = Number(auditResult.paidAmountUsd.toFixed(2));
+      target.receiptHash = receiptHash;
+      target.receiptVerifiedAt = nowIso;
+      target.receiptAuditSummary = auditResult.reason;
+      target.receiptStatus = auditResult.payoutStatus === 'Completed' ? 'Completed' : 'Paid';
+      target.receiptMerchant = auditResult.campaignOrMerchantName;
+      target.status = 'Paid';
+      target.lastSyncedAt = nowIso;
+
+      const user = db.users.find((u) => u.id === req.user!.id);
+      if (user) {
+        grantCreditsToWallet(db, {
+          targetUserId: user.id,
+          delta: Math.round(target.verifiedPaidAmount),
+          ledgerType: 'CREDIT_GRANT',
+          reason: `Payout Receipt Verified (${target.verifiedPaidAmount} USD)`,
+          resolveTeamPool: false,
+        });
+        appendActivity(db, {
+          userId: user.id,
+          type: 'admin_adjustment',
+          title: `Payout Receipt Verified ($${target.verifiedPaidAmount.toFixed(2)})`,
+          detail: `Gemini verified Whop payout receipt for campaign "${target.campaignTitle}". Status: ${auditResult.payoutStatus}.`,
+          creditsDelta: Math.round(target.verifiedPaidAmount),
+        });
+      }
+
+      const userClips = (db.publishedClips || []).filter((c) => c.userId === req.user!.id);
+      return {
+        ...enrichTrackerPayload(userClips, db.campaigns, user?.monthlyGoalUsd),
+        verifiedClip: target,
+        auditResult,
+      };
+    });
+
+    res.json({ ok: true, success: true, ...payload });
+  } catch (err) {
+    res.status(400).json({
+      ok: false,
+      error: err instanceof Error ? err.message : 'Receipt audit failed.',
+    });
+  }
+};
+
+trackerRouter.post('/:id/verify-payout', upload.single('receipt'), handleVerifyPayout);
+trackerRouter.post('/clips/:id/verify-payout', upload.single('receipt'), handleVerifyPayout);
+
+return router;
+}
+
+export const trackerRouter = createTrackerRouter();

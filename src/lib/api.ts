@@ -4,6 +4,7 @@ import type {
   ActivationStepId,
   ActivityItem,
   AdminAuditFeedItem,
+  AdminLedgerItem,
   AdminOverview,
   AdminSystemHealthResponse,
   AdminTelemetrySummary,
@@ -53,6 +54,7 @@ import type {
   SocialThemePage,
   SupportChatMessage,
   SupportThread,
+  SupportTicket,
   UserCreditsResponse,
   UserNotification,
   WinnerXRayResult,
@@ -1211,11 +1213,24 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ showOnLeaderboard }),
     }),
-  submitSupportTicket: (payload: { email: string; category: string; message: string }) =>
-    apiRequest<{ success: boolean; ticket: any }>('/api/support', {
+  submitSupportTicket: (payload: {
+    email?: string;
+    subject?: string;
+    category: string;
+    campaignUrl?: string;
+    message: string;
+  }) =>
+    apiRequest<{
+      ok?: boolean;
+      success?: boolean;
+      ticket: SupportTicket;
+      thread?: SupportThread;
+    }>('/api/support/tickets', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  getMySupportTickets: () =>
+    apiRequest<{ ok: boolean; tickets: SupportTicket[] }>('/api/support/tickets'),
   getSupportThread: (email?: string, options?: { peek?: boolean }) => {
     const params = new URLSearchParams();
     if (email) params.set('email', email);
@@ -1234,6 +1249,47 @@ export const api = {
     apiRequest<AdminTelemetrySummary>('/api/admin/telemetry'),
   adminGetHealth: () =>
     apiRequest<AdminSystemHealthResponse>('/api/admin/health'),
+  adminGetLedger: (params?: {
+    type?: 'all' | 'spend' | 'refund' | 'referral' | 'whop' | 'admin';
+    q?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.type && params.type !== 'all') qs.set('type', params.type);
+    if (params?.q && params.q.trim()) qs.set('q', params.q.trim());
+    const query = qs.toString();
+    return apiRequest<{
+      ok: boolean;
+      ledger: AdminLedgerItem[];
+      counts: {
+        all: number;
+        spend: number;
+        refund: number;
+        referral: number;
+        whop: number;
+        admin: number;
+      };
+    }>(query ? `/api/admin/ledger?${query}` : '/api/admin/ledger');
+  },
+  adminActionSupportTicket: (
+    id: string,
+    payload: {
+      action?: 'resolve' | 'reopen' | 'reply_and_adjust';
+      status?: 'open' | 'resolved';
+      replyText?: string;
+      creditDelta?: number;
+      creditReason?: string;
+      adminNote?: string;
+    }
+  ) =>
+    apiRequest<{
+      ok: boolean;
+      ticket: SupportTicket;
+      supportTickets: SupportTicket[];
+      threads?: SupportThread[];
+    }>(`/api/admin/support-tickets/${id}/action`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   adminGetSupportThreads: () =>
     apiRequest<{ threads: SupportThread[] }>('/api/admin/support-threads'),
   adminReplySupportThread: (id: string, text: string) =>
@@ -1301,5 +1357,21 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ campaignId, command }),
     }),
+  connectWhop: () => apiRequest<{ ok: boolean; authUrl?: string; mockConnectUrl?: string }>('/api/settings/whop/connect'),
+  syncWhopHandle: (whopUsername: string) => apiRequest<{ ok: boolean; user: PublicUser }>('/api/settings/whop/sync-handle', {
+    method: 'POST',
+    body: JSON.stringify({ whopUsername }),
+  }),
+  disconnectWhop: () => apiRequest<{ ok: boolean; user: PublicUser }>('/api/settings/whop/disconnect', {
+    method: 'POST',
+  }),
+  verifyClipPayout: (clipId: string, file: File) => {
+    const formData = new FormData();
+    formData.append('receipt', file);
+    return apiRequest<any>(`/api/tracker/clips/${clipId}/verify-payout`, {
+      method: 'POST',
+      body: formData,
+    });
+  },
 };
 

@@ -11,12 +11,16 @@ import {
 import {
   appendActivity,
   completeActivationStep,
+  extractClientIp,
   getCampaignBudgetMetrics,
   getDbSnapshot,
   mutateDb,
   recordBudgetSnapshot,
+  recordFreshCampaignScanUsage,
   recordUserClipperStreak,
+  resolveDailyScanQuota,
   toPublicUser,
+  unlockPendingReferralBonusForUser,
 } from '../db';
 import { analyzeRawBriefWithGemini } from '../gemini';
 import { type AuthedRequest, requireAuth } from '../middleware/auth';
@@ -153,6 +157,41 @@ export function createAnalyzeRawRouter(
               : 'Optional campaign URL must be a valid approved platform URL.',
         });
         return;
+      }
+    }
+
+    const clientIp = extractClientIp(req);
+    const browserId =
+      typeof req.headers['x-clipfy-browser-id'] === 'string'
+        ? req.headers['x-clipfy-browser-id']
+        : typeof (body as { browserId?: unknown }).browserId === 'string'
+        ? String((body as { browserId?: string }).browserId)
+        : undefined;
+
+    if (!req.user?.is_admin) {
+      const preSnap = getDbSnapshot();
+      const actor = preSnap.users.find((u) => u.id === req.user!.id);
+      if (actor) {
+        const quota = resolveDailyScanQuota(
+          preSnap,
+          actor,
+          browserId,
+          Date.now(),
+          clientIp
+        );
+        if (quota.exceeded) {
+          res.status(429).json({
+            ok: false,
+            code: 'FREE_QUOTA_EXCEEDED',
+            error:
+              'Daily Free-tier scan limit reached (2/2 fresh scans today). Upgrade to Clipfy Pro for unlimited scans.',
+            dailyScansUsed: quota.dailyScansUsed,
+            dailyScansLimit: quota.dailyScansLimit,
+            dailyScansRemaining: 0,
+            upgradeRequired: true,
+          });
+          return;
+        }
       }
     }
 
@@ -384,6 +423,8 @@ export function createAnalyzeRawRouter(
           owner.campaignsAnalyzedCount = (owner.campaignsAnalyzedCount ?? 0) + 1;
           recordUserClipperStreak(db, owner.id);
           completeActivationStep(db, owner.id, 'audit_first_brief');
+          recordFreshCampaignScanUsage(db, owner, browserId, Date.now(), clientIp);
+          unlockPendingReferralBonusForUser(db, owner.id, 'campaign_analyze');
         }
 
         if (!db.systemConfig.telemetry) {

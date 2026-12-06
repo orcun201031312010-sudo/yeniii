@@ -5314,6 +5314,12 @@ export function sortLeaderboardEntries(
   league: LeaderboardLeague
 ): LeaderboardEntry[] {
   return [...entries].sort((a, b) => {
+    const aVerifiedScore = (a.whopVerified ? 2 : 0) + ((a.verifiedPaidEarnings || 0) > 0 ? 1 : 0);
+    const bVerifiedScore = (b.whopVerified ? 2 : 0) + ((b.verifiedPaidEarnings || 0) > 0 ? 1 : 0);
+    if (bVerifiedScore !== aVerifiedScore) {
+      return bVerifiedScore - aVerifiedScore;
+    }
+
     if (league === 'referrers') {
       if (b.referredCount !== a.referredCount) {
         return b.referredCount - a.referredCount;
@@ -5325,16 +5331,20 @@ export function sortLeaderboardEntries(
         return b.totalViews - a.totalViews;
       }
     } else if (league === 'all_time') {
-      if (b.estimatedEarnings !== a.estimatedEarnings) {
-        return b.estimatedEarnings - a.estimatedEarnings;
+      const bTotalEarn = (b.verifiedPaidEarnings || 0) + (b.estimatedEarnings || 0);
+      const aTotalEarn = (a.verifiedPaidEarnings || 0) + (a.estimatedEarnings || 0);
+      if (bTotalEarn !== aTotalEarn) {
+        return bTotalEarn - aTotalEarn;
       }
       if (b.totalViews !== a.totalViews) {
         return b.totalViews - a.totalViews;
       }
     } else {
       // Weekly: ranked by verified weekly earnings & view velocity
-      if (b.weeklyEarnings !== a.weeklyEarnings) {
-        return b.weeklyEarnings - a.weeklyEarnings;
+      const bWeekEarn = (b.weeklyVerifiedPaidEarnings || 0) + (b.weeklyEarnings || 0);
+      const aWeekEarn = (a.weeklyVerifiedPaidEarnings || 0) + (a.weeklyEarnings || 0);
+      if (bWeekEarn !== aWeekEarn) {
+        return bWeekEarn - aWeekEarn;
       }
       if (b.weeklyViews !== a.weeklyViews) {
         return b.weeklyViews - a.weeklyViews;
@@ -5746,4 +5756,71 @@ export function scoreDiscoveredCampaignDnaMatch(params: {
     matchedSignals: matchedSignals.slice(0, 4),
   };
 }
+
+export function sanitizeHtmlText(input: unknown): string {
+  if (typeof input !== 'string') return '';
+  return input
+    .replace(/<script[^>]*?>[\s\S]*?<\/script>/gi, '')
+    .replace(/javascript:/gi, '')
+    .replace(/on\w+\s*=/gi, '')
+    .replace(/<[^>]*>?/gm, '')
+    .trim();
+}
+
+export function extractHandleFromUrl(url: string): string | null {
+  if (typeof url !== 'string') return null;
+  const cleanUrl = url.trim();
+  const tiktokMatch = cleanUrl.match(/tiktok\.com\/@([a-zA-Z0-9_.-]+)/i);
+  if (tiktokMatch?.[1]) return tiktokMatch[1].toLowerCase();
+
+  const ytMatch = cleanUrl.match(/youtube\.com\/@([a-zA-Z0-9_.-]+)/i);
+  if (ytMatch?.[1]) return ytMatch[1].toLowerCase();
+
+  const igMatch = cleanUrl.match(/instagram\.com\/([a-zA-Z0-9_.-]+)/i);
+  if (igMatch?.[1]) {
+    const candidate = igMatch[1].toLowerCase();
+    if (!['p', 'reel', 'reels', 'stories', 'explore', 'direct'].includes(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+export function userHasLinkedHandle(
+  user: {
+    handle?: string;
+    accountVault?: string[];
+    connectedYouTubeChannels?: Array<{ handle?: string; channelId?: string }>;
+    channelKits?: Array<{ handle?: string }>;
+  },
+  handle: string
+): boolean {
+  if (!handle) return true;
+  const cleanTarget = handle.toLowerCase().replace(/^@/, '');
+  const known = new Set<string>();
+
+  if (user.handle) known.add(user.handle.toLowerCase().replace(/^@/, ''));
+  if (Array.isArray(user.accountVault)) {
+    for (const h of user.accountVault) {
+      if (h) known.add(h.toLowerCase().replace(/^@/, ''));
+    }
+  }
+  if (Array.isArray(user.connectedYouTubeChannels)) {
+    for (const ch of user.connectedYouTubeChannels) {
+      if (ch.handle) known.add(ch.handle.toLowerCase().replace(/^@/, ''));
+      if (ch.channelId) known.add(ch.channelId.toLowerCase());
+    }
+  }
+  if (Array.isArray(user.channelKits)) {
+    for (const kit of user.channelKits) {
+      if (kit.handle) known.add(kit.handle.toLowerCase().replace(/^@/, ''));
+    }
+  }
+
+  if (known.size === 0) {
+    return true;
+  }
+  return known.has(cleanTarget);
+}
+
 

@@ -129,8 +129,40 @@ export function StudioInboxPanel({
     const items: InboxThreadItem[] = [];
     const alertedCampaignKeys = new Set<string>();
 
-    // 1. Real Server Campaign Pool Alerts (low_budget / hot_campaign)
+    // 1. Real Server Campaign Pool Alerts & Cookie Health Alerts
+    const isStaffUser = Boolean(
+      user.is_admin || user.isModerator || user.role === 'admin'
+    );
     for (const n of notifications) {
+      if (n.type === 'cookie_health_alert') {
+        if (!isStaffUser) continue;
+        items.push({
+          id: `srv_${n.id}`,
+          source: 'server',
+          serverNotificationId: n.id,
+          category: 'Cookie Health Alert',
+          isPoolAlert: false,
+          tone: 'rose',
+          title: n.title,
+          preview: n.message,
+          body: n.message,
+          createdAt: n.createdAt,
+          read: Boolean(n.read),
+          campaignUrl: n.campaignUrl,
+          actionLabel: n.campaignUrl ? 'Audit Pool Brief' : 'Open Settings',
+          onAction: () => {
+            playSliceTick();
+            if (n.campaignUrl) {
+              onAnalyzeCampaignUrl(n.campaignUrl);
+            } else {
+              onNavigateTab('settings');
+            }
+            onCloseDrawer?.();
+          },
+        });
+        continue;
+      }
+
       if (n.type !== 'low_budget' && n.type !== 'hot_campaign') {
         continue;
       }
@@ -302,6 +334,9 @@ export function StudioInboxPanel({
     localReadIds,
     campaigns,
     clips,
+    user.is_admin,
+    user.isModerator,
+    user.role,
     user.watchedCampaignSlugs,
     onAnalyzeCampaignUrl,
     onNavigateTab,

@@ -9,9 +9,12 @@ import {
   Loader2,
   Shield,
   HelpCircle,
+  Ticket,
+  CheckCircle2,
+  Clock,
 } from 'lucide-react';
 import { api } from '../lib/api';
-import type { SupportThread } from '../../shared/types';
+import type { SupportThread, SupportTicket } from '../../shared/types';
 
 const FAQ_ITEMS = [
   {
@@ -27,12 +30,12 @@ const FAQ_ITEMS = [
   {
     question: 'How do 3 referrals automatically unlock Clipfy Pro?',
     answer:
-      'Every registered clipper receives a unique referral link in Account Settings. When 3 creators sign up using your link, Clipfy Pro and +50 bonus credits are unlocked automatically on your account.',
+      'Every registered clipper receives a unique referral link in Account Settings. When 3 invited creators verify their account with a campaign audit or clip log, both users unlock +15 Credits and 3 referrals unlock 30 days of Clipfy Pro.',
   },
   {
     question: 'Can I export CapCut subtitles and automated SRT files?',
     answer:
-      'Yes! In the AI Hook Studio tab co-piloting any campaign, click the Download .SRT button to export a standards-compliant subtitle file with exact timestamp cues ready to import directly into CapCut or Premiere Pro.',
+      'Yes. In the AI Hook Studio tab co-piloting any campaign, click the Download .SRT button to export a standards-compliant subtitle file with exact timestamp cues ready to import directly into CapCut or Premiere Pro.',
   },
   {
     question: 'What is included in the 5-Seat Agency Plan ($29/mo)?',
@@ -46,6 +49,13 @@ function formatTime(iso: string | undefined): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
   return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+function formatTicketDate(iso: string | undefined): string {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleDateString([], { month: 'short', day: 'numeric' });
 }
 
 export interface SupportWidgetProps {
@@ -76,7 +86,7 @@ export function SupportWidget({
     onOpenChange?.(open);
   };
 
-  const [activeTab, setActiveTab] = useState<'chat' | 'faq'>('chat');
+  const [activeTab, setActiveTab] = useState<'chat' | 'tickets' | 'faq'>('chat');
   const [emailInput, setEmailInput] = useState(() => {
     try {
       return (
@@ -101,6 +111,19 @@ export function SupportWidget({
   const [expandedFaq, setExpandedFaq] = useState<number | null>(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  // Structured Ticket Queue state
+  const [tickets, setTickets] = useState<SupportTicket[]>([]);
+  const [loadingTickets, setLoadingTickets] = useState(false);
+  const [ticketSubject, setTicketSubject] = useState('');
+  const [ticketCategory, setTicketCategory] = useState<
+    'Billing & Whop' | 'Campaign URL Issue' | 'Account Access' | 'Feature Request'
+  >('Campaign URL Issue');
+  const [ticketCampaignUrl, setTicketCampaignUrl] = useState('');
+  const [ticketMessage, setTicketMessage] = useState('');
+  const [submittingTicket, setSubmittingTicket] = useState(false);
+  const [ticketError, setTicketError] = useState<string | null>(null);
+  const [ticketSuccess, setTicketSuccess] = useState<string | null>(null);
+
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const prevMsgCountRef = useRef<number>(0);
 
@@ -109,6 +132,21 @@ export function SupportWidget({
       messagesEndRef.current.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto' });
     }
   }, []);
+
+  const fetchTickets = useCallback(async () => {
+    if (!user?.email) return;
+    setLoadingTickets(true);
+    try {
+      const res = await api.getMySupportTickets();
+      if (Array.isArray(res?.tickets)) {
+        setTickets(res.tickets);
+      }
+    } catch {
+      // Ignore background fetch error when session is unauthenticated
+    } finally {
+      setLoadingTickets(false);
+    }
+  }, [user?.email]);
 
   const fetchThread = useCallback(
     async (peek = false) => {
@@ -129,7 +167,6 @@ export function SupportWidget({
             setHasUnread(false);
           }
 
-          // If new messages arrived while looking at chat, scroll down
           const newCount = newThread.messages?.length || 0;
           if (newCount > prevMsgCountRef.current) {
             prevMsgCountRef.current = newCount;
@@ -145,33 +182,33 @@ export function SupportWidget({
     [effectiveEmail, isOpen, activeTab, scrollToBottom]
   );
 
-  // Sync authenticated user email
   useEffect(() => {
     if (user?.email && user.email !== emailInput) {
       setEmailInput(user.email);
     }
   }, [user?.email, emailInput]);
 
-  // Initial fetch when email or open changes
   useEffect(() => {
     if (isOpen) {
       setHasUnread(false);
       void fetchThread(false);
+      void fetchTickets();
     } else {
       void fetchThread(true);
     }
-  }, [isOpen, fetchThread]);
+  }, [isOpen, fetchThread, fetchTickets]);
 
-  // Live polling: every 4 seconds while open, every 15 seconds while closed (peek mode)
   useEffect(() => {
     const intervalMs = isOpen ? 4000 : 15000;
     const interval = window.setInterval(() => {
       void fetchThread(!isOpen);
+      if (isOpen && activeTab === 'tickets' && user?.email) {
+        void fetchTickets();
+      }
     }, intervalMs);
     return () => window.clearInterval(interval);
-  }, [isOpen, fetchThread]);
+  }, [isOpen, activeTab, user?.email, fetchThread, fetchTickets]);
 
-  // Auto scroll on tab change to chat
   useEffect(() => {
     if (isOpen && activeTab === 'chat') {
       setHasUnread(false);
@@ -222,6 +259,53 @@ export function SupportWidget({
     }
   }
 
+  async function handleSubmitTicket(e: React.FormEvent) {
+    e.preventDefault();
+    if (submittingTicket) return;
+
+    if (!effectiveEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(effectiveEmail)) {
+      setTicketError('Enter a valid email address for ticket updates.');
+      return;
+    }
+    if (!ticketMessage.trim()) {
+      setTicketError('Describe the issue or request before submitting.');
+      return;
+    }
+
+    setSubmittingTicket(true);
+    setTicketError(null);
+    setTicketSuccess(null);
+
+    try {
+      const res = await api.submitSupportTicket({
+        email: effectiveEmail,
+        subject: ticketSubject.trim() || undefined,
+        category: ticketCategory,
+        campaignUrl: ticketCampaignUrl.trim() || undefined,
+        message: ticketMessage.trim(),
+      });
+      if (res?.ticket) {
+        setTickets((prev) => [res.ticket, ...prev.filter((t) => t.id !== res.ticket.id)]);
+      }
+      if (res?.thread) {
+        setThread(res.thread);
+      }
+      setTicketSubject('');
+      setTicketCampaignUrl('');
+      setTicketMessage('');
+      setTicketSuccess('Support ticket submitted to the Admin queue.');
+      if (user?.email) {
+        void fetchTickets();
+      }
+    } catch (err) {
+      setTicketError(
+        err instanceof Error ? err.message : 'Unable to submit support ticket.'
+      );
+    } finally {
+      setSubmittingTicket(false);
+    }
+  }
+
   function handleKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
@@ -237,7 +321,6 @@ export function SupportWidget({
 
   return (
     <>
-      {/* Studio Floating Trigger (skipped when docked in sidebar) */}
       {!hideFloatingTrigger && !isOpen && (
         <button
           type="button"
@@ -246,7 +329,7 @@ export function SupportWidget({
             setHasUnread(false);
           }}
           className="fixed bottom-3 right-3 sm:bottom-4 sm:right-4 z-[9999] bg-[#111113] border border-zinc-700 hover:border-zinc-500 text-zinc-100 rounded-lg px-3.5 py-2 shadow-2xl inline-flex items-center gap-2 text-xs font-medium cursor-pointer transition-colors"
-          title="Open Clipfy Support & Live Chat"
+          title="Open Clipfy Support & Tickets"
         >
           <LifeBuoy className="w-4 h-4 text-indigo-400" strokeWidth={1.75} />
           <span>Support</span>
@@ -256,10 +339,9 @@ export function SupportWidget({
         </button>
       )}
 
-      {/* Popover Live Support Window */}
       {isOpen && (
         <div
-          className={`fixed inset-x-3 bottom-3 sm:inset-auto ${anchoredPositionClass} z-[10001] w-auto sm:w-96 rounded-xl bg-[#111113] border border-zinc-800 shadow-2xl overflow-hidden animate-studio-enter flex flex-col h-[78vh] max-h-[80vh] sm:h-[520px] sm:max-h-[85vh]`}
+          className={`fixed inset-x-3 bottom-3 sm:inset-auto ${anchoredPositionClass} z-[10001] w-auto sm:w-[400px] rounded-xl bg-[#111113] border border-zinc-800 shadow-2xl overflow-hidden animate-studio-enter flex flex-col h-[78vh] max-h-[82vh] sm:h-[560px] sm:max-h-[86vh]`}
         >
           {/* Popover Header */}
           <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-800 bg-[#09090B]/90 shrink-0">
@@ -271,7 +353,7 @@ export function SupportWidget({
                 <div className="text-xs font-semibold text-zinc-100 truncate">Clipfy Support</div>
                 <div className="flex items-center gap-1.5 text-[10px] text-zinc-400">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
-                  <span>Live Team Inbox</span>
+                  <span>Live Team Inbox &amp; Tickets</span>
                 </div>
               </div>
             </div>
@@ -286,11 +368,11 @@ export function SupportWidget({
           </div>
 
           {/* Tab Navigation */}
-          <div className="grid grid-cols-2 p-1 bg-[#09090B] border-b border-zinc-800 gap-1 text-xs shrink-0">
+          <div className="grid grid-cols-3 p-1 bg-[#09090B] border-b border-zinc-800 gap-1 text-xs shrink-0">
             <button
               type="button"
               onClick={() => setActiveTab('chat')}
-              className={`py-1.5 px-3 rounded-lg font-medium transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 ${
+              className={`py-1.5 px-2 rounded-lg font-medium transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 ${
                 activeTab === 'chat'
                   ? 'bg-[#18181B] text-zinc-100 border border-zinc-800 shadow-sm'
                   : 'text-zinc-400 hover:text-zinc-200'
@@ -304,15 +386,35 @@ export function SupportWidget({
             </button>
             <button
               type="button"
+              onClick={() => {
+                setActiveTab('tickets');
+                void fetchTickets();
+              }}
+              className={`py-1.5 px-2 rounded-lg font-medium transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 ${
+                activeTab === 'tickets'
+                  ? 'bg-[#18181B] text-zinc-100 border border-zinc-800 shadow-sm'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              <Ticket className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} />
+              <span>Tickets</span>
+              {tickets.length > 0 && (
+                <span className="text-[10px] font-mono-num text-zinc-400">
+                  ({tickets.length})
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveTab('faq')}
-              className={`py-1.5 px-3 rounded-lg font-medium transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 ${
+              className={`py-1.5 px-2 rounded-lg font-medium transition-colors cursor-pointer inline-flex items-center justify-center gap-1.5 ${
                 activeTab === 'faq'
                   ? 'bg-[#18181B] text-zinc-100 border border-zinc-800 shadow-sm'
                   : 'text-zinc-400 hover:text-zinc-200'
               }`}
             >
               <HelpCircle className="w-3.5 h-3.5 text-zinc-400" strokeWidth={1.75} />
-              <span>Quick Answers</span>
+              <span>FAQ</span>
             </button>
           </div>
 
@@ -320,7 +422,6 @@ export function SupportWidget({
           <div className="flex-1 flex flex-col min-h-0 bg-[#111113]">
             {activeTab === 'chat' ? (
               <div className="flex-1 flex flex-col min-h-0">
-                {/* Topic Bar */}
                 <div className="px-3 py-2 border-b border-zinc-800/80 bg-[#09090B]/60 flex items-center justify-between gap-2 shrink-0">
                   <span className="text-[10px] text-zinc-500 font-mono uppercase tracking-wider">Topic:</span>
                   <select
@@ -343,9 +444,7 @@ export function SupportWidget({
                   </select>
                 </div>
 
-                {/* Message Timeline */}
                 <div className="flex-1 overflow-y-auto p-3.5 space-y-3 text-xs">
-                  {/* Guest email prompt */}
                   {!user?.email && (
                     <div className="p-2.5 rounded-lg bg-[#09090B] border border-zinc-800 space-y-1.5 mb-2">
                       <div className="text-[11px] font-medium text-zinc-200">Enter your email for live replies</div>
@@ -366,7 +465,7 @@ export function SupportWidget({
                       </div>
                       <div className="text-xs font-medium text-zinc-200">Direct Engineering Chat</div>
                       <p className="text-[11px] text-zinc-400 leading-relaxed max-w-[240px] mx-auto">
-                        Ask a question about campaign rules, Whop subscriptions, or request a feature. Replies appear live.
+                        Ask a question about campaign rules, Whop subscriptions, or open a structured ticket under Tickets.
                       </p>
                     </div>
                   ) : (
@@ -404,7 +503,6 @@ export function SupportWidget({
                   <div ref={messagesEndRef} />
                 </div>
 
-                {/* Input Bar */}
                 <form
                   onSubmit={handleSendMessage}
                   className="p-2.5 border-t border-zinc-800 bg-[#09090B] flex items-center gap-2 shrink-0"
@@ -434,6 +532,170 @@ export function SupportWidget({
                 {errorMsg && (
                   <div className="px-3 pb-2 bg-[#09090B] text-rose-400 text-[10px]">{errorMsg}</div>
                 )}
+              </div>
+            ) : activeTab === 'tickets' ? (
+              <div className="flex-1 overflow-y-auto p-3.5 space-y-4 text-xs">
+                <form onSubmit={handleSubmitTicket} className="space-y-2.5 rounded-lg bg-[#09090B] border border-zinc-800 p-3">
+                  <div className="text-[11px] font-semibold text-zinc-100">Submit Support Ticket</div>
+
+                  {!user?.email && (
+                    <input
+                      type="email"
+                      value={emailInput}
+                      onChange={(e) => setEmailInput(e.target.value)}
+                      placeholder="Your account email"
+                      required
+                      className="w-full h-8 px-2.5 rounded-md bg-[#111113] border border-zinc-800 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-zinc-600"
+                    />
+                  )}
+
+                  <input
+                    type="text"
+                    value={ticketSubject}
+                    onChange={(e) => setTicketSubject(e.target.value)}
+                    placeholder="Subject (e.g. Rule extraction missed bio link)"
+                    maxLength={140}
+                    className="w-full h-8 px-2.5 rounded-md bg-[#111113] border border-zinc-800 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-zinc-600"
+                  />
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <select
+                      value={ticketCategory}
+                      onChange={(e) => setTicketCategory(e.target.value as any)}
+                      aria-label="Ticket category"
+                      className="h-8 px-2 rounded-md bg-[#111113] border border-zinc-800 text-[11px] text-zinc-200 focus:outline-none focus:border-zinc-600"
+                    >
+                      <option value="Campaign URL Issue">Campaign URL Issue</option>
+                      <option value="Billing & Whop">Billing &amp; Whop</option>
+                      <option value="Account Access">Account Access</option>
+                      <option value="Feature Request">Feature Request</option>
+                    </select>
+
+                    <input
+                      type="url"
+                      value={ticketCampaignUrl}
+                      onChange={(e) => setTicketCampaignUrl(e.target.value)}
+                      placeholder="Campaign URL (optional)"
+                      className="h-8 px-2.5 rounded-md bg-[#111113] border border-zinc-800 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-zinc-600"
+                    />
+                  </div>
+
+                  <textarea
+                    rows={3}
+                    value={ticketMessage}
+                    onChange={(e) => setTicketMessage(e.target.value)}
+                    placeholder="Describe the issue, billing question, or missing rule..."
+                    maxLength={1500}
+                    className="w-full p-2.5 rounded-md bg-[#111113] border border-zinc-800 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-zinc-600 resize-none"
+                  />
+
+                  {ticketError && (
+                    <div className="text-[11px] text-rose-400">{ticketError}</div>
+                  )}
+                  {ticketSuccess && (
+                    <div className="text-[11px] text-emerald-400">{ticketSuccess}</div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={submittingTicket || !ticketMessage.trim()}
+                    className="w-full h-8 rounded-md bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40 transition-colors"
+                  >
+                    {submittingTicket ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={2} />
+                    ) : (
+                      <Send className="w-3.5 h-3.5" strokeWidth={2} />
+                    )}
+                    <span>{submittingTicket ? 'Submitting...' : 'Submit Ticket'}</span>
+                  </button>
+                </form>
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                      My Support Tickets ({tickets.length})
+                    </span>
+                    {loadingTickets && (
+                      <Loader2 className="w-3 h-3 animate-spin text-zinc-500" />
+                    )}
+                  </div>
+
+                  {!user?.email ? (
+                    <div className="rounded-lg border border-dashed border-zinc-800 p-4 text-center text-[11px] text-zinc-500">
+                      Sign in to view live status updates and admin replies for your submitted tickets.
+                    </div>
+                  ) : tickets.length === 0 ? (
+                    <div className="rounded-lg border border-dashed border-zinc-800 p-4 text-center text-[11px] text-zinc-500">
+                      No tickets submitted yet. Use the form above for billing, campaign bugs, or credit adjustments.
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {tickets.map((ticket) => (
+                        <div
+                          key={ticket.id}
+                          className="rounded-lg bg-[#09090B] border border-zinc-800 p-3 space-y-1.5"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="text-xs font-medium text-zinc-100 truncate">
+                                {ticket.subject || ticket.category}
+                              </div>
+                              <div className="text-[10px] text-zinc-500 font-mono">
+                                {ticket.category} · {formatTicketDate(ticket.updatedAt || ticket.createdAt)}
+                              </div>
+                            </div>
+                            <span
+                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 border ${
+                                ticket.status === 'resolved'
+                                  ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-400'
+                                  : 'bg-amber-500/10 border-amber-500/25 text-amber-300'
+                              }`}
+                            >
+                              {ticket.status === 'resolved' ? (
+                                <CheckCircle2 className="w-2.5 h-2.5" strokeWidth={2} />
+                              ) : (
+                                <Clock className="w-2.5 h-2.5" strokeWidth={2} />
+                              )}
+                              <span>{ticket.status === 'resolved' ? 'Resolved' : 'Open'}</span>
+                            </span>
+                          </div>
+
+                          {ticket.campaignUrl && (
+                            <div className="text-[10px] font-code text-indigo-300 truncate">
+                              {ticket.campaignUrl}
+                            </div>
+                          )}
+
+                          <p className="text-[11px] text-zinc-300 leading-relaxed whitespace-pre-wrap">
+                            {ticket.message}
+                          </p>
+
+                          {typeof ticket.creditAdjustmentDelta === 'number' &&
+                            ticket.creditAdjustmentDelta !== 0 && (
+                              <div className="inline-flex items-center px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/25 text-[10px] font-mono-num font-semibold text-emerald-300">
+                                Credit Adjustment:{' '}
+                                {ticket.creditAdjustmentDelta > 0
+                                  ? `+${ticket.creditAdjustmentDelta}`
+                                  : ticket.creditAdjustmentDelta}{' '}
+                                Cr
+                              </div>
+                            )}
+
+                          {ticket.adminReply && (
+                            <div className="mt-1.5 rounded-md bg-[#18181B] border border-zinc-800 p-2 space-y-0.5">
+                              <div className="text-[10px] font-semibold text-indigo-400">
+                                Admin Reply
+                              </div>
+                              <p className="text-[11px] text-zinc-200 whitespace-pre-wrap">
+                                {ticket.adminReply}
+                              </p>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
             ) : (
               <div className="flex-1 overflow-y-auto p-4 space-y-2.5 text-xs text-zinc-300">

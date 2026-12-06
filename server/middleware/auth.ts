@@ -7,6 +7,42 @@ export interface AuthedRequest extends Request {
   user?: User;
 }
 
+export function resolveUserRole(
+  user: Pick<User, 'is_admin' | 'isModerator' | 'role'> | undefined | null
+): 'admin' | 'moderator' | 'creator' {
+  if (!user) return 'creator';
+  if (user.is_admin === true || user.role === 'admin') return 'admin';
+  if (user.isModerator === true || user.role === 'moderator') return 'moderator';
+  return 'creator';
+}
+
+export function isVerifiedAdminUser(user: User | undefined | null): boolean {
+  if (!user || user.suspended) return false;
+  if (user.role !== undefined && user.role !== 'admin') {
+    return false;
+  }
+  return user.is_admin === true || user.role === 'admin';
+}
+
+function getFreshVerifiedUser(req: AuthedRequest): {
+  authenticated: boolean;
+  user?: User;
+  suspended?: boolean;
+} {
+  if (!req.user?.id) {
+    return { authenticated: false };
+  }
+  const db = getDbSnapshot();
+  const liveUser = db.users.find((u) => u.id === req.user!.id) || req.user;
+  if (!liveUser || !liveUser.id) {
+    return { authenticated: false };
+  }
+  if (liveUser.suspended) {
+    return { authenticated: true, user: liveUser, suspended: true };
+  }
+  return { authenticated: true, user: liveUser, suspended: false };
+}
+
 export async function requireAuth(
   req: AuthedRequest,
   res: Response,
@@ -75,14 +111,16 @@ export function requireAdmin(
   res: Response,
   next: NextFunction
 ): void {
-  if (!req.user) {
+  const check = getFreshVerifiedUser(req);
+  if (!check.authenticated || !check.user) {
     res.status(401).json({ error: 'Authentication required.' });
     return;
   }
-  if (!req.user.is_admin) {
-    res.status(403).json({ error: 'Admin privileges required for this action.' });
+  if (check.suspended || !isVerifiedAdminUser(check.user)) {
+    res.status(403).json({ error: 'Admin privileges required' });
     return;
   }
+  req.user = check.user;
   next();
 }
 
@@ -91,13 +129,16 @@ export function requireModeratorOrAdmin(
   res: Response,
   next: NextFunction
 ): void {
-  if (!req.user) {
+  const check = getFreshVerifiedUser(req);
+  if (!check.authenticated || !check.user) {
     res.status(401).json({ error: 'Authentication required.' });
     return;
   }
-  if (!req.user.is_admin && !req.user.isModerator) {
-    res.status(403).json({ error: 'Moderator or Admin privileges required.' });
+  const role = resolveUserRole(check.user);
+  if (check.suspended || (role !== 'admin' && role !== 'moderator')) {
+    res.status(403).json({ error: 'Admin privileges required' });
     return;
   }
+  req.user = check.user;
   next();
 }

@@ -19,17 +19,13 @@ export function validateYouTubeUrl(rawUrl: string): { videoId: string; canonical
     throw new Error('Enter a valid https://youtube.com or https://youtu.be URL.');
   }
 
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error('YouTube URL must start with http:// or https://.');
+  if (parsed.protocol !== 'https:') {
+    throw new Error('YouTube URL must start with https://.');
   }
 
-  const host = parsed.hostname.replace(/^www\./, '').replace(/^m\./, '').toLowerCase();
-  if (
-    host !== 'youtube.com' &&
-    host !== 'youtu.be' &&
-    host !== 'youtube-nocookie.com'
-  ) {
-    throw new Error('Only YouTube URLs (youtube.com or youtu.be) are supported.');
+  const host = parsed.hostname.toLowerCase().replace(/\.+$/, '');
+  if (host !== 'youtube.com' && host !== 'www.youtube.com' && host !== 'youtu.be') {
+    throw new Error('Only verified YouTube URLs (youtube.com or youtu.be) are supported.');
   }
 
   const videoId = extractYouTubeVideoId(trimmed);

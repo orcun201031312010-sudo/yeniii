@@ -10,14 +10,23 @@ export class SsrfValidationError extends Error {
   }
 }
 
-const DEFAULT_ALLOWED_DOMAINS = [
+export const VERIFIED_ALLOWED_HOSTS = [
   'contentrewards.com',
+  'www.contentrewards.com',
+  'drive.google.com',
+  'dropbox.com',
+  'www.dropbox.com',
+  'mega.nz',
   'youtube.com',
+  'www.youtube.com',
   'youtu.be',
   'tiktok.com',
+  'www.tiktok.com',
   'instagram.com',
-  'docs.google.com',
-];
+  'www.instagram.com',
+] as const;
+
+const VERIFIED_ALLOWED_HOST_SET = new Set<string>(VERIFIED_ALLOWED_HOSTS);
 
 function isPrivateOrReservedIpv4(ip: string): boolean {
   const parts = ip.split('.').map((part) => Number(part));
@@ -56,17 +65,18 @@ function isPrivateOrReservedIpv6(ip: string): boolean {
   return false;
 }
 
-function hostMatchesDomain(hostname: string, domain: string): boolean {
-  const cleanHost = hostname.toLowerCase().replace(/\.+$/, '');
-  const cleanDomain = domain.toLowerCase().replace(/\.+$/, '');
-  return cleanHost === cleanDomain || cleanHost.endsWith(`.${cleanDomain}`);
+function normalizeHostname(rawHostname: string): string {
+  return String(rawHostname || '')
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.+$/, '');
 }
 
 export function assertSafeExternalUrl(
   rawUrl: string,
   options?: {
-    extraAllowedHosts?: string[];
-    allowHttp?: boolean;
+    allowedHosts?: readonly string[];
+    extraAllowedHosts?: readonly string[];
   }
 ): URL {
   const trimmed = String(rawUrl || '').trim();
@@ -81,10 +91,9 @@ export function assertSafeExternalUrl(
     throw new SsrfValidationError('Invalid URL format. Provide a valid https:// URL.');
   }
 
-  const allowedProtocols = options?.allowHttp === false ? ['https:'] : ['https:', 'http:'];
-  if (!allowedProtocols.includes(parsed.protocol)) {
+  if (parsed.protocol !== 'https:') {
     throw new SsrfValidationError(
-      `Unsupported URL protocol "${parsed.protocol}". Only HTTPS/HTTP URLs are permitted.`
+      `Unsupported URL protocol "${parsed.protocol}". Only https:// URLs are permitted.`
     );
   }
 
@@ -92,7 +101,7 @@ export function assertSafeExternalUrl(
     throw new SsrfValidationError('URLs with embedded credentials are not permitted.');
   }
 
-  const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+  const hostname = normalizeHostname(parsed.hostname);
   if (!hostname) {
     throw new SsrfValidationError('URL hostname is missing.');
   }
@@ -121,15 +130,21 @@ export function assertSafeExternalUrl(
     throw new SsrfValidationError('Direct IP address URLs are not permitted. Use an approved domain.');
   }
 
-  const allowlist = [
-    ...DEFAULT_ALLOWED_DOMAINS,
-    ...(options?.extraAllowedHosts || []),
-  ];
+  // Handle decimal/octal/hex integer-encoded IPv4 hostnames (e.g. 2130706433 or 0x7f000001)
+  if (/^(0x[0-9a-f]+|0[0-7]+|\d+)$/i.test(hostname)) {
+    throw new SsrfValidationError('Numeric IP hostnames are not permitted.');
+  }
 
-  const isAllowed = allowlist.some((domain) => hostMatchesDomain(hostname, domain));
-  if (!isAllowed) {
+  const allowedSet = options?.allowedHosts
+    ? new Set(options.allowedHosts.map((h) => normalizeHostname(h)))
+    : new Set([
+        ...VERIFIED_ALLOWED_HOST_SET,
+        ...(options?.extraAllowedHosts || []).map((h) => normalizeHostname(h)),
+      ]);
+
+  if (!allowedSet.has(hostname)) {
     throw new SsrfValidationError(
-      `Domain "${hostname}" is not in the approved platform whitelist (contentrewards.com, youtube.com, youtu.be, tiktok.com, instagram.com, docs.google.com).`
+      `Hostname "${hostname}" is not in the approved domain allowlist.`
     );
   }
 

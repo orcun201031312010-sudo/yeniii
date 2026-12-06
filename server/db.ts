@@ -92,8 +92,14 @@ export interface ClipfyDatabase {
     essentialOnly: number;
   };
   browserDailyScans?: Record<string, Record<string, number>>;
+  ipDailyScans?: Record<string, Record<string, number>>;
+  referralSignupsByIp?: Record<
+    string,
+    { count: number; emails: string[]; lastSignupAt: string }
+  >;
   credits?: Record<string, CreditWallet>;
   adminAuditLogs?: AdminAuditLogEntry[];
+  usedReceiptHashes?: string[];
 }
 
 export type StorageBackendMode = 'supabase' | 'local_json';
@@ -249,6 +255,9 @@ export const defaultDb = (): ClipfyDatabase => ({
     acceptedAll: 0,
     essentialOnly: 0,
   },
+  browserDailyScans: {},
+  ipDailyScans: {},
+  referralSignupsByIp: {},
   credits: {},
   adminAuditLogs: [],
 });
@@ -475,9 +484,17 @@ export function normalizeLoadedDb(rawInput: unknown): ClipfyDatabase {
             )
           )
         : [];
+      const resolvedRole: 'admin' | 'moderator' | 'creator' =
+        u.is_admin === true || u.role === 'admin'
+          ? 'admin'
+          : u.isModerator === true || u.role === 'moderator'
+          ? 'moderator'
+          : 'creator';
       return {
         ...u,
-        isModerator: Boolean(u.isModerator),
+        is_admin: resolvedRole === 'admin',
+        isModerator: resolvedRole === 'moderator',
+        role: resolvedRole,
         planTier: normalizedTier,
         agencyTeamEmails: normalizedTeamEmails,
         watchedCampaignSlugs: normalizedWatchedSlugs,
@@ -545,6 +562,10 @@ export function normalizeLoadedDb(rawInput: unknown): ClipfyDatabase {
           u.showOnLeaderboard === false || u.leaderboardPrivacy === 'masked'
             ? ('masked' as const)
             : ('public' as const),
+        whopVerified: Boolean(u.whopVerified),
+        whopUserId: typeof u.whopUserId === 'string' ? u.whopUserId.trim() : undefined,
+        whopUsername: typeof u.whopUsername === 'string' ? u.whopUsername.trim() : undefined,
+        whopLinkedAt: typeof u.whopLinkedAt === 'string' ? u.whopLinkedAt : undefined,
         activationChecklist: normalizeActivationChecklist(u.activationChecklist),
       };
     });
@@ -645,10 +666,30 @@ export function normalizeLoadedDb(rawInput: unknown): ClipfyDatabase {
         }))
     : createDefaultPromoCodes();
   const supportTickets: SupportTicket[] = Array.isArray(parsed.supportTickets)
-    ? parsed.supportTickets.filter(
-        (t): t is SupportTicket =>
-          Boolean(t && typeof t === 'object' && typeof t.id === 'string' && typeof t.email === 'string')
-      )
+    ? parsed.supportTickets
+        .filter(
+          (t): t is SupportTicket =>
+            Boolean(t && typeof t === 'object' && typeof t.id === 'string' && typeof t.email === 'string')
+        )
+        .map((t) => ({
+          ...t,
+          email: String(t.email).trim().toLowerCase(),
+          status: t.status === 'resolved' ? ('resolved' as const) : ('open' as const),
+          ...(typeof t.subject === 'string' && t.subject.trim()
+            ? { subject: t.subject.trim().slice(0, 140) }
+            : {}),
+          ...(typeof t.campaignUrl === 'string' && t.campaignUrl.trim()
+            ? { campaignUrl: t.campaignUrl.trim().slice(0, 500) }
+            : {}),
+          ...(typeof t.adminReply === 'string' && t.adminReply.trim()
+            ? { adminReply: t.adminReply.trim().slice(0, 2000) }
+            : {}),
+          ...(typeof t.creditAdjustmentDelta === 'number' &&
+          Number.isFinite(t.creditAdjustmentDelta)
+            ? { creditAdjustmentDelta: Math.round(t.creditAdjustmentDelta) }
+            : {}),
+          ...(Array.isArray(t.replies) ? { replies: t.replies } : {}),
+        }))
     : [];
   const supportThreads: SupportThread[] = Array.isArray(parsed.supportThreads)
     ? parsed.supportThreads
@@ -874,6 +915,18 @@ export function normalizeLoadedDb(rawInput: unknown): ClipfyDatabase {
         Math.round(Number(parsed.telemetryConsentCounts?.essentialOnly ?? 0) || 0)
       ),
     },
+    browserDailyScans:
+      parsed.browserDailyScans && typeof parsed.browserDailyScans === 'object'
+        ? parsed.browserDailyScans
+        : {},
+    ipDailyScans:
+      parsed.ipDailyScans && typeof parsed.ipDailyScans === 'object'
+        ? parsed.ipDailyScans
+        : {},
+    referralSignupsByIp:
+      parsed.referralSignupsByIp && typeof parsed.referralSignupsByIp === 'object'
+        ? parsed.referralSignupsByIp
+        : {},
     credits: normalizedCreditsMap,
     adminAuditLogs: Array.isArray(parsed.adminAuditLogs)
       ? parsed.adminAuditLogs
@@ -916,8 +969,102 @@ function writeDbAtomicallyToDisk(db: ClipfyDatabase, dbPath = resolveDbPath()): 
   fs.renameSync(tmpPath, dbPath);
 }
 
-function createSdkSupabaseStateClient(url: string, serviceKey: string): SupabaseStateClient {
-  const client: SupabaseClient = createClient(url, serviceKey, {
+async function bestEffortMirrorCoreEntitiesToSupabase(
+  client: SupabaseClient,
+  payload: ClipfyDatabase,
+  updatedAtIso: string
+): Promise<void> {
+  const mirrorJobs: PromiseLike<unknown>[] = [];
+
+  if (Array.isArray(payload.users) && payload.users.length > 0) {
+    const userRows = payload.users.slice(0, 500).map((u) => ({
+      id: u.id,
+      email: u.email,
+      name: u.name,
+      role: u.role || (u.is_admin ? 'admin' : u.isModerator ? 'moderator' : 'creator'),
+      plan_tier: u.planTier || 'free',
+      credits: u.credits,
+      suspended: Boolean(u.suspended),
+      data: u,
+      updated_at: updatedAtIso,
+    }));
+    mirrorJobs.push(client.from('users').upsert(userRows, { onConflict: 'id' }));
+  }
+
+  if (Array.isArray(payload.creditLedger) && payload.creditLedger.length > 0) {
+    const ledgerRows = payload.creditLedger.slice(0, 200).map((entry) => ({
+      id: entry.id,
+      user_id: entry.userId,
+      delta: entry.delta,
+      type: entry.type || (entry.delta >= 0 ? 'CREDIT_GRANT' : 'CREDIT_DEDUCTION'),
+      reason: entry.reason,
+      campaign_id: entry.campaignId || null,
+      created_at: entry.createdAt,
+    }));
+    mirrorJobs.push(
+      client.from('credit_ledger').upsert(ledgerRows, { onConflict: 'id' })
+    );
+  }
+
+  const cacheEntries = Object.values(payload.campaignCache || {});
+  if (cacheEntries.length > 0) {
+    const cacheRows = cacheEntries.slice(0, 200).map((entry) => ({
+      campaign_slug: entry.campaignSlug,
+      cr_campaign_id: entry.crCampaignId,
+      url: entry.url,
+      title: entry.title,
+      cached_at: entry.cachedAt,
+      data: entry,
+    }));
+    mirrorJobs.push(
+      client
+        .from('campaign_cache')
+        .upsert(cacheRows, { onConflict: 'campaign_slug' })
+    );
+  }
+
+  if (Array.isArray(payload.publishedClips) && payload.publishedClips.length > 0) {
+    const clipRows = payload.publishedClips.slice(0, 300).map((clip) => ({
+      id: clip.id,
+      user_id: clip.userId,
+      campaign_id: clip.campaignId,
+      platform: clip.platform,
+      post_url: clip.postUrl,
+      views: clip.views,
+      estimated_earnings: clip.estimatedEarnings,
+      status: clip.status || 'Posted',
+      updated_at: clip.lastSyncedAt || clip.createdAt,
+    }));
+    mirrorJobs.push(
+      client.from('tracked_clips').upsert(clipRows, { onConflict: 'id' })
+    );
+  }
+
+  if (Array.isArray(payload.supportTickets) && payload.supportTickets.length > 0) {
+    const ticketRows = payload.supportTickets.slice(0, 200).map((t) => ({
+      id: t.id,
+      user_id: t.userId || null,
+      email: t.email,
+      subject: t.subject || null,
+      category: t.category,
+      campaign_url: t.campaignUrl || null,
+      message: t.message,
+      status: t.status,
+      updated_at: t.updatedAt || t.createdAt,
+      data: t,
+    }));
+    mirrorJobs.push(
+      client.from('support_tickets').upsert(ticketRows, { onConflict: 'id' })
+    );
+  }
+
+  if (mirrorJobs.length > 0) {
+    await Promise.allSettled(mirrorJobs);
+  }
+}
+
+function createSdkSupabaseStateClient(url: string, apiKey: string): SupabaseStateClient {
+  const client: SupabaseClient = createClient(url, apiKey, {
     auth: {
       persistSession: false,
       autoRefreshToken: false,
@@ -949,7 +1096,15 @@ function createSdkSupabaseStateClient(url: string, serviceKey: string): Supabase
         },
         { onConflict: 'id' }
       );
-      return error ? { error: error.message } : {};
+      if (error) {
+        return { error: error.message };
+      }
+      try {
+        await bestEffortMirrorCoreEntitiesToSupabase(client, payload, updatedAtIso);
+      } catch {
+        // Optional normalized entity tables mirror is best-effort
+      }
+      return {};
     },
   };
 }
@@ -989,6 +1144,7 @@ export function createDbController(options: StorageControllerOptions = {}) {
   const debounceMs = options.debounceMs ?? SUPABASE_WRITE_DEBOUNCE_MS;
 
   let activeMode: StorageBackendMode = 'local_json';
+  let activeSupabaseKeyMode: 'service_role' | 'anon' | null = null;
   let activeSupabase: SupabaseStateClient | null = null;
   let memoryCache: ClipfyDatabase | null = null;
   let initialized = false;
@@ -1010,22 +1166,27 @@ export function createDbController(options: StorageControllerOptions = {}) {
     mode: StorageBackendMode;
     url?: string;
     key?: string;
+    keyMode?: 'service_role' | 'anon';
     skipReason?: string;
   } {
     if (options.forceMode === 'supabase' && options.supabaseClient) {
-      return { mode: 'supabase' };
+      return { mode: 'supabase', keyMode: 'service_role' };
     }
     if (options.forceMode === 'local_json') {
       return { mode: 'local_json' };
     }
     const url = process.env.SUPABASE_URL?.trim();
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
-    if (url && key) {
-      const keyIssue = detectNonServiceSupabaseKey(key);
+    const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+    const anonKey = process.env.SUPABASE_ANON_KEY?.trim();
+    if (url && serviceKey) {
+      const keyIssue = detectNonServiceSupabaseKey(serviceKey);
       if (keyIssue) {
         return { mode: 'local_json', skipReason: keyIssue };
       }
-      return { mode: 'supabase', url, key };
+      return { mode: 'supabase', url, key: serviceKey, keyMode: 'service_role' };
+    }
+    if (url && anonKey) {
+      return { mode: 'supabase', url, key: anonKey, keyMode: 'anon' };
     }
     return { mode: 'local_json' };
   }
@@ -1047,6 +1208,7 @@ export function createDbController(options: StorageControllerOptions = {}) {
   function fallbackToLocalJson(reason: string): void {
     lastFallbackReason = reason;
     activeMode = 'local_json';
+    activeSupabaseKeyMode = null;
     activeSupabase = null;
     if (memoryCache) {
       writeDbAtomicallyToDisk(memoryCache, resolveTargetPath());
@@ -1126,6 +1288,7 @@ export function createDbController(options: StorageControllerOptions = {}) {
         }
 
         activeMode = 'supabase';
+        activeSupabaseKeyMode = config.keyMode ?? 'service_role';
         lastFallbackReason = null;
         if (loaded.data) {
           memoryCache = normalizeLoadedDb(loaded.data);
@@ -1156,6 +1319,7 @@ export function createDbController(options: StorageControllerOptions = {}) {
       }
 
       activeMode = 'local_json';
+      activeSupabaseKeyMode = null;
       activeSupabase = null;
       ensureLocalHydrated();
     })();
@@ -1221,6 +1385,10 @@ export function createDbController(options: StorageControllerOptions = {}) {
     return activeMode;
   }
 
+  function getSupabaseKeyMode(): 'service_role' | 'anon' | null {
+    return activeSupabaseKeyMode;
+  }
+
   function getFallbackReason(): string | null {
     return lastFallbackReason;
   }
@@ -1231,6 +1399,7 @@ export function createDbController(options: StorageControllerOptions = {}) {
     mutateDb,
     flushDbWrites,
     getStorageMode,
+    getSupabaseKeyMode,
     getFallbackReason,
   };
 }
@@ -1242,6 +1411,7 @@ export const getDbSnapshot = defaultController.getDbSnapshot;
 export const mutateDb = defaultController.mutateDb;
 export const flushDbWrites = defaultController.flushDbWrites;
 export const getStorageMode = defaultController.getStorageMode;
+export const getSupabaseKeyMode = defaultController.getSupabaseKeyMode;
 export const getDbFallbackReason = defaultController.getFallbackReason;
 
 export const DEFAULT_REMIX_DEFAULTS = {
@@ -1322,6 +1492,7 @@ export function ensureDefaultAdminUserInDraft(db: ClipfyDatabase): boolean {
       : DEFAULT_ADMIN_PASSWORD_SCRYPT_HASH,
     is_admin: true,
     isModerator: false,
+    role: 'admin',
     planTier: 'pro',
     suspended: false,
     campaignsAnalyzedCount: 0,
@@ -1333,6 +1504,7 @@ export function ensureDefaultAdminUserInDraft(db: ClipfyDatabase): boolean {
         {
           id: `cred_init_${Date.now()}`,
           delta: 500,
+          type: 'CREDIT_GRANT',
           reason: 'Initial administrator workspace credit balance',
           timestamp: new Date().toISOString(),
         },
@@ -1501,6 +1673,38 @@ export const CREDIT_ACTION_SCHEDULE: CreditActionScheduleItem[] = [
 export const PRO_SLICE_FREE_DAILY_MESSAGES = 5;
 export const FREE_DAILY_FRESH_SCANS = 2;
 
+export function extractClientIp(req: {
+  headers?: Record<string, string | string[] | undefined>;
+  ip?: string;
+  socket?: { remoteAddress?: string };
+}): string {
+  const fwd = req.headers?.['x-forwarded-for'];
+  const rawFwd = Array.isArray(fwd) ? fwd[0] : fwd;
+  const candidate =
+    (typeof rawFwd === 'string' && rawFwd.split(',')[0]?.trim()) ||
+    req.ip ||
+    req.socket?.remoteAddress ||
+    'unknown';
+  return candidate.replace(/^::ffff:/i, '').trim() || 'unknown';
+}
+
+export function normalizeReferralEmail(email: string): string {
+  const clean = String(email || '').trim().toLowerCase();
+  const atIdx = clean.indexOf('@');
+  if (atIdx <= 0) return clean;
+  let local = clean.slice(0, atIdx);
+  let domain = clean.slice(atIdx + 1);
+  if (domain === 'googlemail.com') domain = 'gmail.com';
+  const plusIdx = local.indexOf('+');
+  if (plusIdx > 0) {
+    local = local.slice(0, plusIdx);
+  }
+  if (domain === 'gmail.com') {
+    local = local.replace(/\./g, '');
+  }
+  return `${local}@${domain}`;
+}
+
 export function sanitizeBrowserQuotaId(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   const cleaned = raw.trim().replace(/[^a-zA-Z0-9_-]/g, '');
@@ -1508,11 +1712,19 @@ export function sanitizeBrowserQuotaId(raw: unknown): string | null {
   return cleaned;
 }
 
+function sanitizeIpQuotaKey(rawIp?: string | null): string | null {
+  if (typeof rawIp !== 'string') return null;
+  const clean = rawIp.replace(/^::ffff:/i, '').trim();
+  if (!clean || clean === 'unknown') return null;
+  return clean.slice(0, 80);
+}
+
 export function resolveDailyScanQuota(
   db: ClipfyDatabase,
   user: User,
   browserId?: string | null,
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  clientIp?: string | null
 ): {
   proStudioActive: boolean;
   dailyScansUsed: number;
@@ -1537,7 +1749,15 @@ export function resolveDailyScanQuota(
     Number.isFinite(db.browserDailyScans[today][cleanBrowser])
       ? Math.max(0, Math.round(db.browserDailyScans[today][cleanBrowser]))
       : 0;
-  const dailyScansUsed = Math.max(userUsed, browserUsed);
+  const cleanIp = sanitizeIpQuotaKey(clientIp);
+  const ipUsed =
+    !proStudioActive &&
+    cleanIp &&
+    db.ipDailyScans?.[today]?.[cleanIp] &&
+    Number.isFinite(db.ipDailyScans[today][cleanIp])
+      ? Math.max(0, Math.round(db.ipDailyScans[today][cleanIp]))
+      : 0;
+  const dailyScansUsed = Math.max(userUsed, browserUsed, ipUsed);
   const dailyScansLimit = proStudioActive ? null : FREE_DAILY_FRESH_SCANS;
   const dailyScansRemaining =
     dailyScansLimit === null ? null : Math.max(0, dailyScansLimit - dailyScansUsed);
@@ -1555,7 +1775,8 @@ export function recordFreshCampaignScanUsage(
   db: ClipfyDatabase,
   user: User,
   browserId?: string | null,
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  clientIp?: string | null
 ): void {
   const today = new Date(nowMs).toISOString().slice(0, 10);
   const prevUserCount =
@@ -1569,7 +1790,15 @@ export function recordFreshCampaignScanUsage(
     cleanBrowser && db.browserDailyScans?.[today]?.[cleanBrowser]
       ? Math.max(0, Math.round(db.browserDailyScans[today][cleanBrowser]))
       : 0;
-  const nextCount = Math.max(prevUserCount, prevBrowserCount) + 1;
+  const cleanIp = sanitizeIpQuotaKey(clientIp);
+  const resolvedPlan = resolveEffectivePlanTier(db, user, nowMs);
+  const proStudioActive =
+    resolvedPlan.planTier !== 'free' || Boolean(user.proStudioEnabled);
+  const prevIpCount =
+    !proStudioActive && cleanIp && db.ipDailyScans?.[today]?.[cleanIp]
+      ? Math.max(0, Math.round(db.ipDailyScans[today][cleanIp]))
+      : 0;
+  const nextCount = Math.max(prevUserCount, prevBrowserCount, prevIpCount) + 1;
   user.dailyScanUsageDate = today;
   user.dailyScanUsageCount = nextCount;
 
@@ -1577,7 +1806,6 @@ export function recordFreshCampaignScanUsage(
     if (!db.browserDailyScans || typeof db.browserDailyScans !== 'object') {
       db.browserDailyScans = {};
     }
-    // Prune older date buckets to keep JSON DB compact
     for (const dateKey of Object.keys(db.browserDailyScans)) {
       if (dateKey !== today) {
         delete db.browserDailyScans[dateKey];
@@ -1587,6 +1815,21 @@ export function recordFreshCampaignScanUsage(
       db.browserDailyScans[today] = {};
     }
     db.browserDailyScans[today][cleanBrowser] = nextCount;
+  }
+
+  if (cleanIp && !proStudioActive) {
+    if (!db.ipDailyScans || typeof db.ipDailyScans !== 'object') {
+      db.ipDailyScans = {};
+    }
+    for (const dateKey of Object.keys(db.ipDailyScans)) {
+      if (dateKey !== today) {
+        delete db.ipDailyScans[dateKey];
+      }
+    }
+    if (!db.ipDailyScans[today]) {
+      db.ipDailyScans[today] = {};
+    }
+    db.ipDailyScans[today][cleanIp] = nextCount;
   }
 }
 
@@ -1713,6 +1956,7 @@ export function chargeCreditsAtomic(
   const entry: CreditWalletLedgerEntry = {
     id: `wled_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
     delta: -amount,
+    type: 'CREDIT_DEDUCTION',
     reason: params.reason,
     timestamp: nowIso,
     ...(params.campaignId ? { campaignId: params.campaignId } : {}),
@@ -1728,6 +1972,7 @@ export function chargeCreditsAtomic(
   appendCreditLedger(db, {
     userId: owner.id,
     delta: -amount,
+    type: 'CREDIT_DEDUCTION',
     reason:
       owner.id !== actor.id
         ? `${params.reason} (Team member ${actor.email})`
@@ -1744,6 +1989,7 @@ export function grantCreditsToWallet(
     targetUserId: string;
     delta: number;
     reason: string;
+    ledgerType?: CreditLedgerEntry['type'];
     newMonthlyAllocation?: number;
     campaignId?: string;
     resolveTeamPool?: boolean;
@@ -1772,9 +2018,12 @@ export function grantCreditsToWallet(
     const nextBalance = Math.max(0, wallet.balance + delta);
     const actualDelta = nextBalance - wallet.balance;
     wallet.balance = nextBalance;
+    const resolvedType: CreditLedgerEntry['type'] =
+      params.ledgerType || (actualDelta > 0 ? 'CREDIT_GRANT' : 'ADMIN_ADJUSTMENT');
     const entry: CreditWalletLedgerEntry = {
       id: `wled_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
       delta: actualDelta,
+      type: resolvedType,
       reason: params.reason,
       timestamp: new Date().toISOString(),
       ...(params.campaignId ? { campaignId: params.campaignId } : {}),
@@ -1783,6 +2032,7 @@ export function grantCreditsToWallet(
     appendCreditLedger(db, {
       userId: owner.id,
       delta: actualDelta,
+      type: resolvedType,
       reason: params.reason,
       campaignId: params.campaignId,
     });
@@ -1795,6 +2045,47 @@ export function grantCreditsToWallet(
   return { owner, wallet };
 }
 
+export function refundCreditsInDraft(
+  db: ClipfyDatabase,
+  params: {
+    actorUserId: string;
+    amount: number;
+    reason: string;
+    campaignId?: string;
+  }
+): void {
+  const amount = Math.max(0, Math.round(params.amount));
+  if (amount <= 0) return;
+
+  const cleanReason = params.reason.startsWith('CREDIT_REFUND')
+    ? params.reason
+    : `CREDIT_REFUND: ${params.reason}`;
+
+  const granted = grantCreditsToWallet(db, {
+    targetUserId: params.actorUserId,
+    delta: amount,
+    reason: cleanReason,
+    ledgerType: 'CREDIT_REFUND',
+    campaignId: params.campaignId,
+    resolveTeamPool: true,
+  });
+
+  if (!granted) return;
+
+  const actor = (db.users || []).find((u) => u.id === params.actorUserId);
+  if (actor) {
+    actor.totalSpentCredits = Math.max(0, (actor.totalSpentCredits ?? 0) - amount);
+  }
+
+  appendActivity(db, {
+    userId: params.actorUserId,
+    type: 'credit_refund',
+    title: 'Automatic Credit Refund',
+    detail: cleanReason,
+    creditsDelta: amount,
+  });
+}
+
 export async function refundCreditsAtomic(params: {
   actorUserId: string;
   amount: number;
@@ -1805,17 +2096,136 @@ export async function refundCreditsAtomic(params: {
   if (amount <= 0) return;
   try {
     await mutateDb((db) => {
-      grantCreditsToWallet(db, {
-        targetUserId: params.actorUserId,
-        delta: amount,
-        reason: params.reason,
-        campaignId: params.campaignId,
-        resolveTeamPool: true,
-      });
+      refundCreditsInDraft(db, params);
     });
   } catch (err) {
     console.error('[Credits] Failed to refund credits:', err instanceof Error ? err.message : err);
   }
+}
+
+export function unlockPendingReferralBonusForUser(
+  db: ClipfyDatabase,
+  userId: string,
+  actionType: 'campaign_analyze' | 'clip_log'
+): { unlocked: boolean; bonusAmount: number; referrerId?: string } {
+  const invitedUser = (db.users || []).find((u) => u.id === userId);
+  if (!invitedUser || !invitedUser.pendingReferral) {
+    return { unlocked: false, bonusAmount: 0 };
+  }
+  if (invitedUser.pendingReferral.status !== 'pending_verification') {
+    return { unlocked: false, bonusAmount: 0 };
+  }
+
+  const referrer = (db.users || []).find(
+    (u) => u.id === invitedUser.pendingReferral!.referrerId
+  );
+  const bonusAmount = Math.max(
+    1,
+    Math.round(invitedUser.pendingReferral.bonusAmount || 15)
+  );
+  const nowIso = new Date().toISOString();
+
+  invitedUser.pendingReferral.status = 'verified';
+  invitedUser.pendingReferral.verifiedAt = nowIso;
+  invitedUser.pendingReferral.verifiedByAction = actionType;
+
+  const actionLabel =
+    actionType === 'clip_log' ? 'valid clip logged' : 'campaign analyzed';
+
+  // Unlock +15 Cr for the invited creator
+  grantCreditsToWallet(db, {
+    targetUserId: invitedUser.id,
+    delta: bonusAmount,
+    ledgerType: 'REFERRAL_BONUS',
+    reason: `REFERRAL_BONUS: Studio Partner welcome bonus verified (${actionLabel})`,
+    resolveTeamPool: false,
+  });
+  appendActivity(db, {
+    userId: invitedUser.id,
+    type: 'admin_adjustment',
+    title: `Referral Bonus Unlocked (+${bonusAmount} Credits)`,
+    detail: `Completed first studio action (${actionLabel}) and unlocked +${bonusAmount} credits.`,
+    creditsDelta: bonusAmount,
+  });
+  appendNotification(db, {
+    userId: invitedUser.id,
+    type: 'referral_reward',
+    title: `+${bonusAmount} Referral Bonus Credits Unlocked`,
+    message: `Your referral bonus unlocked after your first studio action (${actionLabel}).`,
+    dedupeKey: `ref_unlock_invitee_${invitedUser.id}`,
+  });
+
+  if (referrer && referrer.id !== invitedUser.id) {
+    referrer.referredCount = (referrer.referredCount || 0) + 1;
+    referrer.referredUsers = referrer.referredUsers || [];
+    const existingEntry = referrer.referredUsers.find(
+      (entry) => entry.email.toLowerCase() === invitedUser.email.toLowerCase()
+    );
+    if (existingEntry) {
+      existingEntry.status = 'verified';
+      existingEntry.bonusCredits = bonusAmount;
+      existingEntry.verifiedAt = nowIso;
+      existingEntry.verifiedByAction = actionType;
+    } else {
+      referrer.referredUsers.push({
+        email: invitedUser.email,
+        createdAt: invitedUser.createdAt || nowIso,
+        planTier: invitedUser.planTier || 'free',
+        status: 'verified',
+        bonusCredits: bonusAmount,
+        verifiedAt: nowIso,
+        verifiedByAction: actionType,
+      });
+    }
+
+    grantCreditsToWallet(db, {
+      targetUserId: referrer.id,
+      delta: bonusAmount,
+      ledgerType: 'REFERRAL_BONUS',
+      reason: `REFERRAL_BONUS: Verified referral reward (${invitedUser.email})`,
+      resolveTeamPool: false,
+    });
+    appendActivity(db, {
+      userId: referrer.id,
+      type: 'admin_adjustment',
+      title: `Referral Partner Bonus Unlocked (+${bonusAmount} Credits)`,
+      detail: `${invitedUser.email} verified (${actionLabel}). Credited +${bonusAmount} studio credits.`,
+      creditsDelta: bonusAmount,
+    });
+    appendNotification(db, {
+      userId: referrer.id,
+      type: 'referral_reward',
+      title: `Verified Referral Bonus: +${bonusAmount} Credits`,
+      message: `${invitedUser.email} completed a real studio action (${actionLabel}) and unlocked +${bonusAmount} credits for both accounts.`,
+      dedupeKey: `ref_unlock_referrer_${referrer.id}_${invitedUser.id}`,
+    });
+
+    if (referrer.referredCount === 3 && !referrer.referralProClaimedAt) {
+      appendNotification(db, {
+        userId: referrer.id,
+        type: 'referral_reward',
+        title: 'Milestone 1 Unlocked: 3 Verified Referrals',
+        message:
+          'You reached 3 verified referrals. Open Referrals to claim 30 Days of Clipfy Pro and +500 Credits.',
+        dedupeKey: `ref_milestone_3_${referrer.id}`,
+      });
+    } else if (referrer.referredCount === 10 && !referrer.referralAgencyClaimedAt) {
+      appendNotification(db, {
+        userId: referrer.id,
+        type: 'referral_reward',
+        title: 'Milestone 2 Unlocked: 10 Verified Referrals',
+        message:
+          'You reached 10 verified referrals. Open Referrals to claim your Clipfy Agency 5-Seat Pool.',
+        dedupeKey: `ref_milestone_10_${referrer.id}`,
+      });
+    }
+  }
+
+  return {
+    unlocked: true,
+    bonusAmount,
+    referrerId: referrer?.id,
+  };
 }
 
 export function appendAdminAuditLog(
@@ -1876,6 +2286,11 @@ export function toPublicUser(user: User, db?: ClipfyDatabase): PublicUser {
     },
     is_admin: Boolean(rest.is_admin),
     isModerator: Boolean(rest.isModerator),
+    role: rest.is_admin
+      ? 'admin'
+      : rest.isModerator
+      ? 'moderator'
+      : rest.role || 'creator',
     planTier: resolvedPlan.planTier,
     ownPlanTier: resolvedPlan.ownPlanTier,
     effectivePlanTier: resolvedPlan.planTier,
@@ -2176,6 +2591,49 @@ export function notifyWatchersOfLowBudget(
   }
 
   return createdCount;
+}
+
+export function recordCookieHealthAlert(
+  db: ClipfyDatabase,
+  params: {
+    statusCode?: number;
+    botStatus?: 'rejected' | 'expired';
+    message: string;
+    sourceUrl?: string;
+  }
+): number {
+  const statusCode = params.statusCode || 401;
+  const detectedAt = new Date().toISOString();
+  const cleanMessage = String(params.message || '')
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE00}-\u{FE0F}]/gu, '')
+    .trim() || 'Content Rewards session cookie expired or returned a login gate.';
+
+  db.systemConfig.botStatus = params.botStatus || 'rejected';
+  db.systemConfig.botStatusMessage = cleanMessage;
+  db.systemConfig.cookieAuthAlert = {
+    statusCode,
+    message: cleanMessage,
+    detectedAt,
+  };
+
+  let pushed = 0;
+  for (const user of db.users || []) {
+    if (user.suspended) continue;
+    const isAdmin = user.is_admin === true || user.role === 'admin';
+    if (!isAdmin) continue;
+
+    const created = appendNotification(db, {
+      userId: user.id,
+      type: 'cookie_health_alert',
+      title: 'Cookie Health Alert: Content Rewards Session Expired',
+      message: cleanMessage,
+      ...(params.sourceUrl ? { campaignUrl: params.sourceUrl } : {}),
+      dedupeKey: `cookie_health_alert_${statusCode}`,
+    });
+    if (created) pushed += 1;
+  }
+
+  return pushed;
 }
 
 export function appendWhopWebhookLog(

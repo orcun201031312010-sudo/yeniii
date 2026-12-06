@@ -36,20 +36,25 @@ import {
   type ClipfyDatabase,
   chargeCreditsAtomic,
   completeActivationStep,
+  extractClientIp,
   getCampaignBudgetMetrics,
   getDbSnapshot,
   incrementCacheHitSaved,
   mutateDb,
   notifyWatchersOfLowBudget,
   recordBudgetSnapshot,
+  recordCookieHealthAlert,
+  recordFreshCampaignScanUsage,
   recordUserClipperStreak,
   refundCreditsAtomic,
   resolveCampaignSnapshotKey,
+  resolveDailyScanQuota,
   resolveEffectivePlanTier,
   sortPublicAuditFeed,
   toPublicUser,
   toSanitizedPublicAuditItem,
   touchUserActivity,
+  unlockPendingReferralBonusForUser,
   upsertPublicAuditFeedEntry,
 } from '../db';
 import {
@@ -61,7 +66,13 @@ import {
   getGeminiClient,
 } from '../gemini';
 import { type AuthedRequest, requireAuth } from '../middleware/auth';
-import { analyzeRateLimiter, createRateLimiter } from '../middleware/rateLimit';
+import {
+  analyzeRateLimiter,
+  createRateLimiter,
+  folderAndClipRateLimiter,
+  freshAnalyzeRateLimiterController,
+} from '../middleware/rateLimit';
+import { stripServerEmojis, withUpstreamTimeout } from '../security/sliceGuard';
 import { assertSafeExternalUrl, SsrfValidationError } from '../security/ssrf';
 import {
   discoverLiveContentRewardsCatalog,
@@ -85,6 +96,68 @@ export const copilotRouter = Router();
 export const activitiesRouter = Router();
 export const publicRouter = Router();
 export const analyzeBatchRouter = Router();
+
+const CONTENT_REWARDS_ALLOWED_HOSTS = [
+  'contentrewards.com',
+  'www.contentrewards.com',
+];
+
+const SOCIAL_VIDEO_ALLOWED_HOSTS = [
+  'tiktok.com',
+  'www.tiktok.com',
+  'youtube.com',
+  'www.youtube.com',
+  'youtu.be',
+  'instagram.com',
+  'www.instagram.com',
+];
+
+const inFlightCampaignScans = new Map<string, Promise<Campaign>>();
+
+export function clearInFlightCampaignScans(): void {
+  inFlightCampaignScans.clear();
+}
+
+interface CampaignRouteDeps {
+  executePipelineFn: typeof executeCampaignPipeline;
+  hookStudioFn: typeof generateHookAndCapCutStudio;
+  rejectionShieldFn: typeof auditSubmissionRejectionShield;
+  pipelineTimeoutMs: number;
+  aiTimeoutMs: number;
+}
+
+const DEFAULT_PIPELINE_TIMEOUT_MS = 120_000;
+const DEFAULT_AI_TIMEOUT_MS = 45_000;
+
+let activeCampaignRouteDeps: CampaignRouteDeps = {
+  executePipelineFn: (params) => executeCampaignPipeline(params),
+  hookStudioFn: (params) => generateHookAndCapCutStudio(params),
+  rejectionShieldFn: (params) => auditSubmissionRejectionShield(params),
+  pipelineTimeoutMs: DEFAULT_PIPELINE_TIMEOUT_MS,
+  aiTimeoutMs: DEFAULT_AI_TIMEOUT_MS,
+};
+
+export function configureCampaignRouteDepsForTest(
+  overrides?: Partial<CampaignRouteDeps> | null
+): void {
+  activeCampaignRouteDeps = {
+    executePipelineFn:
+      overrides?.executePipelineFn || ((params) => executeCampaignPipeline(params)),
+    hookStudioFn:
+      overrides?.hookStudioFn || ((params) => generateHookAndCapCutStudio(params)),
+    rejectionShieldFn:
+      overrides?.rejectionShieldFn ||
+      ((params) => auditSubmissionRejectionShield(params)),
+    pipelineTimeoutMs:
+      overrides?.pipelineTimeoutMs && overrides.pipelineTimeoutMs > 0
+        ? overrides.pipelineTimeoutMs
+        : DEFAULT_PIPELINE_TIMEOUT_MS,
+    aiTimeoutMs:
+      overrides?.aiTimeoutMs && overrides.aiTimeoutMs > 0
+        ? overrides.aiTimeoutMs
+        : DEFAULT_AI_TIMEOUT_MS,
+  };
+}
 
 publicRouter.get('/audit-feed', (_req, res) => {
   const db = getDbSnapshot();
@@ -574,15 +647,24 @@ export function createDiscoverCatalogHandler(
       const fallbackSyncedAt = cacheEntry?.cachedAt || nowIso;
 
       await mutateDb((mDb) => {
-        if (liveResult.httpStatus === 401 || liveResult.httpStatus === 403) {
-          mDb.systemConfig.botStatus = 'rejected';
-          mDb.systemConfig.cookieAuthAlert = {
-            statusCode: liveResult.httpStatus,
-            message:
+        if (
+          liveResult.httpStatus === 401 ||
+          liveResult.httpStatus === 403 ||
+          liveResult.cookieNeedsRefresh
+        ) {
+          const statusCode: 401 | 403 = liveResult.httpStatus === 403 ? 403 : 401;
+          recordCookieHealthAlert(mDb, {
+            statusCode,
+            botStatus:
+              liveResult.httpStatus === 401 || liveResult.httpStatus === 403
+                ? 'rejected'
+                : 'expired',
+            message: stripServerEmojis(
               liveResult.error ||
-              `contentrewards.com returned HTTP ${liveResult.httpStatus}. Update CONTENTREWARDS_COOKIE in Admin Console.`,
-            detectedAt: nowIso,
-          };
+                `Content Rewards returned HTTP ${statusCode} or a login wall during catalog discovery. Update CONTENTREWARDS_COOKIE in Admin Console.`
+            ),
+            sourceUrl: 'https://contentrewards.com/discover',
+          });
         }
         if (mDb.discoveredCatalogCache?.campaigns?.length) {
           mDb.discoveredCatalogCache.cookieNeedsRefresh = liveResult.cookieNeedsRefresh;
@@ -755,7 +837,13 @@ function applyBotUpdatesAndOverrides(params: {
       db.systemConfig.botStatus = 'active';
       db.systemConfig.cookieAuthAlert = null;
     } else if (db.systemConfig.botPool.length > 0) {
-      db.systemConfig.botStatus = 'expired';
+      recordCookieHealthAlert(db, {
+        statusCode: 401,
+        botStatus: 'expired',
+        message:
+          'All Content Rewards shared bot sessions expired or hit a login gate. Rotate CONTENTREWARDS_COOKIE in Admin Console.',
+        sourceUrl: campaignRecord.url,
+      });
     }
   }
 
@@ -815,17 +903,25 @@ export async function executeCampaignPipeline(params: {
       systemConfig: snapshot.systemConfig,
     });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : '';
+    const msg = stripServerEmojis(err instanceof Error ? err.message : '');
     const match = msg.match(/HTTP\s*(401|403)\b/i);
-    if (match) {
-      const code = Number(match[1]) as 401 | 403;
+    const isAuthOrLoginWall =
+      Boolean(match) ||
+      msg.includes('BOT_AUTH_OR_GATED_ERROR') ||
+      /(?:login\s*wall|auth\s*gate|session\s*expired|sign\s*in\s*required|unauthorized)/i.test(
+        msg
+      );
+    if (isAuthOrLoginWall) {
+      const code: 401 | 403 = match && Number(match[1]) === 403 ? 403 : 401;
       await mutateDb((mDb) => {
-        mDb.systemConfig.botStatus = 'rejected';
-        mDb.systemConfig.cookieAuthAlert = {
+        recordCookieHealthAlert(mDb, {
           statusCode: code,
-          message: `Content Rewards returned HTTP ${code}. Update CONTENTREWARDS_COOKIE in Admin Console.`,
-          detectedAt: new Date().toISOString(),
-        };
+          botStatus: match ? 'rejected' : 'expired',
+          message:
+            msg ||
+            `Content Rewards returned HTTP ${code} or a login wall during campaign scrape. Update CONTENTREWARDS_COOKIE in Admin Console.`,
+          sourceUrl: params.rawUrl,
+        });
       });
     }
     throw err;
@@ -1042,6 +1138,7 @@ export async function executeCampaignPipeline(params: {
       owner.campaignsAnalyzedCount = (owner.campaignsAnalyzedCount ?? 0) + 1;
       recordUserClipperStreak(db, owner.id);
       completeActivationStep(db, owner.id, 'audit_first_brief');
+      unlockPendingReferralBonusForUser(db, owner.id, 'campaign_analyze');
     }
 
     if (scraped.usedBotAutoJoin) {
@@ -1329,6 +1426,7 @@ export async function serveCachedCampaignToUser(params: {
       owner.campaignsAnalyzedCount = (owner.campaignsAnalyzedCount ?? 0) + 1;
       recordUserClipperStreak(db, owner.id);
       completeActivationStep(db, owner.id, 'audit_first_brief');
+      unlockPendingReferralBonusForUser(db, owner.id, 'campaign_analyze');
     }
 
     incrementCacheHitSaved(db, 1);
@@ -1356,25 +1454,58 @@ export async function serveCachedCampaignToUser(params: {
   });
 }
 
-campaignsRouter.post('/analyze', analyzeRateLimiter, async (req: AuthedRequest, res) => {
+campaignsRouter.post('/analyze', async (req: AuthedRequest, res) => {
   const { url, forceRefresh } = req.body as {
     url?: string;
     forceRefresh?: boolean;
   };
   if (!url || !url.trim()) {
-    res.status(400).json({ error: 'Campaign URL is required.' });
+    res.status(400).json({ ok: false, error: 'Campaign URL is required.' });
     return;
   }
 
   let crCampaignId: string;
+  let canonicalUrl: string;
   try {
-    assertSafeExternalUrl(url.trim(), { extraAllowedHosts: ['contentrewards.com'] });
-    crCampaignId = normalizeContentRewardsUrl(url).crCampaignId;
+    assertSafeExternalUrl(url.trim(), {
+      allowedHosts: CONTENT_REWARDS_ALLOWED_HOSTS,
+    });
+    const normalized = normalizeContentRewardsUrl(url.trim());
+    crCampaignId = normalized.crCampaignId;
+    canonicalUrl = normalized.normalizedUrl;
   } catch (err) {
     res.status(400).json({
-      error:
-        err instanceof Error ? err.message : 'Invalid contentrewards.com URL.',
+      ok: false,
+      error: stripServerEmojis(
+        err instanceof Error ? err.message : 'Invalid contentrewards.com URL.'
+      ),
     });
+    return;
+  }
+
+  const lockKey = `${req.user!.id}:${canonicalUrl}`;
+  const inFlightExisting = inFlightCampaignScans.get(lockKey);
+  if (inFlightExisting) {
+    try {
+      const sharedCampaign = await inFlightExisting;
+      const latestSnap = getDbSnapshot();
+      const latestOwner = latestSnap.users.find((u) => u.id === req.user!.id);
+      res.status(201).json({
+        campaign: sanitizeCampaignForDisplay(sharedCampaign, latestSnap),
+        cached: false,
+        deduplicated: true,
+        creditsCharged: 0,
+        ...(latestOwner ? { user: toPublicUser(latestOwner, latestSnap) } : {}),
+      });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        deduplicated: true,
+        error: stripServerEmojis(
+          err instanceof Error ? err.message : 'Failed to analyze campaign URL.'
+        ),
+      });
+    }
     return;
   }
 
@@ -1386,7 +1517,7 @@ campaignsRouter.post('/analyze', analyzeRateLimiter, async (req: AuthedRequest, 
     const nowMs = Date.now();
     const campaignSlug = normalizeCampaignSlug(crCampaignId);
 
-    // Global < 6h Cache check unless forceRefresh is requested (0 Credits)
+    // Global < 4h Cache check unless forceRefresh is requested (0 Credits, bypasses fresh-scrape rate limiter)
     if (!forceRefresh) {
       const freshCached = findFreshCachedCampaignForSlug(snap, campaignSlug, nowMs);
 
@@ -1410,7 +1541,44 @@ campaignsRouter.post('/analyze', analyzeRateLimiter, async (req: AuthedRequest, 
       }
     }
 
-    // 30-minute per-campaign cooldown on manual Refresh clicks (admins can bypass)
+    // Per-IP & per-user cost protection: max 6 fresh campaign analyses/min
+    if (!freshAnalyzeRateLimiterController.checkAndConsume(req, res)) {
+      return;
+    }
+
+    const clientIp = extractClientIp(req);
+    const browserId =
+      typeof req.headers['x-clipfy-browser-id'] === 'string'
+        ? req.headers['x-clipfy-browser-id']
+        : typeof (req.body as { browserId?: unknown })?.browserId === 'string'
+        ? String((req.body as { browserId?: string }).browserId)
+        : undefined;
+
+    const actorUser = snap.users.find((u) => u.id === req.user!.id);
+    if (actorUser && !req.user?.is_admin) {
+      const dailyQuota = resolveDailyScanQuota(
+        snap,
+        actorUser,
+        browserId,
+        nowMs,
+        clientIp
+      );
+      if (dailyQuota.exceeded) {
+        res.status(429).json({
+          ok: false,
+          code: 'FREE_QUOTA_EXCEEDED',
+          error:
+            'Daily Free-tier scan limit reached (2/2 fresh scans today). Upgrade to Clipfy Pro for unlimited scans.',
+          dailyScansUsed: dailyQuota.dailyScansUsed,
+          dailyScansLimit: dailyQuota.dailyScansLimit,
+          dailyScansRemaining: 0,
+          upgradeRequired: true,
+        });
+        return;
+      }
+    }
+
+    // Per-campaign cooldown on manual Refresh clicks (admins can bypass)
     if (forceRefresh) {
       const refreshGate = checkCampaignRefreshCooldown(
         snap,
@@ -1421,6 +1589,7 @@ campaignsRouter.post('/analyze', analyzeRateLimiter, async (req: AuthedRequest, 
       if (refreshGate.blocked) {
         const minsLeft = Math.ceil(refreshGate.retryAfterSeconds / 60);
         res.status(429).json({
+          ok: false,
           error: `Refresh cooldown active for this campaign. Try again in ${minsLeft} min (${refreshGate.retryAfterSeconds}s).`,
           retryAfterSeconds: refreshGate.retryAfterSeconds,
         });
@@ -1439,6 +1608,7 @@ campaignsRouter.post('/analyze', analyzeRateLimiter, async (req: AuthedRequest, 
       if (elapsedMs < cooldownSeconds * 1000) {
         const waitSec = Math.ceil((cooldownSeconds * 1000 - elapsedMs) / 1000);
         res.status(429).json({
+          ok: false,
           error: `Cooldown active: wait ${waitSec}s before starting another live campaign audit.`,
           retryAfterSeconds: waitSec,
         });
@@ -1476,31 +1646,59 @@ campaignsRouter.post('/analyze', analyzeRateLimiter, async (req: AuthedRequest, 
     chargedAmount = CREDIT_ACTION_COSTS.live_analyze;
     lastResearchAtByUser.set(req.user!.id, nowMs);
 
-    if (forceRefresh) {
-      await mutateDb((mDb) => {
-        if (mDb.campaignCache) {
-          delete mDb.campaignCache[campaignSlug];
-        }
-        if (mDb.topVideosBySlug?.[campaignSlug]) {
-          const retainedManual = mDb.topVideosBySlug[campaignSlug].filter((v) =>
-            Boolean(v.isManualLink)
-          );
-          if (retainedManual.length > 0) {
-            mDb.topVideosBySlug[campaignSlug] = retainedManual;
-          } else {
-            delete mDb.topVideosBySlug[campaignSlug];
+    const jobPromise = (async () => {
+      if (forceRefresh) {
+        await mutateDb((mDb) => {
+          if (mDb.campaignCache) {
+            delete mDb.campaignCache[campaignSlug];
           }
-        }
-      });
+          if (mDb.topVideosBySlug?.[campaignSlug]) {
+            const retainedManual = mDb.topVideosBySlug[campaignSlug].filter((v) =>
+              Boolean(v.isManualLink)
+            );
+            if (retainedManual.length > 0) {
+              mDb.topVideosBySlug[campaignSlug] = retainedManual;
+            } else {
+              delete mDb.topVideosBySlug[campaignSlug];
+            }
+          }
+        });
+      }
+
+      return withUpstreamTimeout(
+        activeCampaignRouteDeps.executePipelineFn({
+          userId: req.user!.id,
+          campaignId,
+          rawUrl: canonicalUrl,
+          existingCampaign: existingForUser,
+          bypassCache: Boolean(forceRefresh),
+        }),
+        activeCampaignRouteDeps.pipelineTimeoutMs,
+        'Live campaign scrape'
+      );
+    })();
+
+    inFlightCampaignScans.set(lockKey, jobPromise);
+
+    let campaign: Campaign;
+    try {
+      campaign = await jobPromise;
+    } finally {
+      if (inFlightCampaignScans.get(lockKey) === jobPromise) {
+        inFlightCampaignScans.delete(lockKey);
+      }
     }
 
-    const campaign = await executeCampaignPipeline({
-      userId: req.user!.id,
-      campaignId,
-      rawUrl: url,
-      existingCampaign: existingForUser,
-      bypassCache: Boolean(forceRefresh),
+    await mutateDb((mDb) => {
+      const owner = mDb.users.find((u) => u.id === req.user!.id);
+      if (owner) {
+        if (!req.user?.is_admin) {
+          recordFreshCampaignScanUsage(mDb, owner, browserId, Date.now(), clientIp);
+        }
+        unlockPendingReferralBonusForUser(mDb, owner.id, 'campaign_analyze');
+      }
     });
+
     const latestSnap = getDbSnapshot();
     const latestOwner = latestSnap.users.find((u) => u.id === req.user!.id);
     res.status(201).json({
@@ -1514,13 +1712,15 @@ campaignsRouter.post('/analyze', analyzeRateLimiter, async (req: AuthedRequest, 
       await refundCreditsAtomic({
         actorUserId: req.user!.id,
         amount: chargedAmount,
-        reason: `Automatic credit refund: live campaign scrape failed`,
+        reason: `CREDIT_REFUND: Live campaign scrape failed (${crCampaignId})`,
         campaignId: chargedCampaignId,
       }).catch(() => {});
     }
     res.status(400).json({
-      error:
-        err instanceof Error ? err.message : 'Failed to analyze campaign URL.',
+      ok: false,
+      error: stripServerEmojis(
+        err instanceof Error ? err.message : 'Failed to analyze campaign URL.'
+      ),
     });
   }
 });
@@ -1531,7 +1731,40 @@ campaignsRouter.post('/:id/rerun', analyzeRateLimiter, async (req: AuthedRequest
     (c) => c.id === req.params.id && (c.userId === req.user!.id || req.user!.is_admin)
   );
   if (!existing) {
-    res.status(404).json({ error: 'Campaign not found.' });
+    res.status(404).json({ ok: false, error: 'Campaign not found.' });
+    return;
+  }
+
+  let canonicalUrl = existing.url;
+  try {
+    canonicalUrl = normalizeContentRewardsUrl(existing.url).normalizedUrl;
+  } catch {
+    canonicalUrl = existing.url;
+  }
+
+  const lockKey = `${req.user!.id}:${canonicalUrl}`;
+  const inFlightExisting = inFlightCampaignScans.get(lockKey);
+  if (inFlightExisting) {
+    try {
+      const sharedCampaign = await inFlightExisting;
+      const latestSnap = getDbSnapshot();
+      const latestOwner = latestSnap.users.find((u) => u.id === req.user!.id);
+      res.json({
+        campaign: sanitizeCampaignForDisplay(sharedCampaign, latestSnap),
+        cached: false,
+        deduplicated: true,
+        creditsCharged: 0,
+        ...(latestOwner ? { user: toPublicUser(latestOwner, latestSnap) } : {}),
+      });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        deduplicated: true,
+        error: stripServerEmojis(
+          err instanceof Error ? err.message : 'Failed to re-run campaign audit.'
+        ),
+      });
+    }
     return;
   }
 
@@ -1547,14 +1780,47 @@ campaignsRouter.post('/:id/rerun', analyzeRateLimiter, async (req: AuthedRequest
   if (refreshGate.blocked && !isAdmin) {
     const minsLeft = Math.ceil(refreshGate.retryAfterSeconds / 60);
     res.status(429).json({
+      ok: false,
       error: `Refresh cooldown active for this campaign. Try again in ${minsLeft} min (${refreshGate.retryAfterSeconds}s).`,
       retryAfterSeconds: refreshGate.retryAfterSeconds,
     });
     return;
   }
 
+  const clientIp = extractClientIp(req);
+  const browserId =
+    typeof req.headers['x-clipfy-browser-id'] === 'string'
+      ? req.headers['x-clipfy-browser-id']
+      : typeof (req.body as { browserId?: unknown })?.browserId === 'string'
+      ? String((req.body as { browserId?: string }).browserId)
+      : undefined;
+
   let creditsCharged = 0;
   if (!isAdmin) {
+    const actorUser = db.users.find((u) => u.id === req.user!.id);
+    if (actorUser) {
+      const dailyQuota = resolveDailyScanQuota(
+        db,
+        actorUser,
+        browserId,
+        Date.now(),
+        clientIp
+      );
+      if (dailyQuota.exceeded) {
+        res.status(429).json({
+          ok: false,
+          code: 'FREE_QUOTA_EXCEEDED',
+          error:
+            'Daily Free-tier scan limit reached (2/2 fresh scans today). Upgrade to Clipfy Pro for unlimited scans.',
+          dailyScansUsed: dailyQuota.dailyScansUsed,
+          dailyScansLimit: dailyQuota.dailyScansLimit,
+          dailyScansRemaining: 0,
+          upgradeRequired: true,
+        });
+        return;
+      }
+    }
+
     const chargeResult = await mutateDb((mDb) =>
       chargeCreditsAtomic(mDb, {
         actorUserId: req.user!.id,
@@ -1577,29 +1843,57 @@ campaignsRouter.post('/:id/rerun', analyzeRateLimiter, async (req: AuthedRequest
   }
 
   try {
-    await mutateDb((mDb) => {
-      if (mDb.campaignCache) {
-        delete mDb.campaignCache[campaignSlug];
-      }
-      if (mDb.topVideosBySlug?.[campaignSlug]) {
-        const retainedManual = mDb.topVideosBySlug[campaignSlug].filter((v) =>
-          Boolean(v.isManualLink)
-        );
-        if (retainedManual.length > 0) {
-          mDb.topVideosBySlug[campaignSlug] = retainedManual;
-        } else {
-          delete mDb.topVideosBySlug[campaignSlug];
+    const jobPromise = (async () => {
+      await mutateDb((mDb) => {
+        if (mDb.campaignCache) {
+          delete mDb.campaignCache[campaignSlug];
         }
+        if (mDb.topVideosBySlug?.[campaignSlug]) {
+          const retainedManual = mDb.topVideosBySlug[campaignSlug].filter((v) =>
+            Boolean(v.isManualLink)
+          );
+          if (retainedManual.length > 0) {
+            mDb.topVideosBySlug[campaignSlug] = retainedManual;
+          } else {
+            delete mDb.topVideosBySlug[campaignSlug];
+          }
+        }
+      });
+
+      return withUpstreamTimeout(
+        activeCampaignRouteDeps.executePipelineFn({
+          userId: existing.userId,
+          campaignId: existing.id,
+          rawUrl: canonicalUrl,
+          existingCampaign: existing,
+          bypassCache: true,
+        }),
+        activeCampaignRouteDeps.pipelineTimeoutMs,
+        'Live campaign refresh'
+      );
+    })();
+
+    inFlightCampaignScans.set(lockKey, jobPromise);
+
+    let campaign: Campaign;
+    try {
+      campaign = await jobPromise;
+    } finally {
+      if (inFlightCampaignScans.get(lockKey) === jobPromise) {
+        inFlightCampaignScans.delete(lockKey);
+      }
+    }
+
+    await mutateDb((mDb) => {
+      const owner = mDb.users.find((u) => u.id === req.user!.id);
+      if (owner) {
+        if (!isAdmin) {
+          recordFreshCampaignScanUsage(mDb, owner, browserId, Date.now(), clientIp);
+        }
+        unlockPendingReferralBonusForUser(mDb, owner.id, 'campaign_analyze');
       }
     });
 
-    const campaign = await executeCampaignPipeline({
-      userId: existing.userId,
-      campaignId: existing.id,
-      rawUrl: existing.url,
-      existingCampaign: existing,
-      bypassCache: true,
-    });
     const latestSnap = getDbSnapshot();
     const latestOwner = latestSnap.users.find((u) => u.id === req.user!.id);
     res.json({
@@ -1613,13 +1907,15 @@ campaignsRouter.post('/:id/rerun', analyzeRateLimiter, async (req: AuthedRequest
       await refundCreditsAtomic({
         actorUserId: req.user!.id,
         amount: creditsCharged,
-        reason: `Automatic credit refund: campaign re-run failed (${existing.title})`,
+        reason: `CREDIT_REFUND: Campaign re-run failed (${existing.title})`,
         campaignId: existing.id,
       }).catch(() => {});
     }
     res.status(400).json({
-      error:
-        err instanceof Error ? err.message : 'Failed to re-run campaign audit.',
+      ok: false,
+      error: stripServerEmojis(
+        err instanceof Error ? err.message : 'Failed to re-run campaign audit.'
+      ),
     });
   }
 });
@@ -1723,25 +2019,32 @@ campaignsRouter.post('/:id/reverify', async (req: AuthedRequest, res) => {
   }
 });
 
-campaignsRouter.post('/:id/add-video', async (req: AuthedRequest, res) => {
-  const { videoUrl } = req.body as { videoUrl?: string };
-  if (!videoUrl || !videoUrl.trim()) {
-    res.status(400).json({ error: 'Video URL is required.' });
-    return;
-  }
+campaignsRouter.post(
+  '/:id/add-video',
+  folderAndClipRateLimiter,
+  async (req: AuthedRequest, res) => {
+    const { videoUrl } = req.body as { videoUrl?: string };
+    if (!videoUrl || !videoUrl.trim()) {
+      res.status(400).json({ ok: false, error: 'Video URL is required.' });
+      return;
+    }
 
-  let parsedUrl: URL;
-  try {
-    parsedUrl = assertSafeExternalUrl(videoUrl.trim());
-  } catch (err) {
-    res.status(400).json({
-      error:
-        err instanceof SsrfValidationError
-          ? err.message
-          : 'Enter a valid http/https TikTok, YouTube Shorts, or Instagram Reel URL.',
-    });
-    return;
-  }
+    let parsedUrl: URL;
+    try {
+      parsedUrl = assertSafeExternalUrl(videoUrl.trim(), {
+        allowedHosts: SOCIAL_VIDEO_ALLOWED_HOSTS,
+      });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: stripServerEmojis(
+          err instanceof SsrfValidationError
+            ? err.message
+            : 'Enter a valid https:// TikTok, YouTube, or Instagram URL.'
+        ),
+      });
+      return;
+    }
 
   try {
     const manualRaw = await fetchManualVideoMetadata(
@@ -1955,12 +2258,16 @@ campaignsRouter.post(
   }
 
   try {
-    const studio = await generateHookAndCapCutStudio({
-      campaign,
-      customAngle,
-      focusVideoUrl,
-      clipperDna,
-    });
+    const studio = await withUpstreamTimeout(
+      activeCampaignRouteDeps.hookStudioFn({
+        campaign,
+        customAngle,
+        focusVideoUrl,
+        clipperDna,
+      }),
+      activeCampaignRouteDeps.aiTimeoutMs,
+      'AI Hook Studio'
+    );
     const nowIso = new Date().toISOString();
     const storedStudio = { ...studio, cached: false, cachedAt: nowIso };
 
@@ -2002,14 +2309,16 @@ campaignsRouter.post(
     await refundCreditsAtomic({
       actorUserId: req.user!.id,
       amount: CREDIT_ACTION_COSTS.hook_studio,
-      reason: `Automatic credit refund: AI Hook Studio generation failed (${campaign.title})`,
+      reason: `CREDIT_REFUND: AI Hook Studio generation failed (${campaign.title})`,
       campaignId: campaign.id,
     }).catch(() => {});
     res.status(502).json({
-      error:
+      ok: false,
+      error: stripServerEmojis(
         err instanceof Error
           ? err.message
-          : 'Failed to generate AI hooks and CapCut blueprints.',
+          : 'Failed to generate AI hooks and CapCut blueprints.'
+      ),
     });
   }
 });
@@ -2097,12 +2406,16 @@ hooksRouter.post('/', hookStudioRateLimiter, async (req: AuthedRequest, res) => 
   }
 
   try {
-    const studio = await generateHookAndCapCutStudio({
-      campaign,
-      customAngle,
-      focusVideoUrl,
-      clipperDna,
-    });
+    const studio = await withUpstreamTimeout(
+      activeCampaignRouteDeps.hookStudioFn({
+        campaign,
+        customAngle,
+        focusVideoUrl,
+        clipperDna,
+      }),
+      activeCampaignRouteDeps.aiTimeoutMs,
+      'AI Hook Studio'
+    );
     const nowIso = new Date().toISOString();
     const storedStudio = { ...studio, cached: false, cachedAt: nowIso };
 
@@ -2137,14 +2450,14 @@ hooksRouter.post('/', hookStudioRateLimiter, async (req: AuthedRequest, res) => 
     await refundCreditsAtomic({
       actorUserId: req.user!.id,
       amount: CREDIT_ACTION_COSTS.hook_studio,
-      reason: `Automatic credit refund: AI Hook Studio failed (${campaign.title})`,
+      reason: `CREDIT_REFUND: AI Hook Studio failed (${campaign.title})`,
       campaignId: campaign.id,
     }).catch(() => {});
     res.status(502).json({
-      error:
-        err instanceof Error
-          ? err.message
-          : 'Failed to generate AI hooks.',
+      ok: false,
+      error: stripServerEmojis(
+        err instanceof Error ? err.message : 'Failed to generate AI hooks.'
+      ),
     });
   }
 });
@@ -2241,13 +2554,17 @@ campaignsRouter.post(
   }
 
   try {
-    const audit = await auditSubmissionRejectionShield({
-      campaign,
-      draftCaption: draftCaption || '',
-      bioUrl: bioUrl || '',
-      durationAndFormatNotes: durationAndFormatNotes || '',
-      platform,
-    });
+    const audit = await withUpstreamTimeout(
+      activeCampaignRouteDeps.rejectionShieldFn({
+        campaign,
+        draftCaption: draftCaption || '',
+        bioUrl: bioUrl || '',
+        durationAndFormatNotes: durationAndFormatNotes || '',
+        platform,
+      }),
+      activeCampaignRouteDeps.aiTimeoutMs,
+      'Rejection Shield audit'
+    );
 
     const updatedOwner = await mutateDb((mDb) => {
       if (!mDb.systemConfig.telemetry) {
@@ -2276,14 +2593,16 @@ campaignsRouter.post(
     await refundCreditsAtomic({
       actorUserId: req.user!.id,
       amount: CREDIT_ACTION_COSTS.rejection_shield,
-      reason: `Automatic credit refund: Rejection Shield audit failed (${campaign.title})`,
+      reason: `CREDIT_REFUND: Rejection Shield audit failed (${campaign.title})`,
       campaignId: campaign.id,
     }).catch(() => {});
     res.status(502).json({
-      error:
+      ok: false,
+      error: stripServerEmojis(
         err instanceof Error
           ? err.message
-          : 'Rejection Shield audit failed. Verify GEMINI_API_KEY configuration.',
+          : 'Rejection Shield audit failed. Verify GEMINI_API_KEY configuration.'
+      ),
     });
   }
 });
@@ -2491,7 +2810,9 @@ analyzeBatchRouter.post('/', analyzeRateLimiter, async (req: AuthedRequest, res)
     let chargedCampaignId: string | undefined;
     let chargedLive = false;
     try {
-      assertSafeExternalUrl(targetUrl, { extraAllowedHosts: ['contentrewards.com'] });
+      assertSafeExternalUrl(targetUrl, {
+        allowedHosts: CONTENT_REWARDS_ALLOWED_HOSTS,
+      });
       const { crCampaignId } = normalizeContentRewardsUrl(targetUrl);
       const campaignSlug = normalizeCampaignSlug(crCampaignId);
       const currentSnap = getDbSnapshot();
@@ -2549,13 +2870,17 @@ analyzeBatchRouter.post('/', analyzeRateLimiter, async (req: AuthedRequest, res)
         chargedCampaignId = campaignId;
         chargedLive = true;
 
-        analyzedCampaign = await executeCampaignPipeline({
-          userId: req.user!.id,
-          campaignId,
-          rawUrl: targetUrl,
-          existingCampaign: existingForUser,
-          bypassCache: Boolean(body.forceRefresh),
-        });
+        analyzedCampaign = await withUpstreamTimeout(
+          activeCampaignRouteDeps.executePipelineFn({
+            userId: req.user!.id,
+            campaignId,
+            rawUrl: targetUrl,
+            existingCampaign: existingForUser,
+            bypassCache: Boolean(body.forceRefresh),
+          }),
+          activeCampaignRouteDeps.pipelineTimeoutMs,
+          'Batch live campaign scrape'
+        );
       }
 
       const latestDb = getDbSnapshot();
@@ -2594,14 +2919,15 @@ analyzeBatchRouter.post('/', analyzeRateLimiter, async (req: AuthedRequest, res)
         await refundCreditsAtomic({
           actorUserId: req.user!.id,
           amount: CREDIT_ACTION_COSTS.live_analyze,
-          reason: `Automatic credit refund: batch scrape failed (${targetUrl})`,
+          reason: `CREDIT_REFUND: Batch scrape failed (${targetUrl})`,
           campaignId: chargedCampaignId,
         }).catch(() => {});
       }
       errors.push({
         url: targetUrl,
-        error:
-          err instanceof Error ? err.message : 'Unable to analyze campaign URL.',
+        error: stripServerEmojis(
+          err instanceof Error ? err.message : 'Unable to analyze campaign URL.'
+        ),
       });
     }
   }

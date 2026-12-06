@@ -8,7 +8,7 @@ import {
   touchUserActivity,
 } from '../db';
 import { type AuthedRequest, requireAuth } from '../middleware/auth';
-import { createRateLimiter } from '../middleware/rateLimit';
+import { folderAndClipRateLimiter } from '../middleware/rateLimit';
 import { SsrfValidationError, assertSafeExternalUrl } from '../security/ssrf';
 import {
   analyzeYouTubeTimestampsPipeline,
@@ -19,15 +19,9 @@ export const timestampsRouter = Router();
 
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 
-const timestampsRateLimiter = createRateLimiter({
-  windowMs: 60 * 1000,
-  maxRequests: 20,
-  message: 'Viral Timestamp Finder rate limit reached. Please wait a moment.',
-});
-
 timestampsRouter.use(requireAuth);
 
-timestampsRouter.post('/', timestampsRateLimiter, async (req: AuthedRequest, res) => {
+timestampsRouter.post('/', folderAndClipRateLimiter, async (req: AuthedRequest, res) => {
   const { youtubeUrl, campaignId, forceRefresh } = (req.body || {}) as {
     youtubeUrl?: string;
     campaignId?: string;
@@ -37,7 +31,9 @@ timestampsRouter.post('/', timestampsRateLimiter, async (req: AuthedRequest, res
   let videoId: string;
   let canonicalUrl: string;
   try {
-    assertSafeExternalUrl(youtubeUrl || '');
+    assertSafeExternalUrl(youtubeUrl || '', {
+      allowedHosts: ['youtube.com', 'www.youtube.com', 'youtu.be'],
+    });
     const validated = validateYouTubeUrl(youtubeUrl || '');
     videoId = validated.videoId;
     canonicalUrl = validated.canonicalUrl;
@@ -48,7 +44,7 @@ timestampsRouter.post('/', timestampsRateLimiter, async (req: AuthedRequest, res
           ? err.message
           : err instanceof Error
           ? err.message
-          : 'Enter a valid YouTube URL.',
+          : 'Enter a valid https:// YouTube URL.',
     });
     return;
   }

@@ -44,6 +44,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Tag,
+  Ticket,
   Trash2,
   TrendingUp,
   User,
@@ -54,6 +55,7 @@ import {
 } from 'lucide-react';
 import type {
   AdminAuditFeedItem,
+  AdminLedgerItem,
   AdminOverview,
   AdminSystemHealthResponse,
   AdminTelemetrySummary,
@@ -66,6 +68,7 @@ import type {
   PublicUser,
   RadarCampaign,
   SupportThread,
+  SupportTicket,
   TelemetryEventName,
 } from '../../shared/types';
 import { api } from '../lib/api';
@@ -197,9 +200,22 @@ export function AdminPanelModal({
   const [savingCampaign, setSavingCampaign] = useState(false);
   const [confirmDeleteCampaignId, setConfirmDeleteCampaignId] = useState<string | null>(null);
 
-  // Logs state
-  const [logView, setLogView] = useState<'activities' | 'ledger'>('activities');
+  // Logs & Audit Ledger state
+  const [logView, setLogView] = useState<'activities' | 'ledger'>('ledger');
   const [logSearch, setLogSearch] = useState('');
+  const [ledgerTypeFilter, setLedgerTypeFilter] = useState<
+    'all' | 'spend' | 'refund' | 'referral' | 'whop' | 'admin'
+  >('all');
+  const [ledgerItems, setLedgerItems] = useState<AdminLedgerItem[]>([]);
+  const [ledgerCounts, setLedgerCounts] = useState<{
+    all: number;
+    spend: number;
+    refund: number;
+    referral: number;
+    whop: number;
+    admin: number;
+  } | null>(null);
+  const [ledgerLoading, setLedgerLoading] = useState(false);
 
   // Cookie health, announcement & featured campaigns state
   const [cookieHealth, setCookieHealth] = useState<CookieHealthCheckResult | null>(null);
@@ -232,7 +248,16 @@ export function AdminPanelModal({
   const [creatingPromo, setCreatingPromo] = useState(false);
   const [busyPromoCode, setBusyPromoCode] = useState<string | null>(null);
 
-  // Live Support Chat Inbox state
+  // Live Support Chat Inbox & Support Ticket Queue state
+  const [supportSubTab, setSupportSubTab] = useState<'tickets' | 'chat'>('tickets');
+  const [supportTickets, setSupportTickets] = useState<SupportTicket[]>([]);
+  const [ticketStatusFilter, setTicketStatusFilter] = useState<'all' | 'open' | 'resolved'>('all');
+  const [activeActionTicketId, setActiveActionTicketId] = useState<string | null>(null);
+  const [ticketReplyDraft, setTicketReplyDraft] = useState('');
+  const [ticketCreditDeltaDraft, setTicketCreditDeltaDraft] = useState('');
+  const [ticketCreditReasonDraft, setTicketCreditReasonDraft] = useState('');
+  const [busyTicketId, setBusyTicketId] = useState<string | null>(null);
+
   const [supportThreads, setSupportThreads] = useState<SupportThread[]>([]);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [threadReplyText, setThreadReplyText] = useState('');
@@ -304,6 +329,12 @@ export function AdminPanelModal({
       if (Array.isArray(data.supportThreads)) {
         setSupportThreads(data.supportThreads);
       }
+      if (Array.isArray(data.supportTickets)) {
+        setSupportTickets(data.supportTickets);
+      }
+      if (Array.isArray(data.creditLedger)) {
+        setLedgerItems(data.creditLedger);
+      }
       setApifyActorInput(data.systemStatus.apifyMp4ActorId || 'apify~social-media-video-downloader');
       setCooldownInput(String(data.systemStatus.researchCooldownSeconds ?? 15));
       setWhopMonthlyUrlInput(data.systemStatus.whopMonthlyCheckoutUrl || '');
@@ -321,6 +352,31 @@ export function AdminPanelModal({
       setLoading(false);
     }
   }, []);
+
+  const loadLedger = useCallback(async () => {
+    setLedgerLoading(true);
+    try {
+      const res = await api.adminGetLedger({
+        type: ledgerTypeFilter,
+        q: logSearch,
+      });
+      if (Array.isArray(res?.ledger)) {
+        setLedgerItems(res.ledger);
+      }
+      if (res?.counts) {
+        setLedgerCounts(res.counts);
+      }
+    } catch {
+      // Fallback to overview.creditLedger
+    } finally {
+      setLedgerLoading(false);
+    }
+  }, [ledgerTypeFilter, logSearch]);
+
+  useEffect(() => {
+    if (!open || activeTab !== 'logs' || logView !== 'ledger') return;
+    void loadLedger();
+  }, [open, activeTab, logView, loadLedger]);
 
   const loadTelemetry = useCallback(async () => {
     setTelemetryLoading(true);
@@ -442,6 +498,58 @@ export function AdminPanelModal({
     }
   }
 
+  async function handleTicketAction(
+    ticketId: string,
+    payload: {
+      action: 'resolve' | 'reopen' | 'reply_and_adjust';
+      replyText?: string;
+      creditDelta?: number;
+      creditReason?: string;
+    }
+  ) {
+    setBusyTicketId(ticketId);
+    try {
+      const res = await api.adminActionSupportTicket(ticketId, payload);
+      if (Array.isArray(res?.supportTickets)) {
+        setSupportTickets(res.supportTickets);
+      }
+      if (Array.isArray(res?.threads)) {
+        setSupportThreads(res.threads);
+      }
+      if (payload.action === 'reply_and_adjust') {
+        setActiveActionTicketId(null);
+        setTicketReplyDraft('');
+        setTicketCreditDeltaDraft('');
+        setTicketCreditReasonDraft('');
+      }
+      if (payload.creditDelta && payload.creditDelta !== 0) {
+        void loadOverview();
+        void loadLedger();
+      }
+      pushToast({
+        kind: 'success',
+        title:
+          payload.action === 'resolve'
+            ? 'Ticket Marked Resolved'
+            : payload.action === 'reopen'
+            ? 'Ticket Reopened'
+            : 'Ticket Reply Applied',
+        detail:
+          payload.creditDelta && payload.creditDelta !== 0
+            ? `Updated ticket and applied ${payload.creditDelta > 0 ? `+${payload.creditDelta}` : payload.creditDelta} Cr adjustment.`
+            : 'Support ticket updated.',
+      });
+    } catch (err) {
+      pushToast({
+        kind: 'error',
+        title: 'Ticket Action Failed',
+        detail: err instanceof Error ? err.message : 'Unable to update support ticket.',
+      });
+    } finally {
+      setBusyTicketId(null);
+    }
+  }
+
   async function handleDeleteThread(threadId: string) {
     if (!confirm('Are you sure you want to permanently delete this support thread?')) return;
     setUpdatingThreadId(threadId);
@@ -526,17 +634,85 @@ export function AdminPanelModal({
     );
   }, [overview?.activities, logSearch]);
 
+  const openTicketsCount = useMemo(() => {
+    return supportTickets.filter((t) => t.status === 'open').length;
+  }, [supportTickets]);
+
+  const filteredSupportTickets = useMemo(() => {
+    const q = supportSearch.trim().toLowerCase();
+    return supportTickets.filter((t) => {
+      if (ticketStatusFilter === 'open' && t.status !== 'open') return false;
+      if (ticketStatusFilter === 'resolved' && t.status !== 'resolved') return false;
+      if (!q) return true;
+      return (
+        String(t.email || '').toLowerCase().includes(q) ||
+        String(t.subject || '').toLowerCase().includes(q) ||
+        String(t.category || '').toLowerCase().includes(q) ||
+        String(t.campaignUrl || '').toLowerCase().includes(q) ||
+        String(t.message || '').toLowerCase().includes(q)
+      );
+    });
+  }, [supportTickets, ticketStatusFilter, supportSearch]);
+
   const filteredLedger = useMemo(() => {
-    const list = overview?.creditLedger || [];
+    const baseList =
+      ledgerItems.length > 0 ? ledgerItems : overview?.creditLedger || [];
     const q = logSearch.trim().toLowerCase();
-    if (!q) return list;
-    return list.filter(
-      (l) =>
+    return baseList.filter((l) => {
+      const typeStr = String(l.type || '');
+      const reasonUpper = String(l.reason || '').toUpperCase();
+      if (ledgerTypeFilter !== 'all') {
+        if (
+          ledgerTypeFilter === 'refund' &&
+          typeStr !== 'CREDIT_REFUND' &&
+          !reasonUpper.includes('CREDIT_REFUND')
+        ) {
+          return false;
+        }
+        if (
+          ledgerTypeFilter === 'whop' &&
+          typeStr !== 'WHOP_PRO_ACTIVATED' &&
+          !reasonUpper.includes('WHOP')
+        ) {
+          return false;
+        }
+        if (
+          ledgerTypeFilter === 'referral' &&
+          typeStr !== 'REFERRAL_BONUS' &&
+          !reasonUpper.includes('REFERRAL') &&
+          !reasonUpper.includes('PARTNER')
+        ) {
+          return false;
+        }
+        if (
+          ledgerTypeFilter === 'spend' &&
+          typeStr !== 'CREDIT_DEDUCTION' &&
+          !(l.delta < 0 && typeStr !== 'ADMIN_ADJUSTMENT')
+        ) {
+          return false;
+        }
+        if (
+          ledgerTypeFilter === 'admin' &&
+          (typeStr === 'CREDIT_REFUND' ||
+            typeStr === 'WHOP_PRO_ACTIVATED' ||
+            typeStr === 'REFERRAL_BONUS' ||
+            typeStr === 'CREDIT_DEDUCTION' ||
+            reasonUpper.includes('CREDIT_REFUND') ||
+            reasonUpper.includes('WHOP') ||
+            reasonUpper.includes('REFERRAL'))
+        ) {
+          return false;
+        }
+      }
+      if (!q) return true;
+      return (
         l.reason.toLowerCase().includes(q) ||
+        typeStr.toLowerCase().includes(q) ||
         (l.userEmail || '').toLowerCase().includes(q) ||
         (l.userName || '').toLowerCase().includes(q)
-    );
-  }, [overview?.creditLedger, logSearch]);
+      );
+    });
+  }, [ledgerItems, overview?.creditLedger, logSearch, ledgerTypeFilter]);
 
   if (!open) return null;
 
@@ -1485,9 +1661,9 @@ export function AdminPanelModal({
                     className={`w-4 h-4 shrink-0 ${active ? 'text-indigo-400' : 'text-zinc-500'}`}
                   />
                   <span>{item.label}</span>
-                  {item.id === 'support' && unreadThreadsCount > 0 && (
+                  {item.id === 'support' && (unreadThreadsCount > 0 || openTicketsCount > 0) && (
                     <span className="ml-auto px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 text-[10px] font-mono-num font-semibold">
-                      {unreadThreadsCount}
+                      {unreadThreadsCount + openTicketsCount}
                     </span>
                   )}
                 </button>
@@ -3011,10 +3187,26 @@ export function AdminPanelModal({
                       <div className="pt-4 border-t border-zinc-800/80 space-y-4">
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                           <div>
-                            <h4 className="text-sm font-semibold tracking-tight text-zinc-100 flex items-center gap-2">
-                              <CreditCard className="w-4 h-4 text-indigo-400" strokeWidth={1.75} />
-                              <span>Whop Checkout URLs &amp; Webhook Secret</span>
-                            </h4>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h4 className="text-sm font-semibold tracking-tight text-zinc-100 flex items-center gap-2">
+                                <CreditCard className="w-4 h-4 text-indigo-400" strokeWidth={1.75} />
+                                <span>Whop Checkout URLs &amp; Webhook Secret</span>
+                              </h4>
+                              <span
+                                className={`px-2 py-0.5 rounded text-[10px] font-medium border ${
+                                  overview.systemStatus.whopConnected ||
+                                  overview.systemStatus.hasWhopWebhookSecret
+                                    ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-400'
+                                    : 'bg-amber-500/10 border-amber-500/25 text-amber-300'
+                                }`}
+                              >
+                                Whop Billing &amp; Webhook:{' '}
+                                {overview.systemStatus.whopConnected ||
+                                overview.systemStatus.hasWhopWebhookSecret
+                                  ? 'Connected'
+                                  : 'Missing'}
+                              </span>
+                            </div>
                             <p className="text-xs text-zinc-400 mt-0.5">
                               Configure hosted Whop checkout links and verify incoming membership lifecycle webhooks (<span className="font-code">POST /api/webhooks/whop</span>).
                             </p>
@@ -3878,25 +4070,60 @@ export function AdminPanelModal({
                     {/* Header bar */}
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
                           <h2 className="text-base font-semibold text-zinc-100 tracking-tight">
-                            Live Support Inbox
+                            Live Support Queue
                           </h2>
+                          {openTicketsCount > 0 && (
+                            <span className="px-2 py-0.5 rounded-full bg-amber-500/10 border border-amber-500/25 text-amber-300 text-xs font-mono-num font-medium">
+                              {openTicketsCount} open tickets
+                            </span>
+                          )}
                           {unreadThreadsCount > 0 && (
                             <span className="px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs font-mono-num font-medium">
-                              {unreadThreadsCount} unread
+                              {unreadThreadsCount} unread chats
                             </span>
                           )}
                         </div>
                         <p className="text-xs text-zinc-400 mt-0.5">
-                          Real-time two-way creator communication and support ticket resolution.
+                          Resolve incoming creator support tickets, issue credit adjustments, and reply in live chat.
                         </p>
                       </div>
 
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <div className="inline-flex p-0.5 rounded-lg bg-[#111113] border border-zinc-800">
+                          <button
+                            type="button"
+                            onClick={() => setSupportSubTab('tickets')}
+                            className={`px-3 py-1 rounded-md text-xs font-medium cursor-pointer transition-colors inline-flex items-center gap-1.5 ${
+                              supportSubTab === 'tickets'
+                                ? 'bg-zinc-800 text-zinc-100 shadow-sm'
+                                : 'text-zinc-400 hover:text-zinc-200'
+                            }`}
+                          >
+                            <Ticket className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.75} />
+                            <span>Support Tickets ({supportTickets.length})</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSupportSubTab('chat')}
+                            className={`px-3 py-1 rounded-md text-xs font-medium cursor-pointer transition-colors inline-flex items-center gap-1.5 ${
+                              supportSubTab === 'chat'
+                                ? 'bg-zinc-800 text-zinc-100 shadow-sm'
+                                : 'text-zinc-400 hover:text-zinc-200'
+                            }`}
+                          >
+                            <MessageSquare className="w-3.5 h-3.5 text-indigo-400" strokeWidth={1.75} />
+                            <span>Live Chat ({supportThreads.length})</span>
+                          </button>
+                        </div>
+
                         <button
                           type="button"
-                          onClick={() => void fetchSupportThreads()}
+                          onClick={() => {
+                            void fetchSupportThreads();
+                            void loadOverview();
+                          }}
                           className="h-8 px-3 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs text-zinc-300 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
                         >
                           <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -3905,7 +4132,257 @@ export function AdminPanelModal({
                       </div>
                     </div>
 
-                    {/* Split View Container */}
+                    {supportSubTab === 'tickets' ? (
+                      <div className="space-y-3">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                          <div className="inline-flex p-0.5 rounded-lg bg-[#111113] border border-zinc-800 self-start">
+                            {(['all', 'open', 'resolved'] as const).map((status) => (
+                              <button
+                                key={status}
+                                type="button"
+                                onClick={() => setTicketStatusFilter(status)}
+                                className={`px-3 py-1 rounded-md text-xs font-medium capitalize cursor-pointer transition-colors ${
+                                  ticketStatusFilter === status
+                                    ? 'bg-zinc-800 text-zinc-100'
+                                    : 'text-zinc-400 hover:text-zinc-200'
+                                }`}
+                              >
+                                {status} (
+                                {status === 'all'
+                                  ? supportTickets.length
+                                  : supportTickets.filter((t) => t.status === status).length}
+                                )
+                              </button>
+                            ))}
+                          </div>
+
+                          <div className="relative flex-1 max-w-sm">
+                            <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" strokeWidth={1.75} />
+                            <input
+                              type="text"
+                              value={supportSearch}
+                              onChange={(e) => setSupportSearch(e.target.value)}
+                              placeholder="Search ticket subject, email, or URL..."
+                              className="w-full h-8 pl-8.5 pr-3 rounded-lg bg-[#111113] border border-zinc-800 focus:border-zinc-600 focus:outline-none text-xs text-zinc-100 placeholder:text-zinc-500"
+                            />
+                          </div>
+                        </div>
+
+                        {filteredSupportTickets.length === 0 ? (
+                          <div className="rounded-xl studio-card p-10 text-center space-y-2">
+                            <Ticket className="w-7 h-7 text-zinc-600 mx-auto" strokeWidth={1.5} />
+                            <div className="text-xs font-medium text-zinc-300">
+                              No support tickets in this view
+                            </div>
+                            <p className="text-[11px] text-zinc-500">
+                              Tickets submitted from the workspace Support panel appear here immediately.
+                            </p>
+                          </div>
+                        ) : (
+                          <div className="space-y-3">
+                            {filteredSupportTickets.map((ticket) => {
+                              const isExpanded = activeActionTicketId === ticket.id;
+                              const isBusy = busyTicketId === ticket.id;
+                              return (
+                                <div
+                                  key={ticket.id}
+                                  className="rounded-xl studio-card p-4 space-y-3"
+                                >
+                                  <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-3">
+                                    <div className="space-y-1 min-w-0">
+                                      <div className="flex items-center gap-2 flex-wrap">
+                                        <span className="text-xs font-semibold text-zinc-100">
+                                          {ticket.subject || ticket.category}
+                                        </span>
+                                        <span className="px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-[10px] font-mono uppercase text-zinc-400">
+                                          {ticket.category}
+                                        </span>
+                                        <span
+                                          className={`px-2 py-0.5 rounded text-[10px] font-medium border ${
+                                            ticket.status === 'resolved'
+                                              ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-400'
+                                              : 'bg-amber-500/10 border-amber-500/25 text-amber-300'
+                                          }`}
+                                        >
+                                          {ticket.status === 'resolved' ? 'Resolved' : 'Open'}
+                                        </span>
+                                        {typeof ticket.creditAdjustmentDelta === 'number' &&
+                                          ticket.creditAdjustmentDelta !== 0 && (
+                                            <span className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-mono-num font-semibold text-emerald-300">
+                                              Credit Adj:{' '}
+                                              {ticket.creditAdjustmentDelta > 0
+                                                ? `+${ticket.creditAdjustmentDelta}`
+                                                : ticket.creditAdjustmentDelta}{' '}
+                                              Cr
+                                            </span>
+                                          )}
+                                      </div>
+
+                                      <div className="text-[11px] text-zinc-400 font-code">
+                                        {ticket.email} · {formatDateTime(ticket.updatedAt || ticket.createdAt)}
+                                      </div>
+
+                                      {ticket.campaignUrl && (
+                                        <div className="text-[11px] font-code text-indigo-300 truncate">
+                                          Campaign URL: {ticket.campaignUrl}
+                                        </div>
+                                      )}
+                                    </div>
+
+                                    <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                                      <button
+                                        type="button"
+                                        disabled={isBusy}
+                                        onClick={() =>
+                                          void handleTicketAction(ticket.id, {
+                                            action: ticket.status === 'open' ? 'resolve' : 'reopen',
+                                          })
+                                        }
+                                        className={`h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50 ${
+                                          ticket.status === 'open'
+                                            ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30'
+                                            : 'bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-800'
+                                        }`}
+                                      >
+                                        {ticket.status === 'open' ? (
+                                          <>
+                                            <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                                            <span>Mark Resolved</span>
+                                          </>
+                                        ) : (
+                                          <>
+                                            <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />
+                                            <span>Reopen Ticket</span>
+                                          </>
+                                        )}
+                                      </button>
+
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          if (isExpanded) {
+                                            setActiveActionTicketId(null);
+                                          } else {
+                                            setActiveActionTicketId(ticket.id);
+                                            setTicketReplyDraft(ticket.adminReply || '');
+                                            setTicketCreditDeltaDraft('');
+                                            setTicketCreditReasonDraft('');
+                                          }
+                                        }}
+                                        className="h-8 px-3 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                                      >
+                                        <Coins className="w-3.5 h-3.5 text-indigo-400" strokeWidth={1.75} />
+                                        <span>Reply / Grant Credit Adjustment</span>
+                                      </button>
+                                    </div>
+                                  </div>
+
+                                  <div className="rounded-lg bg-[#09090B] border border-zinc-800/80 p-3 text-xs text-zinc-200 whitespace-pre-wrap">
+                                    {ticket.message}
+                                  </div>
+
+                                  {ticket.adminReply && (
+                                    <div className="rounded-lg bg-indigo-500/5 border border-indigo-500/20 p-3 space-y-1 text-xs">
+                                      <div className="text-[10px] font-semibold uppercase tracking-wider text-indigo-300">
+                                        Latest Admin Response
+                                      </div>
+                                      <p className="text-zinc-200 whitespace-pre-wrap">
+                                        {ticket.adminReply}
+                                      </p>
+                                    </div>
+                                  )}
+
+                                  {isExpanded && (
+                                    <div className="rounded-lg bg-[#09090B] border border-zinc-700 p-3.5 space-y-3">
+                                      <div className="space-y-1">
+                                        <label className="block text-[11px] font-medium text-zinc-300">
+                                          Admin Reply Message
+                                        </label>
+                                        <textarea
+                                          rows={2}
+                                          value={ticketReplyDraft}
+                                          onChange={(e) => setTicketReplyDraft(e.target.value)}
+                                          placeholder="Write your reply to the creator..."
+                                          className="w-full p-2.5 rounded-lg bg-[#111113] border border-zinc-800 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-zinc-600 resize-none"
+                                        />
+                                      </div>
+
+                                      {isFullAdmin && (
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                          <div className="space-y-1">
+                                            <label className="block text-[11px] font-medium text-zinc-300">
+                                              Credit Adjustment (+/- Credits, optional)
+                                            </label>
+                                            <input
+                                              type="number"
+                                              value={ticketCreditDeltaDraft}
+                                              onChange={(e) => setTicketCreditDeltaDraft(e.target.value)}
+                                              placeholder="e.g. 25"
+                                              className="w-full h-8 px-2.5 rounded-lg bg-[#111113] border border-zinc-800 text-xs font-mono-num text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-zinc-600"
+                                            />
+                                          </div>
+                                          <div className="space-y-1">
+                                            <label className="block text-[11px] font-medium text-zinc-300">
+                                              Ledger Reason (optional)
+                                            </label>
+                                            <input
+                                              type="text"
+                                              value={ticketCreditReasonDraft}
+                                              onChange={(e) => setTicketCreditReasonDraft(e.target.value)}
+                                              placeholder="Support goodwill refund"
+                                              className="w-full h-8 px-2.5 rounded-lg bg-[#111113] border border-zinc-800 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-zinc-600"
+                                            />
+                                          </div>
+                                        </div>
+                                      )}
+
+                                      <div className="flex items-center justify-end gap-2">
+                                        <button
+                                          type="button"
+                                          onClick={() => setActiveActionTicketId(null)}
+                                          className="h-8 px-3 rounded-lg bg-zinc-900 border border-zinc-800 text-xs text-zinc-400 hover:text-zinc-200 cursor-pointer"
+                                        >
+                                          Cancel
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={
+                                            isBusy ||
+                                            (!ticketReplyDraft.trim() &&
+                                              (!ticketCreditDeltaDraft.trim() ||
+                                                Number(ticketCreditDeltaDraft) === 0))
+                                          }
+                                          onClick={() => {
+                                            const delta = ticketCreditDeltaDraft.trim()
+                                              ? Math.round(Number(ticketCreditDeltaDraft))
+                                              : 0;
+                                            void handleTicketAction(ticket.id, {
+                                              action: 'reply_and_adjust',
+                                              replyText: ticketReplyDraft.trim() || undefined,
+                                              creditDelta: Number.isFinite(delta) ? delta : 0,
+                                              creditReason: ticketCreditReasonDraft.trim() || undefined,
+                                            });
+                                          }}
+                                          className="h-8 px-3.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
+                                        >
+                                          {isBusy ? (
+                                            <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={2} />
+                                          ) : (
+                                            <Send className="w-3.5 h-3.5" strokeWidth={2} />
+                                          )}
+                                          <span>Send &amp; Apply</span>
+                                        </button>
+                                      </div>
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                    /* Split View Container */
                     <div className="grid grid-cols-1 lg:grid-cols-12 rounded-xl border border-zinc-800 bg-[#111113] overflow-hidden h-[640px]">
                       {/* Left: Thread List (4 cols) */}
                       <div className="lg:col-span-4 xl:col-span-4 border-b lg:border-b-0 lg:border-r border-zinc-800 flex flex-col bg-[#111113] min-h-0">
@@ -4178,6 +4655,7 @@ export function AdminPanelModal({
                         )}
                       </div>
                     </div>
+                    )}
                   </div>
                 )}
 
@@ -4870,6 +5348,17 @@ export function AdminPanelModal({
                       <div className="inline-flex p-1 rounded-lg bg-[#111113] border border-zinc-800 self-start">
                         <button
                           type="button"
+                          onClick={() => setLogView('ledger')}
+                          className={`px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer transition-colors ${
+                            logView === 'ledger'
+                              ? 'bg-zinc-800 text-zinc-100 shadow-sm'
+                              : 'text-zinc-400 hover:text-zinc-100'
+                          }`}
+                        >
+                          Credit Ledger ({ledgerCounts?.all ?? (overview.creditLedger || []).length})
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => setLogView('activities')}
                           className={`px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer transition-colors ${
                             logView === 'activities'
@@ -4879,31 +5368,73 @@ export function AdminPanelModal({
                         >
                           System Audit Logs ({(overview.activities || []).length})
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => setLogView('ledger')}
-                          className={`px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer transition-colors ${
-                            logView === 'ledger'
-                              ? 'bg-zinc-800 text-zinc-100 shadow-sm'
-                              : 'text-zinc-400 hover:text-zinc-100'
-                          }`}
-                        >
-                          Credit Ledger ({(overview.creditLedger || []).length})
-                        </button>
                       </div>
 
-                      <div className="relative flex-1 max-w-sm">
-                        <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" strokeWidth={1.75} />
-                        <input
-                          type="text"
-                          value={logSearch}
-                          onChange={(e) => setLogSearch(e.target.value)}
-                          placeholder="Filter logs by email, event, or reason..."
-                          aria-label="Filter audit logs"
-                          className="w-full h-9 pl-8.5 pr-3 rounded-lg bg-[#111113] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs text-zinc-100 placeholder:text-zinc-600"
-                        />
+                      <div className="flex items-center gap-2 flex-1 sm:justify-end">
+                        <div className="relative flex-1 max-w-sm">
+                          <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" strokeWidth={1.75} />
+                          <input
+                            type="text"
+                            value={logSearch}
+                            onChange={(e) => setLogSearch(e.target.value)}
+                            placeholder="Filter logs by email, type, or reason..."
+                            aria-label="Filter audit logs"
+                            className="w-full h-9 pl-8.5 pr-3 rounded-lg bg-[#111113] border border-zinc-800 focus:border-zinc-500 focus:outline-none text-xs text-zinc-100 placeholder:text-zinc-600"
+                          />
+                        </div>
+                        {logView === 'ledger' && (
+                          <button
+                            type="button"
+                            onClick={() => void loadLedger()}
+                            disabled={ledgerLoading}
+                            className="h-9 px-3 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 shrink-0"
+                          >
+                            <RefreshCw
+                              className={`w-3.5 h-3.5 text-emerald-400 ${ledgerLoading ? 'animate-spin' : ''}`}
+                              strokeWidth={1.75}
+                            />
+                            <span>Sync</span>
+                          </button>
+                        )}
                       </div>
                     </div>
+
+                    {logView === 'ledger' && (
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {(
+                          [
+                            { id: 'all', label: 'All Events' },
+                            { id: 'spend', label: 'Spend' },
+                            { id: 'refund', label: 'Refund' },
+                            { id: 'referral', label: 'Referral Payout' },
+                            { id: 'whop', label: 'Whop Billing' },
+                            { id: 'admin', label: 'Admin / Grant' },
+                          ] as const
+                        ).map((opt) => {
+                          const active = ledgerTypeFilter === opt.id;
+                          const count = ledgerCounts?.[opt.id];
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => setLedgerTypeFilter(opt.id)}
+                              className={`h-7 px-2.5 rounded-md text-[11px] font-medium border cursor-pointer transition-colors inline-flex items-center gap-1.5 ${
+                                active
+                                  ? 'bg-zinc-800 border-zinc-600 text-zinc-100'
+                                  : 'bg-[#111113] border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                              }`}
+                            >
+                              <span>{opt.label}</span>
+                              {typeof count === 'number' && (
+                                <span className="font-mono-num text-[10px] opacity-75">
+                                  ({count})
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
 
                     {logView === 'activities' ? (
                       <div className="rounded-xl studio-card divide-y divide-zinc-800/70 overflow-hidden">
@@ -4944,30 +5475,53 @@ export function AdminPanelModal({
                             <thead>
                               <tr className="border-b border-zinc-800 text-[11px] uppercase tracking-wider text-zinc-500 bg-[#09090B]">
                                 <th className="py-2.5 px-4 font-medium">User</th>
+                                <th className="py-2.5 px-4 font-medium">Type</th>
                                 <th className="py-2.5 px-4 font-medium">Delta</th>
                                 <th className="py-2.5 px-4 font-medium">Reason</th>
                                 <th className="py-2.5 px-4 font-medium">Timestamp</th>
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-zinc-800/70">
-                              {filteredLedger.map((entry) => (
-                                <tr key={entry.id} className="hover:bg-zinc-900/40 transition-colors">
-                                  <td className="py-2.5 px-4 text-zinc-200">
-                                    {entry.userEmail || entry.userId}
-                                  </td>
-                                  <td
-                                    className={`py-2.5 px-4 font-mono-num font-semibold ${
-                                      entry.delta >= 0 ? 'text-emerald-400' : 'text-rose-400'
-                                    }`}
-                                  >
-                                    {entry.delta >= 0 ? `+${entry.delta}` : entry.delta}
-                                  </td>
-                                  <td className="py-2.5 px-4 text-zinc-400">{entry.reason}</td>
-                                  <td className="py-2.5 px-4 font-mono-num text-zinc-500">
-                                    {formatDateTime(entry.createdAt)}
-                                  </td>
-                                </tr>
-                              ))}
+                              {filteredLedger.map((entry) => {
+                                const eventType =
+                                  entry.type ||
+                                  (entry.delta < 0 ? 'CREDIT_DEDUCTION' : 'CREDIT_GRANT');
+                                const badgeClass =
+                                  eventType === 'CREDIT_REFUND'
+                                    ? 'bg-amber-500/10 border-amber-500/25 text-amber-300'
+                                    : eventType === 'WHOP_PRO_ACTIVATED'
+                                    ? 'bg-indigo-500/10 border-indigo-500/25 text-indigo-300'
+                                    : eventType === 'REFERRAL_BONUS'
+                                    ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300'
+                                    : eventType === 'CREDIT_DEDUCTION'
+                                    ? 'bg-rose-500/10 border-rose-500/25 text-rose-300'
+                                    : 'bg-zinc-900 border-zinc-700 text-zinc-300';
+                                return (
+                                  <tr key={entry.id} className="hover:bg-zinc-900/40 transition-colors">
+                                    <td className="py-2.5 px-4 text-zinc-200 font-code">
+                                      {entry.userEmail || entry.userId}
+                                    </td>
+                                    <td className="py-2.5 px-4">
+                                      <span
+                                        className={`inline-flex px-2 py-0.5 rounded border text-[10px] font-mono ${badgeClass}`}
+                                      >
+                                        {eventType}
+                                      </span>
+                                    </td>
+                                    <td
+                                      className={`py-2.5 px-4 font-mono-num font-semibold ${
+                                        entry.delta >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                                      }`}
+                                    >
+                                      {entry.delta >= 0 ? `+${entry.delta}` : entry.delta}
+                                    </td>
+                                    <td className="py-2.5 px-4 text-zinc-400">{entry.reason}</td>
+                                    <td className="py-2.5 px-4 font-mono-num text-zinc-500">
+                                      {formatDateTime(entry.createdAt)}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
                             </tbody>
                           </table>
                         </div>

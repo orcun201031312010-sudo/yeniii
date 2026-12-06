@@ -80,10 +80,20 @@ export interface RemixBlueprint {
   targetLanguage: string;
 }
 
+export type CreditLedgerEntryType =
+  | 'CREDIT_DEDUCTION'
+  | 'CREDIT_REFUND'
+  | 'CREDIT_GRANT'
+  | 'ADMIN_ADJUSTMENT'
+  | 'WHOP_PRO_ACTIVATED'
+  | 'REFERRAL_BONUS'
+  | 'PAYOUT_RECEIPT_VERIFIED';
+
 export interface CreditLedgerEntry {
   id: string;
   userId: string;
   delta: number;
+  type?: CreditLedgerEntryType;
   reason: string;
   campaignId?: string;
   createdAt: string;
@@ -92,6 +102,7 @@ export interface CreditLedgerEntry {
 export interface CreditWalletLedgerEntry {
   id: string;
   delta: number;
+  type?: CreditLedgerEntryType;
   reason: string;
   timestamp: string;
   campaignId?: string;
@@ -181,6 +192,7 @@ export type PublishedClipStatus =
   | 'Pending Review'
   | 'Approved'
   | 'Paid'
+  | 'Verified Paid'
   | 'Drafting'
   | 'Posted'
   | 'Submitted';
@@ -199,6 +211,13 @@ export interface PublishedClip {
   maxPayoutPerClip: number;
   estimatedEarnings: number;
   status?: PublishedClipStatus;
+  payoutVerified?: boolean;
+  verifiedPaidAmount?: number;
+  receiptHash?: string;
+  receiptVerifiedAt?: string;
+  receiptAuditSummary?: string;
+  receiptStatus?: 'Paid' | 'Completed' | 'Pending Admin Review';
+  receiptMerchant?: string;
   notes?: string;
   lastSyncedAt: string;
   createdAt: string;
@@ -284,6 +303,28 @@ export interface BillingReceipt {
 
 export type PlanTier = 'free' | 'pro' | 'agency';
 
+export interface ReferredUserEntry {
+  email: string;
+  createdAt: string;
+  planTier?: string;
+  status?: 'pending_verification' | 'verified' | 'blocked_ip_limit';
+  bonusCredits?: number;
+  verifiedAt?: string;
+  verifiedByAction?: 'campaign_analyze' | 'clip_log';
+  signupIp?: string;
+}
+
+export interface PendingReferralState {
+  referrerId: string;
+  referrerEmail: string;
+  bonusAmount: number;
+  signupIp?: string;
+  status: 'pending_verification' | 'verified' | 'blocked_ip_limit';
+  createdAt: string;
+  verifiedAt?: string;
+  verifiedByAction?: 'campaign_analyze' | 'clip_log';
+}
+
 export interface User {
   id: string;
   email: string;
@@ -292,9 +333,15 @@ export interface User {
   passwordHash: string;
   is_admin: boolean;
   isModerator?: boolean;
+  role?: 'admin' | 'moderator' | 'creator';
   planTier?: PlanTier;
   whopMembershipId?: string;
+  whopUserId?: string;
+  whopUsername?: string;
+  whopVerified?: boolean;
+  whopLinkedAt?: string;
   agencyTeamEmails?: string[];
+  accountVault?: string[];
   watchedCampaignSlugs?: string[];
   suspended?: boolean;
   campaignsAnalyzedCount?: number;
@@ -315,7 +362,9 @@ export interface User {
   referralCode?: string;
   referredBy?: string;
   referredCount?: number;
-  referredUsers?: { email: string; createdAt: string; planTier?: string }[];
+  referredUsers?: ReferredUserEntry[];
+  pendingReferral?: PendingReferralState;
+  signupIp?: string;
   referralProClaimedAt?: string;
   referralProExpiresAt?: string;
   referralAgencyClaimedAt?: string;
@@ -375,6 +424,7 @@ export type PublicUser = Omit<
   User,
   'passwordHash' | 'personalCrCookiesEncrypted' | 'crayoApiKeyEncrypted'
 > & {
+  role?: 'admin' | 'moderator' | 'creator';
   ownPlanTier?: PlanTier;
   effectivePlanTier?: PlanTier;
   agencyOwnerEmail?: string;
@@ -764,7 +814,13 @@ export interface YouTubeTimestampsResult {
 export interface UserNotification {
   id: string;
   userId: string;
-  type: 'low_budget' | 'hot_campaign' | 'referral_reward' | 'plan_upgrade' | 'team_seat';
+  type:
+    | 'low_budget'
+    | 'hot_campaign'
+    | 'referral_reward'
+    | 'plan_upgrade'
+    | 'team_seat'
+    | 'cookie_health_alert';
   title: string;
   message: string;
   campaignId?: string;
@@ -957,15 +1013,29 @@ export interface HighIntentFreeUser {
   proTrialExpiresAt?: string;
 }
 
+export interface SupportTicketReply {
+  id: string;
+  sender: 'user' | 'admin';
+  text: string;
+  createdAt: string;
+  creditDelta?: number;
+}
+
 export interface SupportTicket {
   id: string;
   userId?: string;
   email: string;
+  subject?: string;
   category: 'Billing & Whop' | 'Campaign URL Issue' | 'Account Access' | 'Feature Request';
+  campaignUrl?: string;
   message: string;
   status: 'open' | 'resolved';
   adminNote?: string;
+  adminReply?: string;
+  creditAdjustmentDelta?: number;
+  replies?: SupportTicketReply[];
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface SupportChatMessage {
@@ -1016,6 +1086,8 @@ export interface AdminOverview {
     researchCooldownSeconds: number;
     telemetry: SystemTelemetry;
     storageMode?: 'supabase' | 'local_json';
+    supabaseKeyMode?: 'service_role' | 'anon' | null;
+    whopConnected?: boolean;
     hasEnvContentRewardsCookie?: boolean;
     uptimeSeconds?: number;
     topVideoCacheBuckets?: number;
@@ -1053,13 +1125,18 @@ export interface LeaderboardEntry {
   maskedName?: string;
   isCurrentUser?: boolean;
   isMasked?: boolean;
+  whopVerified?: boolean;
   planTier: PlanTier;
   primaryPlatform: LeaderboardPlatform;
   niche: LeaderboardNiche;
   weeklyViews: number;
   weeklyEarnings: number;
+  weeklyVerifiedPaidEarnings?: number;
+  weeklyPipelineEarnings?: number;
   totalViews: number;
   estimatedEarnings: number;
+  verifiedPaidEarnings?: number;
+  pipelineEarnings?: number;
   clipsCount: number;
   referredCount: number;
   referralRewardsUsd: number;

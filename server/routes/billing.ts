@@ -691,7 +691,9 @@ whopWebhookRouter.post('/whop', async (req: Request, res) => {
   const isActivationEvent =
     eventName === 'membership.went_valid' || eventName === 'payment.succeeded';
   const isDeactivationEvent =
-    eventName === 'membership.went_invalid' || eventName === 'membership.deactivated';
+    eventName === 'membership.went_invalid' ||
+    eventName === 'membership.deactivated' ||
+    eventName === 'payment.failed';
 
   if (!isActivationEvent && !isDeactivationEvent) {
     await mutateDb((db) => {
@@ -740,7 +742,11 @@ whopWebhookRouter.post('/whop', async (req: Request, res) => {
       grantCreditsToWallet(db, {
         targetUserId: matchedUser.id,
         delta: bonusCredits,
-        reason: `Whop ${tier === 'agency' ? 'Agency' : 'Pro'} Activation Bonus`,
+        ledgerType: 'WHOP_PRO_ACTIVATED',
+        reason:
+          tier === 'agency'
+            ? 'WHOP_PRO_ACTIVATED: Whop Agency 5-Seat Monthly Studio Credits'
+            : 'WHOP_PRO_ACTIVATED: Whop Pro Monthly Studio Credits',
         newMonthlyAllocation: getMonthlyAllocationForTier(tier),
         resolveTeamPool: false,
       });
@@ -755,8 +761,8 @@ whopWebhookRouter.post('/whop', async (req: Request, res) => {
         currency: 'USD',
         plan:
           tier === 'agency'
-            ? 'Clipfy Agency (5 Team Seats · Whop)'
-            : `Clipfy Pro (${cycle === 'yearly' ? 'Yearly' : 'Monthly'} · Whop)`,
+            ? 'Clipfy Agency (5 Team Seats - Whop)'
+            : `Clipfy Pro (${cycle === 'yearly' ? 'Yearly' : 'Monthly'} - Whop)`,
         billingCycle: cycle,
         status: 'paid',
         provider: 'whop',
@@ -768,7 +774,10 @@ whopWebhookRouter.post('/whop', async (req: Request, res) => {
       appendActivity(db, {
         userId: matchedUser.id,
         type: 'admin_adjustment',
-        title: `Whop ${tier === 'agency' ? 'Agency' : 'Pro'} Activated`,
+        title:
+          tier === 'agency'
+            ? 'WHOP_PRO_ACTIVATED (Agency 5-Seat Plan)'
+            : 'WHOP_PRO_ACTIVATED (Clipfy Pro)',
         detail: `Webhook ${eventName} verified (${whopMembershipId || 'payment'}).`,
         creditsDelta: bonusCredits,
       });
@@ -782,8 +791,8 @@ whopWebhookRouter.post('/whop', async (req: Request, res) => {
             : 'Whop Pro Plan Activated',
         message:
           tier === 'agency'
-            ? 'Your Whop Agency ($29/mo) subscription is live — invite up to 4 team members in Account Settings.'
-            : 'Your Whop Clipfy Pro subscription is live — all Pro tools are unlocked.',
+            ? 'Your Whop Agency ($29/mo) subscription is live. Invite up to 4 team members in Account Settings.'
+            : 'Your Whop Clipfy Pro subscription is live and monthly Studio Credits were added.',
       });
 
       appendWhopWebhookLog(db, {
@@ -791,13 +800,14 @@ whopWebhookRouter.post('/whop', async (req: Request, res) => {
         email: matchedUser.email,
         status: 'processed',
         planTier: tier,
-        detail: `Upgraded to ${tier} (${whopMembershipId || 'no membership id'}).`,
+        detail: `WHOP_PRO_ACTIVATED: Upgraded to ${tier} (${whopMembershipId || 'no membership id'}).`,
       });
 
       return { matched: true as const, action: 'upgraded', tier };
     }
 
-    // Deactivation event
+    // Deactivation event (membership.went_invalid / membership.deactivated / payment.failed):
+    // Gracefully downgrade back to Free while preserving saved campaigns & tracked clips.
     const previousSeats = Array.isArray(matchedUser.agencyTeamEmails)
       ? [...matchedUser.agencyTeamEmails]
       : [];
@@ -826,14 +836,14 @@ whopWebhookRouter.post('/whop', async (req: Request, res) => {
       type: 'plan_upgrade',
       title: 'Whop Subscription Ended',
       message:
-        'Your Whop membership became inactive and your workspace plan reverted to Free.',
+        'Your Whop membership became inactive and your workspace plan reverted to Free. All saved campaigns and tracked clips remain safe.',
     });
 
     appendActivity(db, {
       userId: matchedUser.id,
       type: 'admin_adjustment',
-      title: 'Whop Subscription Deactivated',
-      detail: `Webhook ${eventName} downgraded account to Free${previousSeats.length ? ` and revoked ${previousSeats.length} Agency seat(s)` : ''}.`,
+      title: 'Whop Subscription Downgraded to Free',
+      detail: `Webhook ${eventName} downgraded account to Free${previousSeats.length ? ` and revoked ${previousSeats.length} Agency seat(s)` : ''}. Saved campaigns and clips preserved.`,
       creditsDelta: 0,
     });
 
@@ -842,7 +852,7 @@ whopWebhookRouter.post('/whop', async (req: Request, res) => {
       email: matchedUser.email,
       status: 'processed',
       planTier: matchedUser.planTier,
-      detail: `Downgraded to Free${previousSeats.length ? ` · revoked ${previousSeats.length} seats` : ''}.`,
+      detail: `Downgraded to Free (${eventName})${previousSeats.length ? ` - revoked ${previousSeats.length} seats` : ''}.`,
     });
 
     return { matched: true as const, action: 'downgraded', tier: matchedUser.planTier };
