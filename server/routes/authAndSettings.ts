@@ -58,6 +58,7 @@ import {
   requireAuth,
 } from '../middleware/auth';
 import { authRateLimiter } from '../middleware/rateLimit';
+import { withUserCreditLock } from '../security/userMutex';
 import { stripServerEmojis } from '../security/sliceGuard';
 import {
   SsrfValidationError,
@@ -858,12 +859,13 @@ userRouter.get('/ledger', (req: AuthedRequest, res) => {
   });
 });
 
-userRouter.put('/profile', async (req: AuthedRequest, res) => {
-  const { name, handle, showOnLeaderboard, leaderboardPrivacy } = req.body as {
+async function handleUpdateProfile(req: AuthedRequest, res: import('express').Response) {
+  const { name, handle, showOnLeaderboard, leaderboardPrivacy, accountVault } = req.body as {
     name?: string;
     handle?: string;
     showOnLeaderboard?: boolean;
     leaderboardPrivacy?: 'public' | 'masked';
+    accountVault?: string[];
   };
   try {
     const updated = await mutateDb((db) => {
@@ -875,6 +877,15 @@ userRouter.put('/profile', async (req: AuthedRequest, res) => {
       if (typeof handle === 'string') {
         const cleanHandle = handle.trim().replace(/^@+/, '').slice(0, 32);
         u.handle = cleanHandle ? `@${cleanHandle}` : undefined;
+      }
+      if (Array.isArray(accountVault)) {
+        u.accountVault = Array.from(
+          new Set(
+            accountVault
+              .filter((h): h is string => typeof h === 'string' && h.trim().length > 0)
+              .map((h) => `@${h.trim().replace(/^@+/, '').slice(0, 64)}`)
+          )
+        ).slice(0, 25);
       }
       if (leaderboardPrivacy === 'masked' || leaderboardPrivacy === 'public') {
         u.leaderboardPrivacy = leaderboardPrivacy;
@@ -889,6 +900,14 @@ userRouter.put('/profile', async (req: AuthedRequest, res) => {
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to update profile.' });
   }
+}
+
+userRouter.put('/profile', (req: AuthedRequest, res) => {
+  void handleUpdateProfile(req, res);
+});
+
+userRouter.patch('/profile', (req: AuthedRequest, res) => {
+  void handleUpdateProfile(req, res);
 });
 
 userRouter.get('/export', (req: AuthedRequest, res) => {
@@ -1116,7 +1135,8 @@ userRouter.delete('/agency-seats', async (req: AuthedRequest, res) => {
   }
 });
 
-userRouter.post('/referrals/claim-pro', async (req: AuthedRequest, res) => {
+async function handleClaimReferralPro(req: AuthedRequest, res: import('express').Response) {
+  await withUserCreditLock(req.user!.id, async () => {
   try {
     const result = await mutateDb((db) => {
       const u = db.users.find((item) => item.id === req.user!.id);
@@ -1183,9 +1203,11 @@ userRouter.post('/referrals/claim-pro', async (req: AuthedRequest, res) => {
       error: err instanceof Error ? err.message : 'Unable to claim Pro referral reward.',
     });
   }
-});
+  });
+}
 
-userRouter.post('/referrals/claim-agency', async (req: AuthedRequest, res) => {
+async function handleClaimReferralAgency(req: AuthedRequest, res: import('express').Response) {
+  await withUserCreditLock(req.user!.id, async () => {
   try {
     const result = await mutateDb((db) => {
       const u = db.users.find((item) => item.id === req.user!.id);
@@ -1244,6 +1266,18 @@ userRouter.post('/referrals/claim-agency', async (req: AuthedRequest, res) => {
       error: err instanceof Error ? err.message : 'Unable to claim Agency referral reward.',
     });
   }
+  });
+}
+
+userRouter.post('/referrals/claim-pro', handleClaimReferralPro);
+userRouter.post('/referrals/claim-agency', handleClaimReferralAgency);
+userRouter.post('/referrals/claim', async (req: AuthedRequest, res) => {
+  const tier = (req.body as { tier?: string } | undefined)?.tier;
+  if (tier === 'agency') {
+    await handleClaimReferralAgency(req, res);
+    return;
+  }
+  await handleClaimReferralPro(req, res);
 });
 
 // --- User Settings ---
@@ -1677,6 +1711,7 @@ settingsRouter.delete('/blueprints/:id', async (req: AuthedRequest, res) => {
 });
 
 settingsRouter.post('/checkout', async (req: AuthedRequest, res) => {
+  await withUserCreditLock(req.user!.id, async () => {
   const { billingCycle, promoCode } = req.body as {
     billingCycle?: string;
     promoCode?: string;
@@ -1712,6 +1747,7 @@ settingsRouter.post('/checkout', async (req: AuthedRequest, res) => {
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : 'Checkout failed.' });
   }
+  });
 });
 
 function inferNicheForUser(u: User): LeaderboardNiche {
@@ -1806,6 +1842,17 @@ export function buildLeaderboardResponsePayload(params: {
         .reduce((acc, c) => acc + Math.max(0, Number(c.estimatedEarnings) || 0), 0)
         .toFixed(2)
     );
+    const verifiedPaidEarnings = Number(
+      userClips
+        .filter(
+          (c) =>
+            c.payoutVerified === true &&
+            c.receiptStatus !== 'Pending Admin Review' &&
+            typeof c.verifiedPaidAmount === 'number'
+        )
+        .reduce((acc, c) => acc + Math.max(0, Number(c.verifiedPaidAmount) || 0), 0)
+        .toFixed(2)
+    );
     const clipsCount = userClips.length;
 
     const weeklyClips = userClips.filter((c) => {
@@ -1819,6 +1866,17 @@ export function buildLeaderboardResponsePayload(params: {
     const weeklyEarnings = Number(
       weeklyClips
         .reduce((acc, c) => acc + Math.max(0, Number(c.estimatedEarnings) || 0), 0)
+        .toFixed(2)
+    );
+    const weeklyVerifiedPaidEarnings = Number(
+      weeklyClips
+        .filter(
+          (c) =>
+            c.payoutVerified === true &&
+            c.receiptStatus !== 'Pending Admin Review' &&
+            typeof c.verifiedPaidAmount === 'number'
+        )
+        .reduce((acc, c) => acc + Math.max(0, Number(c.verifiedPaidAmount) || 0), 0)
         .toFixed(2)
     );
 
@@ -1850,13 +1908,16 @@ export function buildLeaderboardResponsePayload(params: {
       maskedName,
       isCurrentUser,
       isMasked,
+      whopVerified: Boolean(u.whopVerified),
       planTier: resolveEffectivePlanTier(db, u).planTier,
       primaryPlatform: inferPrimaryPlatformForUser(u, userClips),
       niche: inferNicheForUser(u),
       weeklyViews,
       weeklyEarnings,
+      weeklyVerifiedPaidEarnings,
       totalViews,
       estimatedEarnings,
+      verifiedPaidEarnings,
       clipsCount,
       referredCount,
       referralRewardsUsd,

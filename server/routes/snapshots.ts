@@ -5,6 +5,7 @@ import {
   calculateCampaignOpportunityScore,
   computeCampaignRulesCount,
   normalizeCampaignSlug,
+  sanitizeHtmlText,
 } from '../../shared/engine';
 import {
   getDbSnapshot,
@@ -24,6 +25,180 @@ const snapshotCreateLimiter = createRateLimiter({
 });
 
 const TOKEN_PATTERN = /^[a-zA-Z0-9_-]{6,64}$/;
+
+export function sanitizeSnapshotUrl(raw?: string | null): string | undefined {
+  if (!raw || typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function sanitizeRuleItems(
+  items:
+    | Array<{
+        text: string;
+        source?: string;
+        docUrl?: string;
+        appliesWhenKeywords?: string[];
+      }>
+    | undefined
+) {
+  if (!Array.isArray(items)) return [];
+  return items
+    .map((item) => {
+      const cleanText = sanitizeHtmlText(String(item?.text || ''));
+      const cleanSource = sanitizeHtmlText(String(item?.source || 'Brief')) || 'Brief';
+      const cleanDocUrl = sanitizeSnapshotUrl(item?.docUrl);
+      const cleanKeywords = Array.isArray(item?.appliesWhenKeywords)
+        ? item.appliesWhenKeywords
+            .map((k) => sanitizeHtmlText(String(k || '')))
+            .filter(Boolean)
+        : undefined;
+      return {
+        text: cleanText,
+        source: cleanSource,
+        ...(cleanDocUrl ? { docUrl: cleanDocUrl } : {}),
+        ...(cleanKeywords && cleanKeywords.length > 0
+          ? { appliesWhenKeywords: cleanKeywords }
+          : {}),
+      };
+    })
+    .filter((item) => item.text.length > 0);
+}
+
+function sanitizeBioUrlEntries(
+  entries:
+    | Array<{ url: string; source?: string; docUrl?: string } | string>
+    | undefined
+) {
+  if (!Array.isArray(entries)) return [];
+  const clean: Array<{ url: string; source: string; docUrl?: string }> = [];
+  for (const entry of entries) {
+    const rawUrl = typeof entry === 'string' ? entry : entry?.url;
+    const safeUrl = sanitizeSnapshotUrl(rawUrl);
+    if (!safeUrl) continue;
+    const rawSource = typeof entry === 'string' ? 'Brief' : entry?.source;
+    const rawDocUrl = typeof entry === 'string' ? undefined : entry?.docUrl;
+    const safeDocUrl = sanitizeSnapshotUrl(rawDocUrl);
+    clean.push({
+      url: safeUrl,
+      source: sanitizeHtmlText(String(rawSource || 'Brief')) || 'Brief',
+      ...(safeDocUrl ? { docUrl: safeDocUrl } : {}),
+    });
+  }
+  return clean;
+}
+
+function sanitizeStringList(list: string[] | undefined): string[] {
+  if (!Array.isArray(list)) return [];
+  return list.map((s) => sanitizeHtmlText(String(s || ''))).filter(Boolean);
+}
+
+export function sanitizeCampaignSnapshot(
+  snapshot: SharedCampaignSnapshot
+): SharedCampaignSnapshot {
+  const safeCampaignUrl = sanitizeSnapshotUrl(snapshot.url) || '';
+  const safeBrandLogoUrl = sanitizeSnapshotUrl(snapshot.brandLogoUrl);
+
+  const rawRules = snapshot.rules || ({} as SharedCampaignSnapshot['rules']);
+  const sanitizedBioUrls = sanitizeBioUrlEntries(rawRules.requiredBioUrls);
+  const safeBioRuleUrl = sanitizeSnapshotUrl(rawRules.bioRule?.requiredBioUrl);
+  const cleanBioRuleText = rawRules.bioRule?.requiredBioText
+    ? sanitizeHtmlText(rawRules.bioRule.requiredBioText)
+    : undefined;
+
+  const sanitizedRules: SharedCampaignSnapshot['rules'] = {
+    ...rawRules,
+    aiBanReasons: sanitizeStringList(rawRules.aiBanReasons),
+    requiredBioUrls: sanitizedBioUrls,
+    ...(rawRules.bioRule
+      ? {
+          bioRule: {
+            ...(cleanBioRuleText ? { requiredBioText: cleanBioRuleText } : {}),
+            ...(safeBioRuleUrl ? { requiredBioUrl: safeBioRuleUrl } : {}),
+          },
+        }
+      : {}),
+    ...(rawRules.pinnedCommentRule
+      ? { pinnedCommentRule: sanitizeHtmlText(rawRules.pinnedCommentRule) }
+      : {}),
+    ...(rawRules.audienceGeoRequirement
+      ? { audienceGeoRequirement: sanitizeHtmlText(rawRules.audienceGeoRequirement) }
+      : {}),
+    ...(Array.isArray(rawRules.groupLinks)
+      ? {
+          groupLinks: rawRules.groupLinks
+            .map((g) => sanitizeSnapshotUrl(g))
+            .filter((g): g is string => Boolean(g)),
+        }
+      : {}),
+    ...(Array.isArray(rawRules.exampleCaptions)
+      ? { exampleCaptions: sanitizeStringList(rawRules.exampleCaptions) }
+      : {}),
+    mandatoryHashtags: sanitizeStringList(rawRules.mandatoryHashtags),
+    requiredHandles: sanitizeStringList(rawRules.requiredHandles),
+    requiredPhrases: sanitizeRuleItems(rawRules.requiredPhrases),
+    contentRules: sanitizeRuleItems(rawRules.contentRules),
+    otherRequirements: sanitizeRuleItems(rawRules.otherRequirements),
+    prohibitedContent: sanitizeRuleItems(rawRules.prohibitedContent),
+  };
+
+  const sanitizedMaterials = Array.isArray(snapshot.materials)
+    ? snapshot.materials
+        .map((mat) => {
+          const cleanUrl = sanitizeSnapshotUrl(mat?.url);
+          if (!cleanUrl) return null;
+          return {
+            ...mat,
+            label: sanitizeHtmlText(String(mat?.label || 'Campaign Asset')),
+            url: cleanUrl,
+          };
+        })
+        .filter((m): m is NonNullable<typeof m> => m !== null)
+    : undefined;
+
+  const sanitizedTopVideos = Array.isArray(snapshot.topVideos)
+    ? snapshot.topVideos.map((v) => ({
+        ...v,
+        ...(v.title ? { title: sanitizeHtmlText(v.title) } : {}),
+        caption: sanitizeHtmlText(String(v.caption || '')),
+        authorHandle: sanitizeHtmlText(String(v.authorHandle || '@creator')),
+        videoUrl: sanitizeSnapshotUrl(v.videoUrl) || '',
+        hashtags: sanitizeStringList(v.hashtags),
+        ...(v.matchExplanation
+          ? { matchExplanation: sanitizeHtmlText(v.matchExplanation) }
+          : {}),
+      }))
+    : [];
+
+  const cleanSummary = snapshot.summary
+    ? sanitizeHtmlText(snapshot.summary).slice(0, 600)
+    : undefined;
+  const cleanCutoffDate = snapshot.cutoffDate
+    ? sanitizeHtmlText(snapshot.cutoffDate)
+    : undefined;
+
+  return {
+    ...snapshot,
+    title: sanitizeHtmlText(String(snapshot.title || 'Campaign Brief')),
+    summary: cleanSummary || undefined,
+    url: safeCampaignUrl,
+    brandLogoUrl: safeBrandLogoUrl || undefined,
+    rules: sanitizedRules,
+    materials: sanitizedMaterials && sanitizedMaterials.length > 0 ? sanitizedMaterials : undefined,
+    topVideos: sanitizedTopVideos,
+    cutoffDate: cleanCutoffDate || undefined,
+    creatorMasked: sanitizeHtmlText(String(snapshot.creatorMasked || 'Clipper')),
+  };
+}
 
 export function buildSharedCampaignSnapshot(params: {
   campaign: Campaign;
@@ -55,7 +230,7 @@ export function buildSharedCampaignSnapshot(params: {
           aiBanned: Boolean(campaign.rules?.aiBanned),
         });
 
-  return {
+  return sanitizeCampaignSnapshot({
     token,
     campaignId: campaign.id,
     campaignSlug: normalizeCampaignSlug(
@@ -90,7 +265,7 @@ export function buildSharedCampaignSnapshot(params: {
       : {}),
     createdAt: new Date().toISOString(),
     creatorMasked: maskActorHandle(creatorHandleOrEmail),
-  };
+  });
 }
 
 snapshotsRouter.post('/', requireAuth, snapshotCreateLimiter, async (req: AuthedRequest, res) => {
@@ -144,5 +319,5 @@ export function getPublicSnapshotHandler(req: Request, res: Response): void {
     return;
   }
 
-  res.json({ snapshot });
+  res.json({ snapshot: sanitizeCampaignSnapshot(snapshot) });
 }

@@ -56,13 +56,26 @@ async function startServer() {
   app.set('trust proxy', 1);
   app.use(
     express.json({
-      limit: '25mb',
+      limit: '15mb',
       verify: (req, _res, buf) => {
         (req as express.Request & { rawBody?: Buffer }).rawBody = buf;
       },
     })
   );
-  app.use(express.urlencoded({ extended: true }));
+  app.use(express.urlencoded({ extended: true, limit: '15mb' }));
+
+  // Strict JSON error handling middleware for body-parser (entity.too.large / 413, invalid JSON, etc.)
+  app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (err && typeof err === 'object' && ('type' in err || 'status' in err || (err as any).statusCode)) {
+      const status = Number((err as any).status || (err as any).statusCode) || 400;
+      const message = (err as any).message || 'Invalid payload or entity too large.';
+      if (!res.headersSent) {
+        res.status(status).json({ ok: false, error: message });
+        return;
+      }
+    }
+    next(err);
+  });
 
   // API routes
   app.get('/api/health', (_req, res) => {
@@ -95,8 +108,36 @@ async function startServer() {
   app.use('/api/admin', adminRouter);
   app.use('/api/tracker', trackerRouter);
   app.use('/api/clips', trackerRouter);
+  app.post('/api/verify-payout', (req, res, next) => {
+    req.url = '/verify-payout';
+    trackerRouter(req, res, next);
+  });
+  app.post('/api/clips/:id/verify-payout', (req, res, next) => {
+    req.url = `/${encodeURIComponent(req.params.id)}/verify-payout`;
+    trackerRouter(req, res, next);
+  });
+  app.post('/api/clips/manual-review', (req, res, next) => {
+    req.url = '/manual-review';
+    trackerRouter(req, res, next);
+  });
+  app.post('/api/clips/:id/manual-review', (req, res, next) => {
+    req.url = `/${encodeURIComponent(req.params.id)}/manual-review`;
+    trackerRouter(req, res, next);
+  });
+  app.post('/api/manual-review', (req, res, next) => {
+    req.url = '/manual-review';
+    trackerRouter(req, res, next);
+  });
   app.post('/api/track-clip', (req, res, next) => {
-    req.url = '/clips';
+    req.url = '/';
+    trackerRouter(req, res, next);
+  });
+  app.post('/api/my-clips', (req, res, next) => {
+    req.url = '/';
+    trackerRouter(req, res, next);
+  });
+  app.post('/api/clips/log', (req, res, next) => {
+    req.url = '/log';
     trackerRouter(req, res, next);
   });
   app.use('/api/channels', channelsRouter);
@@ -117,11 +158,11 @@ async function startServer() {
   app.use('/api/pulse', pulseRouter);
 
   // Ensure unknown /api/* paths never fall through to Vite/SPA HTML and always return JSON
-  app.all('/api/*', (_req, res) => {
-    res.status(404).json({ ok: false, error: 'API endpoint not found.' });
+  app.all('/api/*', (req, res) => {
+    res.status(404).json({ error: `API endpoint not found: ${req.method} ${req.originalUrl}` });
   });
-  app.all('/api', (_req, res) => {
-    res.status(404).json({ ok: false, error: 'API endpoint not found.' });
+  app.all('/api', (req, res) => {
+    res.status(404).json({ error: `API endpoint not found: ${req.method} ${req.originalUrl}` });
   });
 
   // Ensure body-parser or middleware errors on /api/* always return JSON

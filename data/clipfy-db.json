@@ -402,10 +402,10 @@
       "id": "usr_admin_a26b2bdc9292e178",
       "email": "orcunkaan@gmail.com",
       "name": "Orcun Kaan",
-      "passwordHash": "5ea5345e38addba1a8738b8d048b2320:93af6c7726c3810b296d9bca6fd56447b721b2ca7f61b6ea206f6700475bcfe18a9e601535ecfc20f23129fb19647374d600c373fb03aa623ad047ef2c60bc15",
+      "passwordHash": "191c3019f75b35825751106055405516:f190ef5d4a96c2ff6471979d45761d8a3afeccff9ad7cda8e1ac20f80ecfdeda6b7d01b9815222853c809b8271ff2cce431f9e10930760446d95266a0a6a1c61",
       "is_admin": true,
       "isModerator": false,
-      "credits": 802,
+      "credits": 804,
       "totalSpentCredits": 78,
       "personalCrStatus": "connected",
       "remixDefaults": {
@@ -482,9 +482,16 @@
       "sliceChatUsageCount": 1,
       "leaderboardPrivacy": "masked",
       "creditWallet": {
-        "balance": 802,
+        "balance": 804,
         "monthlyAllocation": 500,
         "ledger": [
+          {
+            "id": "wled_1796567761999_fhsovb",
+            "delta": 2,
+            "type": "ADMIN_ADJUSTMENT",
+            "reason": "tfyugih",
+            "timestamp": "2026-12-06T14:36:01.999Z"
+          },
           {
             "id": "wled_1796560977256_ixmbqp",
             "delta": -5,
@@ -1103,7 +1110,1102 @@
       "createdAt": "2026-12-06T14:06:43.621Z",
       "whopUsername": "testwhophandle",
       "whopVerified": true,
-      "whopLinkedAt": "2026-12-06T14:06:43.621Z"
+      "whopLinkedAt": "2026-12-06T14:06:43.621Z",
+      "isModerator": false,
+      "role": "creator",
+      "agencyTeamEmails": [],
+      "watchedCampaignSlugs": [],
+      "suspended": false,
+      "campaignsAnalyzedCount": 0,
+      "connectedYouTubeChannels": [],
+      "socialThemePages": [],
+      "xrayUsageCount": 0,
+      "stallScanUsageCount": 0,
+      "sliceChatUsageCount": 0,
+      "monthlyGoalUsd": 1500,
+      "streakDays": 0,
+      "leaderboardPrivacy": "public",
+      "activationChecklist": {
+        "completedSteps": {},
+        "awardedSteps": {},
+        "dismissed": false
+      },
+      "creditWallet": {
+        "balance": 100,
+        "monthlyAllocation": 500,
+        "ledger": []
+      }
+    },
+    {
+      "id": "usr_test_1796568215114",
+      "email": "testclipper@clipfy.studio",
+      "name": "Test Clipper",
+      "passwordHash": "hash",
+      "is_admin": false,
+      "planTier": "pro",
+      "credits": 100,
+      "totalSpentCredits": 0,
+      "personalCrStatus": "not_connected",
+      "referralCode": "CLIP-TEST",
+      "referredCount": 0,
+      "referredUsers": [],
+      "showOnLeaderboard": true,
+      "remixDefaults": {
+        "aspectRatio": "9:16",
+        "captionStyle": "bold_hormozi",
+        "autoIncludeMandatoryHashtags": true,
+        "autoIncludeRequiredCaption": true
+      },
+      "channelKits": [],
+      "remixBlueprints": [],
+      "createdAt": "2026-12-06T14:43:35.114Z",
+      "whopUsername": "testwhophandle",
+      "whopVerified": true,
+      "whopLinkedAt": "2026-12-06T14:43:35.114Z",
+      "isModerator": false,
+      "role": "creator",
+      "agencyTeamEmails": [],
+      "watchedCampaignSlugs": [],
+      "suspended": false,
+      "campaignsAnalyzedCount": 0,
+      "connectedYouTubeChannels": [],
+      "socialThemePages": [],
+      "xrayUsageCount": 0,
+      "stallScanUsageCount": 0,
+      "sliceChatUsageCount": 0,
+      "monthlyGoalUsd": 1500,
+      "streakDays": 0,
+      "leaderboardPrivacy": "public",
+      "activationChecklist": {
+        "completedSteps": {},
+        "awardedSteps": {},
+        "dismissed": false
+      },
+      "creditWallet": {
+        "balance": 100,
+        "monthlyAllocation": 500,
+        "ledger": []
+      }
+    },
+    {
+      "id": "usr_test_1796568245671",
+      "email": "testclipper@clipfy.studio",
+      "name": "Test Clipper",
+      "passwordHash": "hash",
+      "is_admin": false,
+      "planTier": "pro",
+      "credits": 100,
+      "totalSpentCredits": 0,
+      "personalCrStatus": "not_connected",
+      "referralCode": "CLIP-TEST",
+      "referredCount": 0,
+      "referredUsers": [],
+      "showOnLeaderboard": true,
+      "remixDefaults": {
+        "aspectRatio": "9:16",
+        "captionStyle": "bold_hormozi",
+        "autoIncludeMandatoryHashtags": true,
+        "autoIncludeRequiredCaption": true
+      },
+      "channelKits": [],
+      "remixBlueprints": [],
+      "createdAt": "2026-12-06T14:44:05.671Z",
+      "whopUsername": "testwhophandle",
+      "whopVerified": true,
+      "whopLinkedAt": "2026-12-06T14:44:05.671Z",
+      "isModerator": false,
+      "role": "creator",
+      "agencyTeamEmails": [],
+      "watchedCampaignSlugs": [],
+      "suspended": false,
+      "campaignsAnalyzedCount": 0,
+      "connectedYouTubeChannels": [],
+      "socialThemePages": [],
+      "xrayUsageCount": 0,
+      "stallScanUsageCount": 0,
+      "sliceChatUsageCount": 0,
+      "monthlyGoalUsd": 1500,
+      "streakDays": 0,
+      "leaderboardPrivacy": "public",
+      "activationChecklist": {
+        "completedSteps": {},
+        "awardedSteps": {},
+        "dismissed": false
+      },
+      "creditWallet": {
+        "balance": 100,
+        "monthlyAllocation": 500,
+        "ledger": []
+      }
+    },
+    {
+      "id": "usr_test_1796568283251",
+      "email": "testclipper@clipfy.studio",
+      "name": "Test Clipper",
+      "passwordHash": "hash",
+      "is_admin": false,
+      "planTier": "pro",
+      "credits": 100,
+      "totalSpentCredits": 0,
+      "personalCrStatus": "not_connected",
+      "referralCode": "CLIP-TEST",
+      "referredCount": 0,
+      "referredUsers": [],
+      "showOnLeaderboard": true,
+      "remixDefaults": {
+        "aspectRatio": "9:16",
+        "captionStyle": "bold_hormozi",
+        "autoIncludeMandatoryHashtags": true,
+        "autoIncludeRequiredCaption": true
+      },
+      "channelKits": [],
+      "remixBlueprints": [],
+      "createdAt": "2026-12-06T14:44:43.251Z",
+      "whopUsername": "testwhophandle",
+      "whopVerified": true,
+      "whopLinkedAt": "2026-12-06T14:44:43.251Z",
+      "isModerator": false,
+      "role": "creator",
+      "agencyTeamEmails": [],
+      "watchedCampaignSlugs": [],
+      "suspended": false,
+      "campaignsAnalyzedCount": 0,
+      "connectedYouTubeChannels": [],
+      "socialThemePages": [],
+      "xrayUsageCount": 0,
+      "stallScanUsageCount": 0,
+      "sliceChatUsageCount": 0,
+      "monthlyGoalUsd": 1500,
+      "streakDays": 0,
+      "leaderboardPrivacy": "public",
+      "activationChecklist": {
+        "completedSteps": {},
+        "awardedSteps": {},
+        "dismissed": false
+      },
+      "creditWallet": {
+        "balance": 100,
+        "monthlyAllocation": 500,
+        "ledger": []
+      }
+    },
+    {
+      "id": "usr_test_1796568316610",
+      "email": "testclipper@clipfy.studio",
+      "name": "Test Clipper",
+      "passwordHash": "hash",
+      "is_admin": false,
+      "planTier": "pro",
+      "credits": 100,
+      "totalSpentCredits": 0,
+      "personalCrStatus": "not_connected",
+      "referralCode": "CLIP-TEST",
+      "referredCount": 0,
+      "referredUsers": [],
+      "showOnLeaderboard": true,
+      "remixDefaults": {
+        "aspectRatio": "9:16",
+        "captionStyle": "bold_hormozi",
+        "autoIncludeMandatoryHashtags": true,
+        "autoIncludeRequiredCaption": true
+      },
+      "channelKits": [],
+      "remixBlueprints": [],
+      "createdAt": "2026-12-06T14:45:16.610Z",
+      "whopUsername": "testwhophandle",
+      "whopVerified": true,
+      "whopLinkedAt": "2026-12-06T14:45:16.610Z",
+      "isModerator": false,
+      "role": "creator",
+      "agencyTeamEmails": [],
+      "watchedCampaignSlugs": [],
+      "suspended": false,
+      "campaignsAnalyzedCount": 0,
+      "connectedYouTubeChannels": [],
+      "socialThemePages": [],
+      "xrayUsageCount": 0,
+      "stallScanUsageCount": 0,
+      "sliceChatUsageCount": 0,
+      "monthlyGoalUsd": 1500,
+      "streakDays": 0,
+      "leaderboardPrivacy": "public",
+      "activationChecklist": {
+        "completedSteps": {},
+        "awardedSteps": {},
+        "dismissed": false
+      },
+      "creditWallet": {
+        "balance": 100,
+        "monthlyAllocation": 500,
+        "ledger": []
+      }
+    },
+    {
+      "id": "usr_test_1796568355024",
+      "email": "testclipper@clipfy.studio",
+      "name": "Test Clipper",
+      "passwordHash": "hash",
+      "is_admin": false,
+      "planTier": "pro",
+      "credits": 100,
+      "totalSpentCredits": 0,
+      "personalCrStatus": "not_connected",
+      "referralCode": "CLIP-TEST",
+      "referredCount": 0,
+      "referredUsers": [],
+      "showOnLeaderboard": true,
+      "remixDefaults": {
+        "aspectRatio": "9:16",
+        "captionStyle": "bold_hormozi",
+        "autoIncludeMandatoryHashtags": true,
+        "autoIncludeRequiredCaption": true
+      },
+      "channelKits": [],
+      "remixBlueprints": [],
+      "createdAt": "2026-12-06T14:45:55.024Z",
+      "whopUsername": "testwhophandle",
+      "whopVerified": true,
+      "whopLinkedAt": "2026-12-06T14:45:55.024Z",
+      "isModerator": false,
+      "role": "creator",
+      "agencyTeamEmails": [],
+      "watchedCampaignSlugs": [],
+      "suspended": false,
+      "campaignsAnalyzedCount": 0,
+      "connectedYouTubeChannels": [],
+      "socialThemePages": [],
+      "xrayUsageCount": 0,
+      "stallScanUsageCount": 0,
+      "sliceChatUsageCount": 0,
+      "monthlyGoalUsd": 1500,
+      "streakDays": 0,
+      "leaderboardPrivacy": "public",
+      "activationChecklist": {
+        "completedSteps": {},
+        "awardedSteps": {},
+        "dismissed": false
+      },
+      "creditWallet": {
+        "balance": 100,
+        "monthlyAllocation": 500,
+        "ledger": []
+      }
+    },
+    {
+      "id": "usr_test_1796568389186",
+      "email": "testclipper@clipfy.studio",
+      "name": "Test Clipper",
+      "passwordHash": "hash",
+      "is_admin": false,
+      "planTier": "pro",
+      "credits": 100,
+      "totalSpentCredits": 0,
+      "personalCrStatus": "not_connected",
+      "referralCode": "CLIP-TEST",
+      "referredCount": 0,
+      "referredUsers": [],
+      "showOnLeaderboard": true,
+      "remixDefaults": {
+        "aspectRatio": "9:16",
+        "captionStyle": "bold_hormozi",
+        "autoIncludeMandatoryHashtags": true,
+        "autoIncludeRequiredCaption": true
+      },
+      "channelKits": [],
+      "remixBlueprints": [],
+      "createdAt": "2026-12-06T14:46:29.186Z",
+      "whopUsername": "testwhophandle",
+      "whopVerified": true,
+      "whopLinkedAt": "2026-12-06T14:46:29.186Z",
+      "isModerator": false,
+      "role": "creator",
+      "agencyTeamEmails": [],
+      "watchedCampaignSlugs": [],
+      "suspended": false,
+      "campaignsAnalyzedCount": 0,
+      "connectedYouTubeChannels": [],
+      "socialThemePages": [],
+      "xrayUsageCount": 0,
+      "stallScanUsageCount": 0,
+      "sliceChatUsageCount": 0,
+      "monthlyGoalUsd": 1500,
+      "streakDays": 0,
+      "leaderboardPrivacy": "public",
+      "activationChecklist": {
+        "completedSteps": {},
+        "awardedSteps": {},
+        "dismissed": false
+      },
+      "creditWallet": {
+        "balance": 100,
+        "monthlyAllocation": 500,
+        "ledger": []
+      }
+    },
+    {
+      "id": "usr_test_1796568428666",
+      "email": "testclipper@clipfy.studio",
+      "name": "Test Clipper",
+      "passwordHash": "hash",
+      "is_admin": false,
+      "planTier": "pro",
+      "credits": 100,
+      "totalSpentCredits": 0,
+      "personalCrStatus": "not_connected",
+      "referralCode": "CLIP-TEST",
+      "referredCount": 0,
+      "referredUsers": [],
+      "showOnLeaderboard": true,
+      "remixDefaults": {
+        "aspectRatio": "9:16",
+        "captionStyle": "bold_hormozi",
+        "autoIncludeMandatoryHashtags": true,
+        "autoIncludeRequiredCaption": true
+      },
+      "channelKits": [],
+      "remixBlueprints": [],
+      "createdAt": "2026-12-06T14:47:08.666Z",
+      "whopUsername": "testwhophandle",
+      "whopVerified": true,
+      "whopLinkedAt": "2026-12-06T14:47:08.666Z",
+      "isModerator": false,
+      "role": "creator",
+      "agencyTeamEmails": [],
+      "watchedCampaignSlugs": [],
+      "suspended": false,
+      "campaignsAnalyzedCount": 0,
+      "connectedYouTubeChannels": [],
+      "socialThemePages": [],
+      "xrayUsageCount": 0,
+      "stallScanUsageCount": 0,
+      "sliceChatUsageCount": 0,
+      "monthlyGoalUsd": 1500,
+      "streakDays": 0,
+      "leaderboardPrivacy": "public",
+      "activationChecklist": {
+        "completedSteps": {},
+        "awardedSteps": {},
+        "dismissed": false
+      },
+      "creditWallet": {
+        "balance": 100,
+        "monthlyAllocation": 500,
+        "ledger": []
+      }
+    },
+    {
+      "id": "usr_test_1796568490441",
+      "email": "testclipper@clipfy.studio",
+      "name": "Test Clipper",
+      "passwordHash": "hash",
+      "is_admin": false,
+      "planTier": "pro",
+      "credits": 100,
+      "totalSpentCredits": 0,
+      "personalCrStatus": "not_connected",
+      "referralCode": "CLIP-TEST",
+      "referredCount": 0,
+      "referredUsers": [],
+      "showOnLeaderboard": true,
+      "remixDefaults": {
+        "aspectRatio": "9:16",
+        "captionStyle": "bold_hormozi",
+        "autoIncludeMandatoryHashtags": true,
+        "autoIncludeRequiredCaption": true
+      },
+      "channelKits": [],
+      "remixBlueprints": [],
+      "createdAt": "2026-12-06T14:48:10.441Z",
+      "whopUsername": "testwhophandle",
+      "whopVerified": true,
+      "whopLinkedAt": "2026-12-06T14:48:10.441Z",
+      "isModerator": false,
+      "role": "creator",
+      "agencyTeamEmails": [],
+      "watchedCampaignSlugs": [],
+      "suspended": false,
+      "campaignsAnalyzedCount": 0,
+      "connectedYouTubeChannels": [],
+      "socialThemePages": [],
+      "xrayUsageCount": 0,
+      "stallScanUsageCount": 0,
+      "sliceChatUsageCount": 0,
+      "monthlyGoalUsd": 1500,
+      "streakDays": 0,
+      "leaderboardPrivacy": "public",
+      "activationChecklist": {
+        "completedSteps": {},
+        "awardedSteps": {},
+        "dismissed": false
+      },
+      "creditWallet": {
+        "balance": 100,
+        "monthlyAllocation": 500,
+        "ledger": []
+      }
+    },
+    {
+      "id": "usr_test_1796568524332",
+      "email": "testclipper@clipfy.studio",
+      "name": "Test Clipper",
+      "passwordHash": "hash",
+      "is_admin": false,
+      "planTier": "pro",
+      "credits": 100,
+      "totalSpentCredits": 0,
+      "personalCrStatus": "not_connected",
+      "referralCode": "CLIP-TEST",
+      "referredCount": 0,
+      "referredUsers": [],
+      "showOnLeaderboard": true,
+      "remixDefaults": {
+        "aspectRatio": "9:16",
+        "captionStyle": "bold_hormozi",
+        "autoIncludeMandatoryHashtags": true,
+        "autoIncludeRequiredCaption": true
+      },
+      "channelKits": [],
+      "remixBlueprints": [],
+      "createdAt": "2026-12-06T14:48:44.332Z",
+      "whopUsername": "testwhophandle",
+      "whopVerified": true,
+      "whopLinkedAt": "2026-12-06T14:48:44.332Z",
+      "isModerator": false,
+      "role": "creator",
+      "agencyTeamEmails": [],
+      "watchedCampaignSlugs": [],
+      "suspended": false,
+      "campaignsAnalyzedCount": 0,
+      "connectedYouTubeChannels": [],
+      "socialThemePages": [],
+      "xrayUsageCount": 0,
+      "stallScanUsageCount": 0,
+      "sliceChatUsageCount": 0,
+      "monthlyGoalUsd": 1500,
+      "streakDays": 0,
+      "leaderboardPrivacy": "public",
+      "activationChecklist": {
+        "completedSteps": {},
+        "awardedSteps": {},
+        "dismissed": false
+      },
+      "creditWallet": {
+        "balance": 100,
+        "monthlyAllocation": 500,
+        "ledger": []
+      }
+    },
+    {
+      "id": "usr_test_1796568573090",
+      "email": "testclipper@clipfy.studio",
+      "name": "Test Clipper",
+      "passwordHash": "hash",
+      "is_admin": false,
+      "planTier": "pro",
+      "credits": 100,
+      "totalSpentCredits": 0,
+      "personalCrStatus": "not_connected",
+      "referralCode": "CLIP-TEST",
+      "referredCount": 0,
+      "referredUsers": [],
+      "showOnLeaderboard": true,
+      "remixDefaults": {
+        "aspectRatio": "9:16",
+        "captionStyle": "bold_hormozi",
+        "autoIncludeMandatoryHashtags": true,
+        "autoIncludeRequiredCaption": true
+      },
+      "channelKits": [],
+      "remixBlueprints": [],
+      "createdAt": "2026-12-06T14:49:33.090Z",
+      "whopUsername": "testwhophandle",
+      "whopVerified": true,
+      "whopLinkedAt": "2026-12-06T14:49:33.090Z",
+      "isModerator": false,
+      "role": "creator",
+      "agencyTeamEmails": [],
+      "watchedCampaignSlugs": [],
+      "suspended": false,
+      "campaignsAnalyzedCount": 0,
+      "connectedYouTubeChannels": [],
+      "socialThemePages": [],
+      "xrayUsageCount": 0,
+      "stallScanUsageCount": 0,
+      "sliceChatUsageCount": 0,
+      "monthlyGoalUsd": 1500,
+      "streakDays": 0,
+      "leaderboardPrivacy": "public",
+      "activationChecklist": {
+        "completedSteps": {},
+        "awardedSteps": {},
+        "dismissed": false
+      },
+      "creditWallet": {
+        "balance": 100,
+        "monthlyAllocation": 500,
+        "ledger": []
+      }
+    },
+    {
+      "id": "usr_test_1796568609519",
+      "email": "testclipper@clipfy.studio",
+      "name": "Test Clipper",
+      "passwordHash": "hash",
+      "is_admin": false,
+      "planTier": "pro",
+      "credits": 100,
+      "totalSpentCredits": 0,
+      "personalCrStatus": "not_connected",
+      "referralCode": "CLIP-TEST",
+      "referredCount": 0,
+      "referredUsers": [],
+      "showOnLeaderboard": true,
+      "remixDefaults": {
+        "aspectRatio": "9:16",
+        "captionStyle": "bold_hormozi",
+        "autoIncludeMandatoryHashtags": true,
+        "autoIncludeRequiredCaption": true
+      },
+      "channelKits": [],
+      "remixBlueprints": [],
+      "createdAt": "2026-12-06T14:50:09.519Z",
+      "whopUsername": "testwhophandle",
+      "whopVerified": true,
+      "whopLinkedAt": "2026-12-06T14:50:09.519Z",
+      "isModerator": false,
+      "role": "creator",
+      "agencyTeamEmails": [],
+      "watchedCampaignSlugs": [],
+      "suspended": false,
+      "campaignsAnalyzedCount": 0,
+      "connectedYouTubeChannels": [],
+      "socialThemePages": [],
+      "xrayUsageCount": 0,
+      "stallScanUsageCount": 0,
+      "sliceChatUsageCount": 0,
+      "monthlyGoalUsd": 1500,
+      "streakDays": 0,
+      "leaderboardPrivacy": "public",
+      "activationChecklist": {
+        "completedSteps": {},
+        "awardedSteps": {},
+        "dismissed": false
+      },
+      "creditWallet": {
+        "balance": 100,
+        "monthlyAllocation": 500,
+        "ledger": []
+      }
+    },
+    {
+      "id": "usr_test_1796568638938",
+      "email": "testclipper@clipfy.studio",
+      "name": "Test Clipper",
+      "passwordHash": "hash",
+      "is_admin": false,
+      "planTier": "pro",
+      "credits": 100,
+      "totalSpentCredits": 0,
+      "personalCrStatus": "not_connected",
+      "referralCode": "CLIP-TEST",
+      "referredCount": 0,
+      "referredUsers": [],
+      "showOnLeaderboard": true,
+      "remixDefaults": {
+        "aspectRatio": "9:16",
+        "captionStyle": "bold_hormozi",
+        "autoIncludeMandatoryHashtags": true,
+        "autoIncludeRequiredCaption": true
+      },
+      "channelKits": [],
+      "remixBlueprints": [],
+      "createdAt": "2026-12-06T14:50:38.938Z",
+      "whopUsername": "testwhophandle",
+      "whopVerified": true,
+      "whopLinkedAt": "2026-12-06T14:50:38.938Z",
+      "isModerator": false,
+      "role": "creator",
+      "agencyTeamEmails": [],
+      "watchedCampaignSlugs": [],
+      "suspended": false,
+      "campaignsAnalyzedCount": 0,
+      "connectedYouTubeChannels": [],
+      "socialThemePages": [],
+      "xrayUsageCount": 0,
+      "stallScanUsageCount": 0,
+      "sliceChatUsageCount": 0,
+      "monthlyGoalUsd": 1500,
+      "streakDays": 0,
+      "leaderboardPrivacy": "public",
+      "activationChecklist": {
+        "completedSteps": {},
+        "awardedSteps": {},
+        "dismissed": false
+      },
+      "creditWallet": {
+        "balance": 100,
+        "monthlyAllocation": 500,
+        "ledger": []
+      }
+    },
+    {
+      "id": "usr_test_1796568668301",
+      "email": "testclipper@clipfy.studio",
+      "name": "Test Clipper",
+      "passwordHash": "hash",
+      "is_admin": false,
+      "planTier": "pro",
+      "credits": 100,
+      "totalSpentCredits": 0,
+      "personalCrStatus": "not_connected",
+      "referralCode": "CLIP-TEST",
+      "referredCount": 0,
+      "referredUsers": [],
+      "showOnLeaderboard": true,
+      "remixDefaults": {
+        "aspectRatio": "9:16",
+        "captionStyle": "bold_hormozi",
+        "autoIncludeMandatoryHashtags": true,
+        "autoIncludeRequiredCaption": true
+      },
+      "channelKits": [],
+      "remixBlueprints": [],
+      "createdAt": "2026-12-06T14:51:08.301Z",
+      "whopUsername": "testwhophandle",
+      "whopVerified": true,
+      "whopLinkedAt": "2026-12-06T14:51:08.301Z",
+      "isModerator": false,
+      "role": "creator",
+      "agencyTeamEmails": [],
+      "watchedCampaignSlugs": [],
+      "suspended": false,
+      "campaignsAnalyzedCount": 0,
+      "connectedYouTubeChannels": [],
+      "socialThemePages": [],
+      "xrayUsageCount": 0,
+      "stallScanUsageCount": 0,
+      "sliceChatUsageCount": 0,
+      "monthlyGoalUsd": 1500,
+      "streakDays": 0,
+      "leaderboardPrivacy": "public",
+      "activationChecklist": {
+        "completedSteps": {},
+        "awardedSteps": {},
+        "dismissed": false
+      },
+      "creditWallet": {
+        "balance": 100,
+        "monthlyAllocation": 500,
+        "ledger": []
+      }
+    },
+    {
+      "id": "usr_test_1796568818372",
+      "email": "testclipper@clipfy.studio",
+      "name": "Test Clipper",
+      "passwordHash": "hash",
+      "is_admin": false,
+      "planTier": "pro",
+      "credits": 100,
+      "totalSpentCredits": 0,
+      "personalCrStatus": "not_connected",
+      "referralCode": "CLIP-TEST",
+      "referredCount": 0,
+      "referredUsers": [],
+      "showOnLeaderboard": true,
+      "remixDefaults": {
+        "aspectRatio": "9:16",
+        "captionStyle": "bold_hormozi",
+        "autoIncludeMandatoryHashtags": true,
+        "autoIncludeRequiredCaption": true
+      },
+      "channelKits": [],
+      "remixBlueprints": [],
+      "createdAt": "2026-12-06T14:53:38.372Z",
+      "whopUsername": "testwhophandle",
+      "whopVerified": true,
+      "whopLinkedAt": "2026-12-06T14:53:38.372Z",
+      "isModerator": false,
+      "role": "creator",
+      "agencyTeamEmails": [],
+      "watchedCampaignSlugs": [],
+      "suspended": false,
+      "campaignsAnalyzedCount": 0,
+      "connectedYouTubeChannels": [],
+      "socialThemePages": [],
+      "xrayUsageCount": 0,
+      "stallScanUsageCount": 0,
+      "sliceChatUsageCount": 0,
+      "monthlyGoalUsd": 1500,
+      "streakDays": 0,
+      "leaderboardPrivacy": "public",
+      "activationChecklist": {
+        "completedSteps": {},
+        "awardedSteps": {},
+        "dismissed": false
+      },
+      "creditWallet": {
+        "balance": 100,
+        "monthlyAllocation": 500,
+        "ledger": []
+      }
+    },
+    {
+      "id": "usr_test_1796568853590",
+      "email": "testclipper@clipfy.studio",
+      "name": "Test Clipper",
+      "passwordHash": "hash",
+      "is_admin": false,
+      "planTier": "pro",
+      "credits": 100,
+      "totalSpentCredits": 0,
+      "personalCrStatus": "not_connected",
+      "referralCode": "CLIP-TEST",
+      "referredCount": 0,
+      "referredUsers": [],
+      "showOnLeaderboard": true,
+      "remixDefaults": {
+        "aspectRatio": "9:16",
+        "captionStyle": "bold_hormozi",
+        "autoIncludeMandatoryHashtags": true,
+        "autoIncludeRequiredCaption": true
+      },
+      "channelKits": [],
+      "remixBlueprints": [],
+      "createdAt": "2026-12-06T14:54:13.590Z",
+      "whopUsername": "testwhophandle",
+      "whopVerified": true,
+      "whopLinkedAt": "2026-12-06T14:54:13.590Z",
+      "isModerator": false,
+      "role": "creator",
+      "agencyTeamEmails": [],
+      "watchedCampaignSlugs": [],
+      "suspended": false,
+      "campaignsAnalyzedCount": 0,
+      "connectedYouTubeChannels": [],
+      "socialThemePages": [],
+      "xrayUsageCount": 0,
+      "stallScanUsageCount": 0,
+      "sliceChatUsageCount": 0,
+      "monthlyGoalUsd": 1500,
+      "streakDays": 0,
+      "leaderboardPrivacy": "public",
+      "activationChecklist": {
+        "completedSteps": {},
+        "awardedSteps": {},
+        "dismissed": false
+      },
+      "creditWallet": {
+        "balance": 100,
+        "monthlyAllocation": 500,
+        "ledger": []
+      }
+    },
+    {
+      "id": "usr_1796568936465_sib50e",
+      "email": "browser_verify_1796568935182@example.com",
+      "name": "Browser Verify",
+      "passwordHash": "8a417db4f9da8de03501eff995e41091:4bc1b4b64b654c78496515844941b40afbffe74eb25c085179611a6b70af838719203a8461c69922d894bdbd1b4d596d5561d2f246571d53f9e31fcadc6a6fa9",
+      "is_admin": false,
+      "isModerator": false,
+      "planTier": "free",
+      "suspended": false,
+      "campaignsAnalyzedCount": 0,
+      "credits": 30,
+      "creditWallet": {
+        "balance": 30,
+        "monthlyAllocation": 25,
+        "ledger": [
+          {
+            "id": "wled_1796568975166_fmluh7",
+            "delta": 5,
+            "type": "CREDIT_GRANT",
+            "reason": "Activation Checklist: Log your first tracked clip (+$1.00 Credit)",
+            "timestamp": "2026-12-06T14:56:15.166Z"
+          },
+          {
+            "id": "wled_init_1796568936465",
+            "delta": 25,
+            "type": "CREDIT_GRANT",
+            "reason": "New creator welcome credit grant",
+            "timestamp": "2026-12-06T14:55:36.465Z"
+          }
+        ]
+      },
+      "totalSpentCredits": 0,
+      "personalCrStatus": "not_connected",
+      "referralCode": "CLIP-RVJIWX",
+      "referredCount": 0,
+      "referredUsers": [],
+      "signupIp": "127.0.0.1",
+      "showOnLeaderboard": true,
+      "leaderboardPrivacy": "public",
+      "remixDefaults": {
+        "aspectRatio": "9:16",
+        "captionStyle": "bold_hormozi",
+        "autoIncludeMandatoryHashtags": true,
+        "autoIncludeRequiredCaption": true
+      },
+      "channelKits": [],
+      "remixBlueprints": [],
+      "createdAt": "2026-12-06T14:55:36.465Z",
+      "lastActiveAt": "2026-12-06T14:56:15.165Z",
+      "activationChecklist": {
+        "completedSteps": {
+          "log_first_clip": "2026-12-06T14:56:15.166Z"
+        },
+        "awardedSteps": {
+          "log_first_clip": "2026-12-06T14:56:15.166Z"
+        },
+        "dismissed": false,
+        "updatedAt": "2026-12-06T14:56:15.166Z"
+      },
+      "accountVault": [
+        "@vault_needed_99"
+      ],
+      "streakDays": 1,
+      "streakLastDate": "2026-12-06",
+      "role": "creator",
+      "agencyTeamEmails": [],
+      "watchedCampaignSlugs": [],
+      "connectedYouTubeChannels": [],
+      "socialThemePages": [],
+      "xrayUsageCount": 0,
+      "stallScanUsageCount": 0,
+      "sliceChatUsageCount": 0,
+      "monthlyGoalUsd": 1500,
+      "whopVerified": false
+    },
+    {
+      "id": "usr_test_1796569773232",
+      "email": "testclipper@clipfy.studio",
+      "name": "Test Clipper",
+      "passwordHash": "hash",
+      "is_admin": false,
+      "planTier": "pro",
+      "credits": 100,
+      "totalSpentCredits": 0,
+      "personalCrStatus": "not_connected",
+      "referralCode": "CLIP-TEST",
+      "referredCount": 0,
+      "referredUsers": [],
+      "showOnLeaderboard": true,
+      "remixDefaults": {
+        "aspectRatio": "9:16",
+        "captionStyle": "bold_hormozi",
+        "autoIncludeMandatoryHashtags": true,
+        "autoIncludeRequiredCaption": true
+      },
+      "channelKits": [],
+      "remixBlueprints": [],
+      "createdAt": "2026-12-06T15:09:33.232Z",
+      "whopUsername": "testwhophandle",
+      "whopVerified": true,
+      "whopLinkedAt": "2026-12-06T15:09:33.232Z",
+      "isModerator": false,
+      "role": "creator",
+      "agencyTeamEmails": [],
+      "watchedCampaignSlugs": [],
+      "suspended": false,
+      "campaignsAnalyzedCount": 0,
+      "connectedYouTubeChannels": [],
+      "socialThemePages": [],
+      "xrayUsageCount": 0,
+      "stallScanUsageCount": 0,
+      "sliceChatUsageCount": 0,
+      "monthlyGoalUsd": 1500,
+      "streakDays": 0,
+      "leaderboardPrivacy": "public",
+      "activationChecklist": {
+        "completedSteps": {},
+        "awardedSteps": {},
+        "dismissed": false
+      },
+      "creditWallet": {
+        "balance": 100,
+        "monthlyAllocation": 500,
+        "ledger": []
+      }
+    },
+    {
+      "id": "usr_test_1796570178887",
+      "email": "testclipper@clipfy.studio",
+      "name": "Test Clipper",
+      "passwordHash": "hash",
+      "is_admin": false,
+      "planTier": "pro",
+      "credits": 100,
+      "totalSpentCredits": 0,
+      "personalCrStatus": "not_connected",
+      "referralCode": "CLIP-TEST",
+      "referredCount": 0,
+      "referredUsers": [],
+      "showOnLeaderboard": true,
+      "remixDefaults": {
+        "aspectRatio": "9:16",
+        "captionStyle": "bold_hormozi",
+        "autoIncludeMandatoryHashtags": true,
+        "autoIncludeRequiredCaption": true
+      },
+      "channelKits": [],
+      "remixBlueprints": [],
+      "createdAt": "2026-12-06T15:16:18.887Z",
+      "whopUsername": "testwhophandle",
+      "whopVerified": true,
+      "whopLinkedAt": "2026-12-06T15:16:18.887Z",
+      "isModerator": false,
+      "role": "creator",
+      "agencyTeamEmails": [],
+      "watchedCampaignSlugs": [],
+      "suspended": false,
+      "campaignsAnalyzedCount": 0,
+      "connectedYouTubeChannels": [],
+      "socialThemePages": [],
+      "xrayUsageCount": 0,
+      "stallScanUsageCount": 0,
+      "sliceChatUsageCount": 0,
+      "monthlyGoalUsd": 1500,
+      "streakDays": 0,
+      "leaderboardPrivacy": "public",
+      "activationChecklist": {
+        "completedSteps": {},
+        "awardedSteps": {},
+        "dismissed": false
+      },
+      "creditWallet": {
+        "balance": 100,
+        "monthlyAllocation": 500,
+        "ledger": []
+      }
+    },
+    {
+      "id": "usr_test_1796570724667",
+      "email": "testclipper@clipfy.studio",
+      "name": "Test Clipper",
+      "passwordHash": "hash",
+      "is_admin": false,
+      "planTier": "pro",
+      "credits": 100,
+      "totalSpentCredits": 0,
+      "personalCrStatus": "not_connected",
+      "referralCode": "CLIP-TEST",
+      "referredCount": 0,
+      "referredUsers": [],
+      "showOnLeaderboard": true,
+      "remixDefaults": {
+        "aspectRatio": "9:16",
+        "captionStyle": "bold_hormozi",
+        "autoIncludeMandatoryHashtags": true,
+        "autoIncludeRequiredCaption": true
+      },
+      "channelKits": [],
+      "remixBlueprints": [],
+      "createdAt": "2026-12-06T15:25:24.668Z",
+      "whopUsername": "testwhophandle",
+      "whopVerified": true,
+      "whopLinkedAt": "2026-12-06T15:25:24.668Z",
+      "isModerator": false,
+      "role": "creator",
+      "agencyTeamEmails": [],
+      "watchedCampaignSlugs": [],
+      "suspended": false,
+      "campaignsAnalyzedCount": 0,
+      "connectedYouTubeChannels": [],
+      "socialThemePages": [],
+      "xrayUsageCount": 0,
+      "stallScanUsageCount": 0,
+      "sliceChatUsageCount": 0,
+      "monthlyGoalUsd": 1500,
+      "streakDays": 0,
+      "leaderboardPrivacy": "public",
+      "activationChecklist": {
+        "completedSteps": {},
+        "awardedSteps": {},
+        "dismissed": false
+      },
+      "creditWallet": {
+        "balance": 100,
+        "monthlyAllocation": 500,
+        "ledger": []
+      }
+    },
+    {
+      "id": "usr_test_1796570775679",
+      "email": "testclipper@clipfy.studio",
+      "name": "Test Clipper",
+      "passwordHash": "hash",
+      "is_admin": false,
+      "planTier": "pro",
+      "credits": 100,
+      "totalSpentCredits": 0,
+      "personalCrStatus": "not_connected",
+      "referralCode": "CLIP-TEST",
+      "referredCount": 0,
+      "referredUsers": [],
+      "showOnLeaderboard": true,
+      "remixDefaults": {
+        "aspectRatio": "9:16",
+        "captionStyle": "bold_hormozi",
+        "autoIncludeMandatoryHashtags": true,
+        "autoIncludeRequiredCaption": true
+      },
+      "channelKits": [],
+      "remixBlueprints": [],
+      "createdAt": "2026-12-06T15:26:15.679Z",
+      "whopUsername": "testwhophandle",
+      "whopVerified": true,
+      "whopLinkedAt": "2026-12-06T15:26:15.679Z",
+      "isModerator": false,
+      "role": "creator",
+      "agencyTeamEmails": [],
+      "watchedCampaignSlugs": [],
+      "suspended": false,
+      "campaignsAnalyzedCount": 0,
+      "connectedYouTubeChannels": [],
+      "socialThemePages": [],
+      "xrayUsageCount": 0,
+      "stallScanUsageCount": 0,
+      "sliceChatUsageCount": 0,
+      "monthlyGoalUsd": 1500,
+      "streakDays": 0,
+      "leaderboardPrivacy": "public",
+      "activationChecklist": {
+        "completedSteps": {},
+        "awardedSteps": {},
+        "dismissed": false
+      },
+      "creditWallet": {
+        "balance": 100,
+        "monthlyAllocation": 500,
+        "ledger": []
+      }
+    },
+    {
+      "id": "usr_test_1796571375850",
+      "email": "testclipper@clipfy.studio",
+      "name": "Test Clipper",
+      "passwordHash": "hash",
+      "is_admin": false,
+      "planTier": "pro",
+      "credits": 100,
+      "totalSpentCredits": 0,
+      "personalCrStatus": "not_connected",
+      "referralCode": "CLIP-TEST",
+      "referredCount": 0,
+      "referredUsers": [],
+      "showOnLeaderboard": true,
+      "remixDefaults": {
+        "aspectRatio": "9:16",
+        "captionStyle": "bold_hormozi",
+        "autoIncludeMandatoryHashtags": true,
+        "autoIncludeRequiredCaption": true
+      },
+      "channelKits": [],
+      "remixBlueprints": [],
+      "createdAt": "2026-12-06T15:36:15.850Z",
+      "whopUsername": "testwhophandle",
+      "whopVerified": true,
+      "whopLinkedAt": "2026-12-06T15:36:15.850Z"
     }
   ],
   "systemConfig": {
@@ -1151,10 +2253,10 @@
       }
     ],
     "cookieAuthAlert": null,
-    "envRotatedCookiesEncrypted": "d5b8235cb26c88a7b0139f5b:6d9602b7ea06aa2592ccf4163a02bb83:7d67f755cb4d8eed597e3ede2957fa9f7eed025e01966aed73d0589737fda8fd7c482867892c5c615d1cff3d15828ebb496a48afd1bcb0173e7e6572d456bf4d3e02af47c1e19f5356088c4cb10f07e28e6f9816be80a2f6f8993caa3c27c08109c019ee9e142042b5bf9d625bfda1f02f40b3795be2450849aacd1b136b754ea36b87436b2f8186d255ed227fd516e28afdbe9f4122359e632de1d410e99b92726597e4f59e3c2dadd46ac0223ef1c6143660df9fc6aa5619c6ddc08a7c3a5e7de0955031b9342c564c8481b0353adece88030dbd50755d8e32930fee82fd450b7851e69c95df1f92e9a9706864437a1828d3f83364de6bd2fd7e01473af22aaf5e14c8bfd87c0cb186d688f32d9b0226f5097f8b551889aee3662b1c7f60444387224eb62d32016a4207e1ab7d9800957732ff0da61aee7074b4044b7b7cb39bab955c31c61a5ab22a98d791fc8fc23db7723e6f971716d4c5de9df77e242c9043b7787e59c40c694906f0574d78fd168eceeafd2ca1545718d37208b60bd8e46139fa89db7beb42bc030de664602933d72eee30d53fc8014d5eafe4aced7f0c31343da771b82ed6bf3e269142b11edee77e2493b607d613884b701b955e377acf98485f200b726026da2774c9feb907315a00f4a6f6f2c029e8dffe913ff40f80c7f6f12cc1f81df3fbd7329de018d4552b925c455a6d402bec326dbb3758db25405b868dd3c217ab5ceb1f8f3c49723e0abddd07af17128ce4b02b4d0124187b4df456d419f04c7baaa4b17ee0264a7363223dc4c3ec35705cc8af4a594c8775d59b9b46cf1334d36edfb39c1c342fc05b040dd1f263ee451d4c932c7e40bb28",
+    "envRotatedCookiesEncrypted": "7d9800d3467d6b7e25bec335:d6e8e8b45d11169b319435fd7ff3bcc1:8808f0dd48c051faf791cd54203b76b5f7a5da9fd2d40ba2058f3c5bd6f664f5f97efa245b60be6e517e35c2b1889cc705da0c0f8c13792ea440eb1c219d71dbcb8082051121d847146cb99d6f2777bbdd12e38ca3e735c742b2db06c2c1623bc79df700e2d77c77254ff7272c63e86a64095bed7c798a16ee0a907c30e460e441e81fdf189429a286bfd6cdf60fb14557326686c259aa3c5f186f88a48d5947268662eabf57a18803d3c154ae020570a1fed45ca34d36e4d6c39cdaaa8541c92deca8cdf7228a831dac7245dbd29acb0ec929f9db1909685e968f049dd3a4dbfbeccefeefa78955cbe9dae7c2004fe3218ac0442412bf0393de14dec8e35dc42e72f95990560e43932f452da863371ed400ada54f482b367fea977d5dabd34701e9e02ad463cf48598477e0e341b5c7c7f880e8960044b1babd5dd9efeea5b7a0bd1b41efe8b739ffdd6b09e1af12f5821de03960e5325d3450f5ca773e1d5d714e2356b8f796d865cee565b5e4ad89815e0e3764ad8aa9ee9054c3e1b34b1b8ae3e3a336a42ab54671e025bd47e3b1400e1badef72ddaa13345887bc516eaf4db95e90de816d0277c988fa26ed99c11152ccb1206a946f6b9c0fb9e41ff5f097a8e5c2e8d813401dd4982da6d2413b7f964c4276899737ced4ebaef94c4b0a0056f9732f2d1686d38d5f219a3271438ff2cea6f9a388beae9cf9dd6933d60577353f346838e683ed6b7a1fe0cc0990eee27b4f5f68c31f232448495ecc83e6738ee41259c0d4973a024179daa2070f77258bac6ab8574883091a8d83cdf98918693cdaa999ca29cfdcf4f3db52b0730ca24a699a0e4c703eecf2ec31d4bb22ece8",
     "envRotatedCookieSummary": "__Host-cr-access-token, __Host-cr-access-token-refresh-at, __Host-cr-client-signals, __Host-cr-device (+5 more)",
-    "envRotatedSourceHash": "29fafd67d0eab6431388cae2f75a66ff83965642ea8607cab0630e884edb6f8e",
-    "envRotatedAt": "2026-12-06T12:42:58.252Z",
+    "envRotatedSourceHash": "0714c06d99ba453abe67ab1867d6fe4e9463a47889e72bd64087362001e98c1b",
+    "envRotatedAt": "2026-12-06T14:29:50.612Z",
     "maintenanceConfig": {
       "mode": "off",
       "headline": "SLICE is calibrating studio engines",
@@ -14060,6 +15162,578 @@
       "opportunityScore": 69,
       "cachedAt": "2026-12-06T11:57:13.859Z",
       "updatedAt": "2026-12-06T11:57:13.859Z"
+    },
+    {
+      "id": "camp_usr_1796_segura",
+      "userId": "usr_1796568936465_sib50e",
+      "crCampaignId": "tom-segura-preposterous",
+      "campaignSlug": "tom-segura-preposterous",
+      "url": "https://contentrewards.com/c/campaigns/tom-segura-preposterous",
+      "title": "Tom Segura — Preposterous Clips Bounty",
+      "summary": "Clip high-retention standup and podcast moments from Tom Segura’s Preposterous special. Original creator footage only with Netflix CTA and mandatory hashtags.",
+      "status": "done",
+      "startDate": "2026-11-10",
+      "startDateIsApprox": false,
+      "endDate": "2026-12-30",
+      "materialsLocked": false,
+      "diagnostics": [
+        "Unlocked campaign materials via Read-Only brief + Google Doc export",
+        "Extracted 2 mandatory hashtags and Netflix CTA from brief document",
+        "Evaluated top 5 viral competitor clips sorted by descending views"
+      ],
+      "rules": {
+        "aiBanned": true,
+        "aiBanReasons": [
+          "Original Creator Footage Required (No AI Video or Generative AI Avatars)"
+        ],
+        "mandatoryHashtags": [
+          "#TomSegura",
+          "#Preposterous"
+        ],
+        "requiredPhrases": [
+          {
+            "text": "Watch the full special on Netflix",
+            "source": "Google Doc",
+            "docUrl": "https://docs.google.com/document/d/1ClipfyBriefSeguraDemo/edit"
+          }
+        ],
+        "requiredBioUrls": [
+          {
+            "url": "https://tomsegura.com/special",
+            "source": "Campaign page (after join)"
+          }
+        ],
+        "contentRules": [
+          {
+            "text": "Must be vertical 9:16 with bold readable captions and clean audio.",
+            "source": "Google Doc",
+            "docUrl": "https://docs.google.com/document/d/1ClipfyBriefSeguraDemo/edit"
+          },
+          {
+            "text": "Minimum 18 seconds and maximum 60 seconds runtime per clip.",
+            "source": "Google Doc",
+            "docUrl": "https://docs.google.com/document/d/1ClipfyBriefSeguraDemo/edit"
+          }
+        ],
+        "prohibitedContent": [
+          {
+            "text": "No generative AI video, deepfake voiceovers, or AI-synthesized reaction faces.",
+            "source": "Google Doc",
+            "docUrl": "https://docs.google.com/document/d/1ClipfyBriefSeguraDemo/edit"
+          },
+          {
+            "text": "Do not include slurs or gambling watermarks (\"stake\", \"roobet\").",
+            "source": "Campaign page (after join)"
+          }
+        ],
+        "otherRequirements": [
+          {
+            "text": "Target US/UK/CA English-speaking comedy audiences.",
+            "source": "Campaign page (after join)"
+          }
+        ],
+        "minClipSeconds": 18,
+        "maxClipSeconds": 60,
+        "audienceGeoRequirement": "US / UK / CA"
+      },
+      "subjectEntities": [
+        "Tom Segura",
+        "Preposterous"
+      ],
+      "searchQueries": [
+        "Tom Segura Preposterous",
+        "#TomSegura",
+        "#Preposterous"
+      ],
+      "strictMatchTerms": [
+        "Tom Segura",
+        "#TomSegura",
+        "#Preposterous",
+        "Preposterous"
+      ],
+      "materials": [
+        {
+          "id": "mat_segura_doc",
+          "type": "Doc",
+          "label": "Official Preposterous Clipping Brief",
+          "url": "https://docs.google.com/document/d/1ClipfyBriefSeguraDemo/edit",
+          "source": "Campaign page (after join)",
+          "docReadStatus": "read",
+          "docCharCount": 2840
+        },
+        {
+          "id": "mat_segura_drive",
+          "type": "Video",
+          "label": "Google Drive Raw Standup Cuts (4K)",
+          "url": "https://drive.google.com/drive/folders/1SeguraRawClips",
+          "source": "Campaign page (after join)"
+        },
+        {
+          "id": "mat_segura_tt",
+          "type": "Example Account",
+          "label": "@standupdaily.tv (TikTok)",
+          "url": "https://www.tiktok.com/@standupdaily.tv",
+          "source": "Google Doc"
+        },
+        {
+          "id": "mat_segura_yt",
+          "type": "Example Channel",
+          "label": "@ComedyVaultClips (YouTube)",
+          "url": "https://www.youtube.com/@ComedyVaultClips",
+          "source": "Google Doc"
+        }
+      ],
+      "platformStats": [
+        {
+          "platform": "TikTok",
+          "status": "done",
+          "foundCount": 2,
+          "matchedTagsDateCount": 2,
+          "passedFullBriefCount": 2
+        },
+        {
+          "platform": "YouTube Shorts",
+          "status": "done",
+          "foundCount": 2,
+          "matchedTagsDateCount": 2,
+          "passedFullBriefCount": 2
+        },
+        {
+          "platform": "Instagram Reels",
+          "status": "done",
+          "foundCount": 1,
+          "matchedTagsDateCount": 1,
+          "passedFullBriefCount": 0
+        }
+      ],
+      "videos": [
+        {
+          "id": "vid_camp_usr_1796_segura_1",
+          "campaignId": "camp_usr_1796_segura",
+          "platform": "YouTube Shorts",
+          "authorHandle": "@ComedyVaultClips",
+          "videoUrl": "https://www.youtube.com/shorts/dQw4w9WgXcQ",
+          "caption": "Tom Segura loses it talking about airport luggage fees — Watch the full special on Netflix #TomSegura #Preposterous",
+          "hashtags": [
+            "#TomSegura",
+            "#Preposterous"
+          ],
+          "publishedAt": "2026-11-18T14:30:00Z",
+          "views": 684200,
+          "likes": 49200,
+          "comments": 1420,
+          "engagementRate": 7.4,
+          "verificationTier": "full_brief_match",
+          "matchExplanation": "Matches campaign tags, launch window, and all applicable brief phrases"
+        },
+        {
+          "id": "vid_camp_usr_1796_segura_2",
+          "campaignId": "camp_usr_1796_segura",
+          "platform": "TikTok",
+          "authorHandle": "@standupdaily.tv",
+          "videoUrl": "https://www.tiktok.com/@standupdaily.tv/video/743901223344",
+          "caption": "When your friend exaggerates every story — Watch the full special on Netflix #TomSegura #Preposterous",
+          "hashtags": [
+            "#TomSegura",
+            "#Preposterous"
+          ],
+          "publishedAt": "2026-11-20T18:10:00Z",
+          "views": 512900,
+          "likes": 41800,
+          "comments": 980,
+          "engagementRate": 8.3,
+          "verificationTier": "full_brief_match",
+          "matchExplanation": "Matches campaign tags, launch window, and all applicable brief phrases"
+        },
+        {
+          "id": "vid_camp_usr_1796_segura_3",
+          "campaignId": "camp_usr_1796_segura",
+          "platform": "Instagram Reels",
+          "authorHandle": "@micdropmoments",
+          "videoUrl": "https://www.instagram.com/reel/DC9xYzAb123/",
+          "caption": "Tom Segura crowd work gone sideways #TomSegura",
+          "hashtags": [
+            "#TomSegura"
+          ],
+          "publishedAt": "2026-11-22T09:15:00Z",
+          "views": 348500,
+          "likes": 22100,
+          "comments": 615,
+          "engagementRate": 6.5,
+          "verificationTier": "tag_date_near_match",
+          "matchExplanation": "Matches campaign tags & launch date; missing required caption phrase: Watch the full special on Netflix"
+        },
+        {
+          "id": "vid_camp_usr_1796_segura_4",
+          "campaignId": "camp_usr_1796_segura",
+          "platform": "YouTube Shorts",
+          "authorHandle": "@podcasthighlights",
+          "videoUrl": "https://www.youtube.com/shorts/9bZkp7q19f0",
+          "caption": "This 30 second bit had the whole theater crying — Watch the full special on Netflix #TomSegura #Preposterous",
+          "hashtags": [
+            "#TomSegura",
+            "#Preposterous"
+          ],
+          "publishedAt": "2026-11-24T21:00:00Z",
+          "views": 289400,
+          "likes": 19400,
+          "comments": 410,
+          "engagementRate": 6.8,
+          "verificationTier": "full_brief_match",
+          "matchExplanation": "Matches campaign tags, launch window, and all applicable brief phrases"
+        },
+        {
+          "id": "vid_camp_usr_1796_segura_5",
+          "campaignId": "camp_usr_1796_segura",
+          "platform": "TikTok",
+          "authorHandle": "@late_night_cuts",
+          "videoUrl": "https://www.tiktok.com/@late_night_cuts/video/743911889900",
+          "caption": "Never tell Tom Segura about your diet — Watch the full special on Netflix #TomSegura #Preposterous",
+          "hashtags": [
+            "#TomSegura",
+            "#Preposterous"
+          ],
+          "publishedAt": "2026-11-25T16:40:00Z",
+          "views": 214700,
+          "likes": 16200,
+          "comments": 350,
+          "engagementRate": 7.7,
+          "verificationTier": "full_brief_match",
+          "matchExplanation": "Matches campaign tags, launch window, and all applicable brief phrases"
+        }
+      ],
+      "topVideos": [
+        {
+          "id": "vid_camp_usr_1796_segura_1",
+          "campaignId": "camp_usr_1796_segura",
+          "platform": "YouTube Shorts",
+          "authorHandle": "@ComedyVaultClips",
+          "videoUrl": "https://www.youtube.com/shorts/dQw4w9WgXcQ",
+          "caption": "Tom Segura loses it talking about airport luggage fees — Watch the full special on Netflix #TomSegura #Preposterous",
+          "hashtags": [
+            "#TomSegura",
+            "#Preposterous"
+          ],
+          "publishedAt": "2026-11-18T14:30:00Z",
+          "views": 684200,
+          "likes": 49200,
+          "comments": 1420,
+          "engagementRate": 7.4,
+          "verificationTier": "full_brief_match",
+          "matchExplanation": "Matches campaign tags, launch window, and all applicable brief phrases"
+        },
+        {
+          "id": "vid_camp_usr_1796_segura_2",
+          "campaignId": "camp_usr_1796_segura",
+          "platform": "TikTok",
+          "authorHandle": "@standupdaily.tv",
+          "videoUrl": "https://www.tiktok.com/@standupdaily.tv/video/743901223344",
+          "caption": "When your friend exaggerates every story — Watch the full special on Netflix #TomSegura #Preposterous",
+          "hashtags": [
+            "#TomSegura",
+            "#Preposterous"
+          ],
+          "publishedAt": "2026-11-20T18:10:00Z",
+          "views": 512900,
+          "likes": 41800,
+          "comments": 980,
+          "engagementRate": 8.3,
+          "verificationTier": "full_brief_match",
+          "matchExplanation": "Matches campaign tags, launch window, and all applicable brief phrases"
+        },
+        {
+          "id": "vid_camp_usr_1796_segura_3",
+          "campaignId": "camp_usr_1796_segura",
+          "platform": "Instagram Reels",
+          "authorHandle": "@micdropmoments",
+          "videoUrl": "https://www.instagram.com/reel/DC9xYzAb123/",
+          "caption": "Tom Segura crowd work gone sideways #TomSegura",
+          "hashtags": [
+            "#TomSegura"
+          ],
+          "publishedAt": "2026-11-22T09:15:00Z",
+          "views": 348500,
+          "likes": 22100,
+          "comments": 615,
+          "engagementRate": 6.5,
+          "verificationTier": "tag_date_near_match",
+          "matchExplanation": "Matches campaign tags & launch date; missing required caption phrase: Watch the full special on Netflix"
+        },
+        {
+          "id": "vid_camp_usr_1796_segura_4",
+          "campaignId": "camp_usr_1796_segura",
+          "platform": "YouTube Shorts",
+          "authorHandle": "@podcasthighlights",
+          "videoUrl": "https://www.youtube.com/shorts/9bZkp7q19f0",
+          "caption": "This 30 second bit had the whole theater crying — Watch the full special on Netflix #TomSegura #Preposterous",
+          "hashtags": [
+            "#TomSegura",
+            "#Preposterous"
+          ],
+          "publishedAt": "2026-11-24T21:00:00Z",
+          "views": 289400,
+          "likes": 19400,
+          "comments": 410,
+          "engagementRate": 6.8,
+          "verificationTier": "full_brief_match",
+          "matchExplanation": "Matches campaign tags, launch window, and all applicable brief phrases"
+        },
+        {
+          "id": "vid_camp_usr_1796_segura_5",
+          "campaignId": "camp_usr_1796_segura",
+          "platform": "TikTok",
+          "authorHandle": "@late_night_cuts",
+          "videoUrl": "https://www.tiktok.com/@late_night_cuts/video/743911889900",
+          "caption": "Never tell Tom Segura about your diet — Watch the full special on Netflix #TomSegura #Preposterous",
+          "hashtags": [
+            "#TomSegura",
+            "#Preposterous"
+          ],
+          "publishedAt": "2026-11-25T16:40:00Z",
+          "views": 214700,
+          "likes": 16200,
+          "comments": 350,
+          "engagementRate": 7.7,
+          "verificationTier": "full_brief_match",
+          "matchExplanation": "Matches campaign tags, launch window, and all applicable brief phrases"
+        }
+      ],
+      "kpis": {
+        "viewsToBeat5th": 214700,
+        "medianViews": 348500,
+        "bestVideoViews": 684200,
+        "avgEngagement": 7.3
+      },
+      "budgetRemaining": 6800,
+      "budgetRemainingPercent": 68,
+      "cpmRate": 2,
+      "maxPayoutPerClip": 1000,
+      "viewsToBeatTop5": 214700,
+      "opportunityScore": 59,
+      "cachedAt": "2026-12-06T14:55:36.571Z",
+      "updatedAt": "2026-12-06T14:55:36.571Z"
+    },
+    {
+      "id": "camp_usr_1796_foltyn",
+      "userId": "usr_1796568936465_sib50e",
+      "crCampaignId": "gta-6-x-foltyn",
+      "campaignSlug": "gta-6-x-foltyn",
+      "url": "https://contentrewards.com/c/campaigns/gta-6-x-foltyn",
+      "title": "GTA 6 x Foltyn Creator Clips",
+      "summary": "Hashtag-less gaming discovery campaign featuring Foltyn GTA 6 reactions and commentary. AI captions, hooks, and Crayo remixes permitted.",
+      "status": "done",
+      "startDate": "2026-11-15",
+      "startDateIsApprox": true,
+      "materialsLocked": false,
+      "diagnostics": [
+        "No mandatory hashtags declared — automatically built keyword queries (\"Foltyn GTA 6\", \"Foltyn\")",
+        "Evaluated 3 platforms ranked by descending views"
+      ],
+      "rules": {
+        "aiBanned": false,
+        "aiBanReasons": [],
+        "mandatoryHashtags": [],
+        "requiredPhrases": [],
+        "requiredBioUrls": [],
+        "contentRules": [
+          {
+            "text": "Focus on Foltyn GTA 6 trailer breakdowns, reactions, and high-energy gaming hooks.",
+            "source": "Campaign page"
+          },
+          {
+            "text": "Clip duration between 15s and 55s with dynamic animated subtitles.",
+            "source": "Campaign page"
+          }
+        ],
+        "prohibitedContent": [
+          {
+            "text": "No static unedited re-uploads or watermarked competitor logos (\"capcut watermark\").",
+            "source": "Campaign page"
+          }
+        ],
+        "otherRequirements": [],
+        "minClipSeconds": 15,
+        "maxClipSeconds": 55
+      },
+      "subjectEntities": [
+        "Foltyn",
+        "GTA 6"
+      ],
+      "searchQueries": [
+        "Foltyn GTA 6",
+        "Foltyn"
+      ],
+      "strictMatchTerms": [
+        "Foltyn",
+        "#Foltyn"
+      ],
+      "materials": [
+        {
+          "id": "mat_foltyn_yt",
+          "type": "Example Channel",
+          "label": "@FoltynClipsHD (YouTube)",
+          "url": "https://www.youtube.com/@FoltynClipsHD",
+          "source": "Campaign page"
+        },
+        {
+          "id": "mat_foltyn_dropbox",
+          "type": "Video",
+          "label": "Dropbox B-Roll & Stream VoDs",
+          "url": "https://www.dropbox.com/sh/foltyngta6/vods",
+          "source": "Campaign page"
+        }
+      ],
+      "platformStats": [
+        {
+          "platform": "TikTok",
+          "status": "done",
+          "foundCount": 1,
+          "matchedTagsDateCount": 1,
+          "passedFullBriefCount": 1
+        },
+        {
+          "platform": "YouTube Shorts",
+          "status": "done",
+          "foundCount": 1,
+          "matchedTagsDateCount": 1,
+          "passedFullBriefCount": 1
+        },
+        {
+          "platform": "Instagram Reels",
+          "status": "done",
+          "foundCount": 1,
+          "matchedTagsDateCount": 1,
+          "passedFullBriefCount": 1
+        }
+      ],
+      "videos": [
+        {
+          "id": "vid_camp_usr_1796_foltyn_1",
+          "campaignId": "camp_usr_1796_foltyn",
+          "platform": "YouTube Shorts",
+          "authorHandle": "@FoltynClipsHD",
+          "videoUrl": "https://www.youtube.com/shorts/3JZ_D3ELwOQ",
+          "caption": "Foltyn reacts to hidden GTA 6 map details you missed!",
+          "hashtags": [
+            "#GTA6",
+            "#Foltyn"
+          ],
+          "publishedAt": "2026-11-24T12:00:00Z",
+          "views": 492000,
+          "likes": 38100,
+          "comments": 890,
+          "engagementRate": 7.9,
+          "verificationTier": "full_brief_match",
+          "matchExplanation": "Matches campaign tags, launch window, and brief rules"
+        },
+        {
+          "id": "vid_camp_usr_1796_foltyn_2",
+          "campaignId": "camp_usr_1796_foltyn",
+          "platform": "TikTok",
+          "authorHandle": "@gta6insiderclips",
+          "videoUrl": "https://www.tiktok.com/@gta6insiderclips/video/743955443322",
+          "caption": "Foltyn breaks down the Vice City leak frame by frame",
+          "hashtags": [
+            "#GTA6"
+          ],
+          "publishedAt": "2026-11-26T15:20:00Z",
+          "views": 318400,
+          "likes": 24900,
+          "comments": 540,
+          "engagementRate": 8,
+          "verificationTier": "full_brief_match",
+          "matchExplanation": "Matches campaign tags, launch window, and brief rules"
+        },
+        {
+          "id": "vid_camp_usr_1796_foltyn_3",
+          "campaignId": "camp_usr_1796_foltyn",
+          "platform": "Instagram Reels",
+          "authorHandle": "@gamingcliphub",
+          "videoUrl": "https://www.instagram.com/reel/DD12AbCdEf/",
+          "caption": "Foltyn losing his mind over GTA 6 physics engine",
+          "hashtags": [
+            "#gaming"
+          ],
+          "publishedAt": "2026-11-27T19:45:00Z",
+          "views": 194000,
+          "likes": 12700,
+          "comments": 210,
+          "engagementRate": 6.7,
+          "verificationTier": "full_brief_match",
+          "matchExplanation": "Matches campaign tags, launch window, and brief rules"
+        }
+      ],
+      "topVideos": [
+        {
+          "id": "vid_camp_usr_1796_foltyn_1",
+          "campaignId": "camp_usr_1796_foltyn",
+          "platform": "YouTube Shorts",
+          "authorHandle": "@FoltynClipsHD",
+          "videoUrl": "https://www.youtube.com/shorts/3JZ_D3ELwOQ",
+          "caption": "Foltyn reacts to hidden GTA 6 map details you missed!",
+          "hashtags": [
+            "#GTA6",
+            "#Foltyn"
+          ],
+          "publishedAt": "2026-11-24T12:00:00Z",
+          "views": 492000,
+          "likes": 38100,
+          "comments": 890,
+          "engagementRate": 7.9,
+          "verificationTier": "full_brief_match",
+          "matchExplanation": "Matches campaign tags, launch window, and brief rules"
+        },
+        {
+          "id": "vid_camp_usr_1796_foltyn_2",
+          "campaignId": "camp_usr_1796_foltyn",
+          "platform": "TikTok",
+          "authorHandle": "@gta6insiderclips",
+          "videoUrl": "https://www.tiktok.com/@gta6insiderclips/video/743955443322",
+          "caption": "Foltyn breaks down the Vice City leak frame by frame",
+          "hashtags": [
+            "#GTA6"
+          ],
+          "publishedAt": "2026-11-26T15:20:00Z",
+          "views": 318400,
+          "likes": 24900,
+          "comments": 540,
+          "engagementRate": 8,
+          "verificationTier": "full_brief_match",
+          "matchExplanation": "Matches campaign tags, launch window, and brief rules"
+        },
+        {
+          "id": "vid_camp_usr_1796_foltyn_3",
+          "campaignId": "camp_usr_1796_foltyn",
+          "platform": "Instagram Reels",
+          "authorHandle": "@gamingcliphub",
+          "videoUrl": "https://www.instagram.com/reel/DD12AbCdEf/",
+          "caption": "Foltyn losing his mind over GTA 6 physics engine",
+          "hashtags": [
+            "#gaming"
+          ],
+          "publishedAt": "2026-11-27T19:45:00Z",
+          "views": 194000,
+          "likes": 12700,
+          "comments": 210,
+          "engagementRate": 6.7,
+          "verificationTier": "full_brief_match",
+          "matchExplanation": "Matches campaign tags, launch window, and brief rules"
+        }
+      ],
+      "kpis": {
+        "viewsToBeat5th": 194000,
+        "medianViews": 318400,
+        "bestVideoViews": 492000,
+        "avgEngagement": 7.5
+      },
+      "budgetRemaining": 4200,
+      "budgetRemainingPercent": 84,
+      "cpmRate": 2.5,
+      "maxPayoutPerClip": 750,
+      "viewsToBeatTop5": 194000,
+      "opportunityScore": 69,
+      "cachedAt": "2026-12-06T14:55:36.571Z",
+      "updatedAt": "2026-12-06T14:55:36.571Z"
     }
   ],
   "remixJobs": [
@@ -14083,6 +15757,78 @@
     }
   ],
   "activities": [
+    {
+      "userId": "usr_1796568936465_sib50e",
+      "type": "admin_adjustment",
+      "title": "Activation Reward: +5 Cr (+$1.00 Credit)",
+      "detail": "Completed checklist milestone \"Log your first tracked clip\". Non-cash studio credits added.",
+      "creditsDelta": 5,
+      "id": "act_1796568975166_scuj12",
+      "createdAt": "2026-12-06T14:56:15.166Z"
+    },
+    {
+      "userId": "usr_1796568936465_sib50e",
+      "type": "video_scan",
+      "title": "Tracked Published Clip (tiktok)",
+      "detail": "Added clip for Tom Segura — Preposterous Clips Bounty — 0 views · $0.00 est.",
+      "creditsDelta": 0,
+      "id": "act_1796568975165_bc4xok",
+      "createdAt": "2026-12-06T14:56:15.165Z"
+    },
+    {
+      "userId": "usr_1796568936465_sib50e",
+      "type": "admin_adjustment",
+      "title": "Creator Account Registered",
+      "detail": "Granted 25 initial credits.",
+      "creditsDelta": 25,
+      "id": "act_1796568936581_zho6am",
+      "createdAt": "2026-12-06T14:55:36.581Z"
+    },
+    {
+      "userId": "usr_1796568936465_sib50e",
+      "type": "video_scan",
+      "title": "Workspace Initialized with Reference Campaigns",
+      "detail": "Loaded Tom Segura — Preposterous and GTA 6 x Foltyn campaign briefs for immediate auditing.",
+      "creditsDelta": 0,
+      "id": "act_1796568936580_cfydgd",
+      "createdAt": "2026-12-06T14:55:36.580Z"
+    },
+    {
+      "userId": "usr_admin_a26b2bdc9292e178",
+      "type": "admin_adjustment",
+      "title": "Activated Promo Code FOUNDING50",
+      "detail": "50% off (2/1000 used).",
+      "creditsDelta": 0,
+      "id": "act_1796567798890_wux5mt",
+      "createdAt": "2026-12-06T14:36:38.890Z"
+    },
+    {
+      "userId": "usr_admin_a26b2bdc9292e178",
+      "type": "admin_adjustment",
+      "title": "Paused Promo Code FOUNDING50",
+      "detail": "50% off (2/1000 used).",
+      "creditsDelta": 0,
+      "id": "act_1796567797958_x3hxc6",
+      "createdAt": "2026-12-06T14:36:37.958Z"
+    },
+    {
+      "userId": "usr_admin_a26b2bdc9292e178",
+      "type": "admin_adjustment",
+      "title": "Support Credit Adjustment (+2 Cr)",
+      "detail": "tfyugih · Balance: 804 Cr",
+      "creditsDelta": 2,
+      "id": "act_1796567761999_gz0sxq",
+      "createdAt": "2026-12-06T14:36:01.999Z"
+    },
+    {
+      "userId": "usr_admin_a26b2bdc9292e178",
+      "type": "admin_adjustment",
+      "title": "Support Ticket Submitted (Campaign URL Issue)",
+      "detail": "Ticket \"dtyfugihkilj\" sent to support queue.",
+      "creditsDelta": 0,
+      "id": "act_1796567726220_o7izot",
+      "createdAt": "2026-12-06T14:35:26.220Z"
+    },
     {
       "userId": "usr_admin_a26b2bdc9292e178",
       "type": "admin_adjustment",
@@ -15112,6 +16858,30 @@
   ],
   "creditLedger": [
     {
+      "userId": "usr_1796568936465_sib50e",
+      "delta": 5,
+      "type": "CREDIT_GRANT",
+      "reason": "Activation Checklist: Log your first tracked clip (+$1.00 Credit)",
+      "id": "led_1796568975166_il86kp",
+      "createdAt": "2026-12-06T14:56:15.166Z"
+    },
+    {
+      "userId": "usr_1796568936465_sib50e",
+      "delta": 25,
+      "type": "CREDIT_GRANT",
+      "reason": "New creator welcome credit grant",
+      "id": "led_1796568936581_f9ulor",
+      "createdAt": "2026-12-06T14:55:36.581Z"
+    },
+    {
+      "userId": "usr_admin_a26b2bdc9292e178",
+      "delta": 2,
+      "type": "ADMIN_ADJUSTMENT",
+      "reason": "tfyugih",
+      "id": "led_1796567761999_whvmh1",
+      "createdAt": "2026-12-06T14:36:01.999Z"
+    },
+    {
       "userId": "usr_admin_a26b2bdc9292e178",
       "delta": -5,
       "reason": "Live campaign scrape & Top 5 audit (cd7530ed-5e39-4d58-b418-75a8206ba4ae)",
@@ -15528,7 +17298,7 @@
   "publishedClips": [
     {
       "id": "pclip_test_1",
-      "userId": "usr_test_1796566003621",
+      "userId": "usr_test_1796571375850",
       "campaignId": "camp_1",
       "campaignTitle": "Test Campaign",
       "platform": "tiktok",
@@ -15539,8 +17309,8 @@
       "maxPayoutPerClip": 500,
       "estimatedEarnings": 100,
       "status": "Paid",
-      "lastSyncedAt": "2026-12-06T14:06:43.621Z",
-      "createdAt": "2026-12-06T14:06:43.621Z",
+      "lastSyncedAt": "2026-12-06T15:36:15.850Z",
+      "createdAt": "2026-12-06T15:36:15.850Z",
       "payoutVerified": true,
       "verifiedPaidAmount": 150
     }
@@ -17846,7 +19616,30 @@
       "createdAt": "2026-01-01T00:00:00.000Z"
     }
   ],
-  "supportTickets": [],
+  "supportTickets": [
+    {
+      "id": "tkt_1796567726220_703i",
+      "userId": "usr_admin_a26b2bdc9292e178",
+      "email": "orcunkaan@gmail.com",
+      "subject": "dtyfugihkilj",
+      "category": "Campaign URL Issue",
+      "message": "yfugihojphugyfghu",
+      "status": "resolved",
+      "replies": [
+        {
+          "id": "trep_1796567762000_0ja3",
+          "sender": "admin",
+          "text": "cgtyfugihoj",
+          "createdAt": "2026-12-06T14:36:01.999Z",
+          "creditDelta": 2
+        }
+      ],
+      "createdAt": "2026-12-06T14:35:26.220Z",
+      "updatedAt": "2026-12-06T14:36:04.066Z",
+      "creditAdjustmentDelta": 2,
+      "adminReply": "cgtyfugihoj"
+    }
+  ],
   "supportThreads": [
     {
       "id": "th_1796413327049_zn2f",
@@ -17856,7 +19649,7 @@
       "status": "open",
       "unreadByAdmin": false,
       "unreadByUser": false,
-      "updatedAt": "2026-12-06T12:43:10.048Z",
+      "updatedAt": "2026-12-06T14:36:01.999Z",
       "messages": [
         {
           "id": "msg_1796413327049_6hoi",
@@ -17893,11 +19686,33 @@
           "sender": "user",
           "text": "SIZI CIMERE SIKAYET EDIYORUM KAPANACAK BU SAAS",
           "createdAt": "2026-12-06T12:42:30.264Z"
+        },
+        {
+          "id": "msg_1796567726220_dajv",
+          "sender": "user",
+          "text": "[dtyfugihkilj]\nyfugihojphugyfghu",
+          "createdAt": "2026-12-06T14:35:26.220Z"
+        },
+        {
+          "id": "msg_1796567762000_m4u4",
+          "sender": "admin",
+          "text": "cgtyfugihoj",
+          "createdAt": "2026-12-06T14:36:01.999Z"
         }
       ]
     }
   ],
   "notifications": [
+    {
+      "userId": "usr_admin_a26b2bdc9292e178",
+      "type": "plan_upgrade",
+      "title": "Support Credit Adjustment Applied",
+      "message": "+2 Studio Credits applied to your wallet regarding ticket \"dtyfugihkilj\".",
+      "dedupeKey": "ticket_credit_tkt_1796567726220_703i_2026-12-06T14:36:01.999Z",
+      "id": "notif_1796567762000_1sgmol",
+      "read": false,
+      "createdAt": "2026-12-06T14:36:02.000Z"
+    },
     {
       "userId": "usr_admin_a26b2bdc9292e178",
       "type": "plan_upgrade",
@@ -24289,9 +26104,16 @@
       "ledger": []
     },
     "usr_admin_a26b2bdc9292e178": {
-      "balance": 802,
+      "balance": 804,
       "monthlyAllocation": 500,
       "ledger": [
+        {
+          "id": "wled_1796567761999_fhsovb",
+          "delta": 2,
+          "type": "ADMIN_ADJUSTMENT",
+          "reason": "tfyugih",
+          "timestamp": "2026-12-06T14:36:01.999Z"
+        },
         {
           "id": "wled_1796560977256_ixmbqp",
           "delta": -5,
@@ -24622,7 +26444,138 @@
       "balance": 100,
       "monthlyAllocation": 500,
       "ledger": []
+    },
+    "usr_test_1796566003621": {
+      "balance": 100,
+      "monthlyAllocation": 500,
+      "ledger": []
+    },
+    "usr_test_1796568215114": {
+      "balance": 100,
+      "monthlyAllocation": 500,
+      "ledger": []
+    },
+    "usr_test_1796568245671": {
+      "balance": 100,
+      "monthlyAllocation": 500,
+      "ledger": []
+    },
+    "usr_test_1796568283251": {
+      "balance": 100,
+      "monthlyAllocation": 500,
+      "ledger": []
+    },
+    "usr_test_1796568316610": {
+      "balance": 100,
+      "monthlyAllocation": 500,
+      "ledger": []
+    },
+    "usr_test_1796568355024": {
+      "balance": 100,
+      "monthlyAllocation": 500,
+      "ledger": []
+    },
+    "usr_test_1796568389186": {
+      "balance": 100,
+      "monthlyAllocation": 500,
+      "ledger": []
+    },
+    "usr_test_1796568428666": {
+      "balance": 100,
+      "monthlyAllocation": 500,
+      "ledger": []
+    },
+    "usr_test_1796568490441": {
+      "balance": 100,
+      "monthlyAllocation": 500,
+      "ledger": []
+    },
+    "usr_test_1796568524332": {
+      "balance": 100,
+      "monthlyAllocation": 500,
+      "ledger": []
+    },
+    "usr_test_1796568573090": {
+      "balance": 100,
+      "monthlyAllocation": 500,
+      "ledger": []
+    },
+    "usr_test_1796568609519": {
+      "balance": 100,
+      "monthlyAllocation": 500,
+      "ledger": []
+    },
+    "usr_test_1796568638938": {
+      "balance": 100,
+      "monthlyAllocation": 500,
+      "ledger": []
+    },
+    "usr_test_1796568668301": {
+      "balance": 100,
+      "monthlyAllocation": 500,
+      "ledger": []
+    },
+    "usr_test_1796568818372": {
+      "balance": 100,
+      "monthlyAllocation": 500,
+      "ledger": []
+    },
+    "usr_test_1796568853590": {
+      "balance": 100,
+      "monthlyAllocation": 500,
+      "ledger": []
+    },
+    "usr_1796568936465_sib50e": {
+      "balance": 30,
+      "monthlyAllocation": 25,
+      "ledger": [
+        {
+          "id": "wled_1796568975166_fmluh7",
+          "delta": 5,
+          "type": "CREDIT_GRANT",
+          "reason": "Activation Checklist: Log your first tracked clip (+$1.00 Credit)",
+          "timestamp": "2026-12-06T14:56:15.166Z"
+        },
+        {
+          "id": "wled_init_1796568936465",
+          "delta": 25,
+          "type": "CREDIT_GRANT",
+          "reason": "New creator welcome credit grant",
+          "timestamp": "2026-12-06T14:55:36.465Z"
+        }
+      ]
+    },
+    "usr_test_1796569773232": {
+      "balance": 100,
+      "monthlyAllocation": 500,
+      "ledger": []
+    },
+    "usr_test_1796570178887": {
+      "balance": 100,
+      "monthlyAllocation": 500,
+      "ledger": []
+    },
+    "usr_test_1796570724667": {
+      "balance": 100,
+      "monthlyAllocation": 500,
+      "ledger": []
+    },
+    "usr_test_1796570775679": {
+      "balance": 100,
+      "monthlyAllocation": 500,
+      "ledger": []
     }
   },
-  "adminAuditLogs": []
+  "adminAuditLogs": [
+    {
+      "actorEmail": "orcunkaan@gmail.com",
+      "action": "credit_adjustment",
+      "targetEmail": "orcunkaan@gmail.com",
+      "detail": "Support ticket tkt_1796567726220_703i: +2 Cr (tfyugih)",
+      "id": "audlog_1796567762000_8ocga",
+      "createdAt": "2026-12-06T14:36:02.000Z"
+    }
+  ],
+  "usedReceiptHashes": [],
+  "processedWhopEventIds": []
 }

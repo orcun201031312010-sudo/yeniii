@@ -176,7 +176,8 @@ export interface AdminAuditLogEntry {
     | 'cookie_update'
     | 'user_manage'
     | 'role_change'
-    | 'maintenance_update';
+    | 'maintenance_update'
+    | 'payout_review';
   targetEmail?: string;
   detail: string;
   createdAt: string;
@@ -216,11 +217,42 @@ export interface PublishedClip {
   receiptHash?: string;
   receiptVerifiedAt?: string;
   receiptAuditSummary?: string;
-  receiptStatus?: 'Paid' | 'Completed' | 'Pending Admin Review';
+  receiptStatus?: 'Paid' | 'Completed' | 'Pending Admin Review' | 'Rejected';
   receiptMerchant?: string;
+  pendingVerifiedAmount?: number;
+  receiptDate?: string;
+  receiptSubmittedAt?: string;
+  receiptConfidence?: number;
+  receiptImagePath?: string;
+  receiptReviewedBy?: string;
+  receiptReviewedAt?: string;
+  receiptRejectedReason?: string;
   notes?: string;
   lastSyncedAt: string;
   createdAt: string;
+}
+
+export interface AdminPayoutReviewItem {
+  clipId: string;
+  clip?: PublishedClip;
+  userId: string;
+  userEmail: string;
+  userHandle?: string;
+  userName?: string;
+  campaignId: string;
+  campaignTitle: string;
+  videoUrl: string;
+  platform: PublishedClip['platform'];
+  views: number;
+  cpmRate: number;
+  maxPayoutPerClip?: number;
+  pendingVerifiedAmount: number;
+  pendingAmountUsd?: number;
+  receiptConfidence?: number;
+  receiptDate?: string;
+  receiptAuditSummary?: string;
+  submittedAt: string;
+  receiptImagePath?: string;
 }
 
 export interface FeaturedCampaignItem {
@@ -422,7 +454,10 @@ export interface CampaignChannelFit {
 
 export type PublicUser = Omit<
   User,
-  'passwordHash' | 'personalCrCookiesEncrypted' | 'crayoApiKeyEncrypted'
+  | 'passwordHash'
+  | 'personalCrCookiesEncrypted'
+  | 'crayoApiKeyEncrypted'
+  | 'signupIp'
 > & {
   role?: 'admin' | 'moderator' | 'creator';
   ownPlanTier?: PlanTier;

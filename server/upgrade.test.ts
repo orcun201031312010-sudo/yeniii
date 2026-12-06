@@ -69,8 +69,12 @@ test('Clipfy SaaS upgrade: tracker PATCH, campaign pin/delete, workspace-meta, f
       assert.equal(userAuth.user.planTier, 'free');
       assert.equal(userAuth.user.suspended, false);
 
-      // Seed 2 campaigns for creator
+      // Seed 2 campaigns + Account Vault handle for creator
       mutateDb((draft) => {
+        const u = draft.users.find((item) => item.id === userAuth.user.id);
+        if (u) {
+          u.accountVault = ['@clipper'];
+        }
         draft.campaigns.push(
           {
             id: 'cmp_up_1',

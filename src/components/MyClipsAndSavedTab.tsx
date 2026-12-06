@@ -181,10 +181,18 @@ export function MyClipsAndSavedTab({
     useState<PublishedClipStatus>('Pending Review');
   const [submittingClip, setSubmittingClip] = useState(false);
   const [addBurst, setAddBurst] = useState(false);
+  const [ownershipError, setOwnershipError] = useState<string | null>(null);
+  const [vaultHandleDraft, setVaultHandleDraft] = useState<string>('');
+  const [savingVaultHandle, setSavingVaultHandle] = useState(false);
 
-  // Inline edits
+  // Inline edits & Receipt upload
   const [viewDrafts, setViewDrafts] = useState<Record<string, string>>({});
   const [busyClipId, setBusyClipId] = useState<string | null>(null);
+  const [verifyingClipId, setVerifyingClipId] = useState<string | null>(null);
+  const [manualReviewPromptClipId, setManualReviewPromptClipId] = useState<string | null>(null);
+  const [manualReviewReasons, setManualReviewReasons] = useState<Record<string, string>>({});
+  const receiptInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const pendingManualReceiptFiles = useRef<Record<string, File>>({});
 
   // Saved campaigns search/action & Arbitrage Matrix compare
   const [savedSearch, setSavedSearch] = useState('');
@@ -344,6 +352,7 @@ export function MyClipsAndSavedTab({
     e.preventDefault();
     if (!selectedCampaignId || !postUrl.trim()) return;
     setSubmittingClip(true);
+    setOwnershipError(null);
     try {
       const payload = await api.addTrackerClip({
         campaignId: selectedCampaignId,
@@ -359,6 +368,7 @@ export function MyClipsAndSavedTab({
       playScanComplete();
       setPostUrl('');
       setInitialViews('0');
+      setOwnershipError(null);
       setAddBurst(true);
       window.setTimeout(() => setAddBurst(false), 1100);
       pushToast({
@@ -367,13 +377,142 @@ export function MyClipsAndSavedTab({
         detail: 'Added to your personal payout tracker.',
       });
     } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Check the URL and campaign selection.';
+      const status = (err as { status?: number }).status;
+      if (status === 403 || msg.toLowerCase().includes('account vault')) {
+        setOwnershipError(msg);
+        const match = postUrl.trim().match(/\/@([a-zA-Z0-9._-]{1,64})/i);
+        if (match?.[1] && !vaultHandleDraft.trim()) {
+          setVaultHandleDraft(`@${match[1]}`);
+        }
+      }
       pushToast({
         kind: 'error',
         title: 'Could Not Log Clip',
-        detail: err instanceof Error ? err.message : 'Check the URL and campaign selection.',
+        detail: msg,
       });
     } finally {
       setSubmittingClip(false);
+    }
+  }
+
+  async function handleQuickSaveVaultHandle(e: React.FormEvent) {
+    e.preventDefault();
+    const cleaned = vaultHandleDraft.trim().replace(/^@+/, '');
+    if (!cleaned) return;
+    const formatted = `@${cleaned}`;
+    const existing = Array.isArray(user?.accountVault) ? user.accountVault : [];
+    const merged = Array.from(
+      new Set(
+        [...existing, formatted].map((h) => h.trim()).filter(Boolean)
+      )
+    );
+    setSavingVaultHandle(true);
+    try {
+      const res = await api.updateProfile({ accountVault: merged });
+      onUserUpdated?.(res.user);
+      setOwnershipError(null);
+      setVaultHandleDraft('');
+      pushToast({
+        kind: 'success',
+        title: 'Account Vault Updated',
+        detail: `Added ${formatted} to your verified posting handles. Click Add to log your clip.`,
+      });
+    } catch (err) {
+      pushToast({
+        kind: 'error',
+        title: 'Could Not Save Handle',
+        detail: err instanceof Error ? err.message : 'Unable to update Account Vault.',
+      });
+    } finally {
+      setSavingVaultHandle(false);
+    }
+  }
+
+  async function handleReceiptUpload(
+    clipId: string,
+    file: File | null,
+    forceManualReview = false
+  ) {
+    if (!file) return;
+    setVerifyingClipId(clipId);
+    try {
+      const res = await api.verifyClipPayout(clipId, file, forceManualReview);
+      setManualReviewPromptClipId(null);
+      delete pendingManualReceiptFiles.current[clipId];
+      const refreshed = await api.listTrackerClips();
+      setTracker(refreshed);
+      onTrackerUpdated?.(refreshed);
+      if (res.user) {
+        onUserUpdated?.(res.user);
+      }
+      playScanComplete();
+      if (res.pendingReview) {
+        const amt = Number(res.pendingVerifiedAmount || 0).toLocaleString('en-US', {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        });
+        pushToast({
+          kind: 'info',
+          title: 'Pending Admin Review',
+          detail:
+            res.message ||
+            `Receipt for $${amt} queued for manual Admin approval before payout credits are granted.`,
+        });
+      } else {
+        const amt = Number(res.verifiedAmount || 0).toLocaleString('en-US', {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        });
+        pushToast({
+          kind: 'success',
+          title: 'Payout Receipt Verified',
+          detail:
+            res.message ||
+            `Verified $${amt} payout${
+              typeof res.creditsAwarded === 'number' && res.creditsAwarded > 0
+                ? ` (+${res.creditsAwarded} Studio Credits)`
+                : ''
+            }.`,
+        });
+      }
+    } catch (err: any) {
+      const isTransient =
+        err?.isTransientAiOutage ||
+        err?.status === 503 ||
+        err?.status === 429 ||
+        err?.isNonJsonResponse ||
+        (err instanceof Error &&
+          (err.message.includes('temporarily busy') ||
+           err.message.includes('503') ||
+           err.message.includes('429') ||
+           err.message.includes('returned HTTP') ||
+           err.message.includes('manual Admin review')));
+      if (isTransient) {
+        pendingManualReceiptFiles.current[clipId] = file;
+        setManualReviewPromptClipId(clipId);
+        const detailMsg =
+          err instanceof Error
+            ? err.message
+            : 'AI Vision Auditor is temporarily busy. Click Submit for Manual Admin Review below to queue your receipt instantly.';
+        setManualReviewReasons((prev) => ({ ...prev, [clipId]: detailMsg }));
+        pushToast({
+          kind: 'info',
+          title: 'AI Vision Auditor Busy',
+          detail: detailMsg,
+        });
+      } else {
+        pushToast({
+          kind: 'error',
+          title: 'Receipt Audit Rejected',
+          detail: err instanceof Error ? err.message : 'Unable to verify payout screenshot.',
+        });
+      }
+    } finally {
+      setVerifyingClipId(null);
+      const input = receiptInputRefs.current[clipId];
+      if (input) input.value = '';
     }
   }
 
@@ -1356,6 +1495,58 @@ export function MyClipsAndSavedTab({
           </div>
         </form>
 
+        {ownershipError && (
+          <div
+            role="alert"
+            className="rounded-xl bg-amber-500/10 border border-amber-500/30 p-3.5 space-y-2.5"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-2 text-xs text-amber-200 leading-relaxed">
+                <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" strokeWidth={1.75} />
+                <div>
+                  <div className="font-semibold text-amber-300">
+                    Account Vault Ownership Verification Required
+                  </div>
+                  <div className="text-amber-200/90">{ownershipError}</div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOwnershipError(null)}
+                aria-label="Dismiss ownership notice"
+                className="text-amber-300/70 hover:text-amber-200 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <form
+              onSubmit={handleQuickSaveVaultHandle}
+              className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2"
+            >
+              <input
+                type="text"
+                value={vaultHandleDraft}
+                onChange={(e) => setVaultHandleDraft(e.target.value)}
+                placeholder="@your_posting_handle"
+                aria-label="Add posting handle to Account Vault"
+                className="flex-1 h-8 px-3 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-emerald-500/50 focus:outline-none text-xs font-code text-zinc-100 placeholder:text-zinc-600"
+              />
+              <button
+                type="submit"
+                disabled={savingVaultHandle || !vaultHandleDraft.trim()}
+                className="h-8 px-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-zinc-950 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 transition-colors"
+              >
+                {savingVaultHandle ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Plus className="w-3.5 h-3.5" />
+                )}
+                <span>Save to Account Vault</span>
+              </button>
+            </form>
+          </div>
+        )}
+
         {/* 6. Clean Activity Clip Feed + Filter Dropdown Pills + Geometric Empty State */}
         <div ref={activitySectionRef} className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1476,6 +1667,38 @@ export function MyClipsAndSavedTab({
                         <span className="font-medium text-zinc-100">
                           {clip.campaignTitle}
                         </span>
+                        {clip.receiptStatus === 'Pending Admin Review' && (
+                          <span className="px-2 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/25 text-[11px] font-medium font-mono-num text-amber-300">
+                            Pending Admin Review ($
+                            {Number(clip.pendingVerifiedAmount || 0).toLocaleString('en-US', {
+                              minimumFractionDigits: 2,
+                              maximumFractionDigits: 2,
+                            })}
+                            )
+                          </span>
+                        )}
+                        {clip.payoutVerified && clip.receiptStatus !== 'Pending Admin Review' && (
+                          <span className="px-2 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/25 text-[11px] font-medium font-mono-num text-emerald-300">
+                            Verified Paid ($
+                            {Number(
+                              clip.verifiedPaidAmount ?? clip.estimatedEarnings ?? 0
+                            ).toLocaleString('en-US', {
+                              minimumFractionDigits: 2,
+                              maximumFractionDigits: 2,
+                            })}
+                            )
+                          </span>
+                        )}
+                        {!clip.payoutVerified &&
+                          clip.receiptStatus !== 'Pending Admin Review' &&
+                          clip.receiptRejectedReason && (
+                            <span
+                              title={clip.receiptRejectedReason}
+                              className="px-2 py-0.5 rounded-md bg-rose-500/10 border border-rose-500/25 text-[11px] font-medium text-rose-300"
+                            >
+                              Receipt Declined
+                            </span>
+                          )}
                         {clip.budgetBurnWarning && (
                           <span className="px-2 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/20 text-[11px] font-medium text-amber-400">
                             {typeof clip.campaignBudgetPercent === 'number'
@@ -1507,6 +1730,48 @@ export function MyClipsAndSavedTab({
                           ? ` · Synced ${new Date(clip.lastSyncedAt).toLocaleString('en-US')}`
                           : ''}
                       </div>
+                      {manualReviewPromptClipId === clip.id && (
+                        <div className="mt-2 p-3 rounded-lg bg-amber-500/10 border border-amber-500/25 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs">
+                          <span className="text-amber-200">
+                            {manualReviewReasons[clip.id] ||
+                              'AI Vision Auditor is temporarily busy. Submit this receipt for manual Admin review.'}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={verifyingClipId === clip.id}
+                            onClick={async () => {
+                              setVerifyingClipId(clip.id);
+                              try {
+                                const res = await api.manualReviewPayout(clip.id);
+                                setManualReviewPromptClipId(null);
+                                delete pendingManualReceiptFiles.current[clip.id];
+                                const refreshed = await api.listTrackerClips();
+                                setTracker(refreshed);
+                                onTrackerUpdated?.(refreshed);
+                                if (res.user) {
+                                  onUserUpdated?.(res.user);
+                                }
+                                pushToast({
+                                  kind: 'info',
+                                  title: 'Pending Admin Review',
+                                  detail: 'Receipt queued for manual Admin review.',
+                                });
+                              } catch (err) {
+                                pushToast({
+                                  kind: 'error',
+                                  title: 'Manual Review Submission Failed',
+                                  detail: err instanceof Error ? err.message : 'Unable to queue clip for manual review.',
+                                });
+                              } finally {
+                                setVerifyingClipId(null);
+                              }
+                            }}
+                            className="px-3 py-1.5 rounded-md bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold cursor-pointer disabled:opacity-50 transition-colors whitespace-nowrap"
+                          >
+                            Submit for Manual Admin Review
+                          </button>
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1518,6 +1783,9 @@ export function MyClipsAndSavedTab({
                         {PIPELINE_STAGES.map((stage) => {
                           const currentStage = normalizeClipPayoutStage(clip.status);
                           const active = currentStage === stage;
+                          const lockedPaid =
+                            stage === 'Paid' &&
+                            clip.receiptStatus === 'Pending Admin Review';
                           const activeStyle =
                             stage === 'Paid'
                               ? 'bg-emerald-500/15 border border-emerald-500/35 text-emerald-400'
@@ -1528,17 +1796,24 @@ export function MyClipsAndSavedTab({
                             <button
                               key={stage}
                               type="button"
-                              disabled={isBusy}
+                              disabled={isBusy || lockedPaid}
+                              title={
+                                lockedPaid
+                                  ? 'Locked while receipt is Pending Admin Review'
+                                  : undefined
+                              }
                               aria-pressed={active}
                               onClick={() => {
-                                if (!active) {
+                                if (!active && !lockedPaid) {
                                   void handleUpdateClip(clip.id, { status: stage });
                                 }
                               }}
-                              className={`h-7 px-2 rounded-md text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors border ${
-                                active
-                                  ? activeStyle
-                                  : 'border-transparent text-zinc-500 hover:text-zinc-200'
+                              className={`h-7 px-2 rounded-md text-[11px] font-medium whitespace-nowrap transition-colors border ${
+                                lockedPaid
+                                  ? 'border-transparent text-zinc-600 opacity-50 cursor-not-allowed'
+                                  : active
+                                  ? `${activeStyle} cursor-pointer`
+                                  : 'border-transparent text-zinc-500 hover:text-zinc-200 cursor-pointer'
                               }`}
                             >
                               {stage}
@@ -1546,6 +1821,39 @@ export function MyClipsAndSavedTab({
                           );
                         })}
                       </div>
+
+                      {!clip.payoutVerified && clip.receiptStatus !== 'Pending Admin Review' && (
+                        <>
+                          <input
+                            ref={(el) => {
+                              receiptInputRefs.current[clip.id] = el;
+                            }}
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp"
+                            className="hidden"
+                            aria-label={`Upload payout receipt for clip ${clip.id}`}
+                            onChange={(e) => {
+                              const file = e.target.files?.[0] || null;
+                              void handleReceiptUpload(clip.id, file);
+                            }}
+                          />
+                          <button
+                            type="button"
+                            disabled={verifyingClipId === clip.id || isBusy}
+                            onClick={() => receiptInputRefs.current[clip.id]?.click()}
+                            className="h-8 px-2.5 rounded-lg bg-[#141417] hover:bg-zinc-800 border border-zinc-800 hover:border-emerald-500/40 text-xs font-medium text-emerald-400 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-50 transition-colors"
+                          >
+                            {verifyingClipId === clip.id ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.75} />
+                            ) : (
+                              <Receipt className="w-3.5 h-3.5" strokeWidth={1.75} />
+                            )}
+                            <span>
+                              {verifyingClipId === clip.id ? 'Auditing...' : 'Verify Payout'}
+                            </span>
+                          </button>
+                        </>
+                      )}
 
                       <div className="flex items-center gap-1.5">
                         <input

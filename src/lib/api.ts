@@ -6,6 +6,7 @@ import type {
   AdminAuditFeedItem,
   AdminLedgerItem,
   AdminOverview,
+  AdminPayoutReviewItem,
   AdminSystemHealthResponse,
   AdminTelemetrySummary,
   BatchScanResponse,
@@ -61,6 +62,7 @@ import type {
   WorkspaceMetaPayload,
   YouTubeTimestampsResult,
 } from '../../shared/types';
+import { compressReceiptImage } from './imageCompression';
 
 const AUTH_STORAGE_KEY = 'clipfy_auth_token';
 
@@ -113,33 +115,51 @@ async function apiRequest<T>(
     headers,
   });
 
+  const contentType = resp.headers.get('content-type') || '';
   const rawText = await resp.text();
-  let data: (T & { error?: string }) | null = null;
+  let data: (T & { error?: string; code?: string; retryAfterSeconds?: number }) | null = null;
   if (rawText.trim()) {
     try {
-      data = JSON.parse(rawText) as T & { error?: string };
+      data = JSON.parse(rawText) as T & { error?: string; code?: string; retryAfterSeconds?: number };
     } catch {
       data = null;
     }
   }
 
   if (!resp.ok) {
-    const diagnostic = rawText.trim() ? rawText.trim().slice(0, 140) : `HTTP ${resp.status} (Empty)`;
+    const isHtml =
+      contentType.includes('text/html') ||
+      rawText.includes('<html') ||
+      rawText.includes('<!doctype') ||
+      rawText.includes('<!DOCTYPE');
+    const diagnostic = isHtml
+      ? `API endpoint unreachable (HTTP ${resp.status})`
+      : rawText.trim()
+      ? rawText.trim().slice(0, 140)
+      : `HTTP ${resp.status}`;
     const err = new Error(
-      data?.error || `HTTP ${resp.status}: ${diagnostic}`
+      data?.error || diagnostic
     ) as Error & { status?: number; code?: string; retryAfterSeconds?: number };
     err.status = resp.status;
-    const maybeCode = (data as { code?: unknown } | null)?.code;
+    const maybeCode = data?.code;
     if (typeof maybeCode === 'string') {
       err.code = maybeCode;
     }
-    const maybeRetry = (data as { retryAfterSeconds?: unknown } | null)?.retryAfterSeconds;
+    const maybeRetry = data?.retryAfterSeconds;
     if (typeof maybeRetry === 'number' && Number.isFinite(maybeRetry)) {
       err.retryAfterSeconds = maybeRetry;
     }
     throw err;
   }
   if (!data || typeof data !== 'object') {
+    const isHtml =
+      contentType.includes('text/html') ||
+      rawText.includes('<html') ||
+      rawText.includes('<!doctype') ||
+      rawText.includes('<!DOCTYPE');
+    if (isHtml) {
+      throw new Error(`API endpoint unreachable (HTTP ${resp.status}). Please try again.`);
+    }
     const diagnostic = rawText.trim() ? rawText.trim().slice(0, 160) : `HTTP ${resp.status} (Empty)`;
     throw new Error(`HTTP ${resp.status}: ${diagnostic}`);
   }
@@ -640,7 +660,7 @@ export const api = {
     }),
 
   // Published Clips & Live Earnings Tracker
-  listTrackerClips: () => apiRequest<TrackerPayload>('/api/tracker/clips'),
+  listTrackerClips: () => apiRequest<TrackerPayload>('/api/clips'),
   addTrackerClip: (payload: {
     campaignId: string;
     channelKitId?: string;
@@ -649,7 +669,7 @@ export const api = {
     status?: PublishedClipStatus;
     notes?: string;
   }) =>
-    apiRequest<TrackerPayload & { user?: PublicUser }>('/api/tracker/clips', {
+    apiRequest<TrackerPayload & { clip?: PublishedClip; clips?: PublishedClip[]; user?: PublicUser }>('/api/clips', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
@@ -661,7 +681,7 @@ export const api = {
       notes?: string;
     }
   ) =>
-    apiRequest<TrackerPayload>(`/api/tracker/clips/${id}`, {
+    apiRequest<TrackerPayload>(`/api/clips/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
@@ -677,7 +697,7 @@ export const api = {
       body: JSON.stringify(payload || {}),
     }),
   deleteTrackerClip: (id: string) =>
-    apiRequest<TrackerPayload>(`/api/tracker/clips/${id}`, {
+    apiRequest<TrackerPayload>(`/api/clips/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     }),
   updateMonthlyGoal: (monthlyGoalUsd: number) =>
@@ -1136,6 +1156,7 @@ export const api = {
   updateProfile: (payload: {
     name?: string;
     handle?: string;
+    accountVault?: string[];
     showOnLeaderboard?: boolean;
     leaderboardPrivacy?: 'public' | 'masked';
   }) =>
@@ -1270,6 +1291,23 @@ export const api = {
       };
     }>(query ? `/api/admin/ledger?${query}` : '/api/admin/ledger');
   },
+  adminGetPayoutReviews: () =>
+    apiRequest<{ ok: boolean; reviews: AdminPayoutReviewItem[] }>(
+      '/api/admin/payout-reviews'
+    ),
+  adminDecidePayoutReview: (
+    clipId: string,
+    payload: { decision: 'approve' | 'reject'; reason?: string }
+  ) =>
+    apiRequest<{
+      ok: boolean;
+      decision: 'approve' | 'reject';
+      clip: PublishedClip;
+      user?: PublicUser;
+    }>(`/api/admin/payout-reviews/${encodeURIComponent(clipId)}/decision`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   adminActionSupportTicket: (
     id: string,
     payload: {
@@ -1365,12 +1403,132 @@ export const api = {
   disconnectWhop: () => apiRequest<{ ok: boolean; user: PublicUser }>('/api/settings/whop/disconnect', {
     method: 'POST',
   }),
-  verifyClipPayout: (clipId: string, file: File) => {
-    const formData = new FormData();
-    formData.append('receipt', file);
-    return apiRequest<any>(`/api/tracker/clips/${clipId}/verify-payout`, {
+  verifyClipPayout: async (
+    clipId: string,
+    fileOrPayload: File | { imageDataUrl: string; fileName?: string },
+    forceManualReview = false
+  ) => {
+    let imageDataUrl: string;
+    let fileName = 'receipt.jpg';
+
+    if (fileOrPayload instanceof File) {
+      fileName = fileOrPayload.name;
+      imageDataUrl = await compressReceiptImage(fileOrPayload);
+    } else {
+      imageDataUrl = fileOrPayload.imageDataUrl;
+      fileName = fileOrPayload.fileName || 'receipt.jpg';
+    }
+
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+    if (inMemoryAuthToken) {
+      headers['Authorization'] = `Bearer ${inMemoryAuthToken}`;
+    }
+
+    try {
+      const resp = await fetch('/api/verify-payout', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          clipId,
+          imageDataUrl,
+          fileName,
+          forceManualReview,
+        }),
+      });
+
+      const contentType = resp.headers.get('content-type') || '';
+      const rawText = await resp.text();
+      let data: any = null;
+      if (rawText.trim() && contentType.includes('application/json')) {
+        try {
+          data = JSON.parse(rawText);
+        } catch {
+          data = null;
+        }
+      }
+
+      if (!resp.ok) {
+        if (!data || typeof data !== 'object') {
+          const err = new Error(
+            `Verification service returned HTTP ${resp.status}. Please retry or submit for manual Admin review.`
+          ) as Error & { status?: number; isTransientAiOutage?: boolean; isNonJsonResponse?: boolean };
+          err.status = resp.status;
+          err.isTransientAiOutage = true;
+          err.isNonJsonResponse = true;
+          throw err;
+        }
+        const isTransient = Boolean(
+          data.isTransientAiOutage ||
+          resp.status === 503 ||
+          resp.status === 429
+        );
+        const err = new Error(
+          data.error || `Verification service returned HTTP ${resp.status}. Please retry or submit for manual Admin review.`
+        ) as Error & { status?: number; isTransientAiOutage?: boolean };
+        err.status = resp.status;
+        err.isTransientAiOutage = isTransient;
+        throw err;
+      }
+
+      if (!data || typeof data !== 'object') {
+        const err = new Error(
+          `Verification service returned HTTP ${resp.status}. Please retry or submit for manual Admin review.`
+        ) as Error & { status?: number; isTransientAiOutage?: boolean; isNonJsonResponse?: boolean };
+        err.status = resp.status;
+        err.isTransientAiOutage = true;
+        err.isNonJsonResponse = true;
+        throw err;
+      }
+
+      return data as {
+        ok?: boolean;
+        status?: string;
+        pendingReview?: boolean;
+        pendingVerifiedAmount?: number;
+        verifiedAmount?: number;
+        creditsAwarded?: number;
+        message?: string;
+        clip?: PublishedClip;
+        user?: PublicUser;
+        error?: string;
+        isTransientAiOutage?: boolean;
+      };
+    } catch (err: any) {
+      if (err?.isNonJsonResponse) {
+        throw err;
+      }
+      const msg = err instanceof Error ? err.message : String(err);
+      if (
+        msg.includes('unexpected response') ||
+        msg.includes('<!doctype') ||
+        msg.includes('<html') ||
+        msg.includes('unreachable')
+      ) {
+        const status = err?.status || 500;
+        const fallbackErr = new Error(
+          `Verification service returned HTTP ${status}. Please retry or submit for manual Admin review.`
+        ) as Error & { status?: number; isTransientAiOutage?: boolean; isNonJsonResponse?: boolean };
+        fallbackErr.status = status;
+        fallbackErr.isTransientAiOutage = true;
+        fallbackErr.isNonJsonResponse = true;
+        throw fallbackErr;
+      }
+      throw err;
+    }
+  },
+  manualReviewPayout: (clipId: string) => {
+    return apiRequest<{
+      ok?: boolean;
+      status?: string;
+      pendingReview?: boolean;
+      clip?: PublishedClip;
+      user?: PublicUser;
+      error?: string;
+    }>('/api/clips/manual-review', {
       method: 'POST',
-      body: formData,
+      body: JSON.stringify({ clipId }),
     });
   },
 };

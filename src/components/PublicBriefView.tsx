@@ -15,7 +15,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { SharedCampaignSnapshot } from '../../shared/types';
-import { selectPrimaryRequiredBioUrl } from '../../shared/engine';
+import { sanitizeHtmlText, selectPrimaryRequiredBioUrl } from '../../shared/engine';
 import { api } from '../lib/api';
 import { ClipfyLogo, SliceMascot3D } from './BrandMark';
 
@@ -182,7 +182,7 @@ export function PublicBriefView({
                       Opportunity {snapshot.opportunityScore.toLocaleString('en-US')}/100
                     </span>
                     <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#09090B] border border-zinc-800 text-[11px] font-code text-zinc-300">
-                      Shared by {snapshot.creatorMasked}
+                      Shared by {sanitizeHtmlText(snapshot.creatorMasked)}
                     </span>
                     <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#09090B] border border-zinc-800 text-[11px] font-code text-zinc-400">
                       Snapshot {new Date(snapshot.createdAt).toLocaleDateString('en-US', {
@@ -194,12 +194,12 @@ export function PublicBriefView({
                   </div>
 
                   <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-zinc-100 break-words">
-                    {snapshot.title}
+                    {sanitizeHtmlText(snapshot.title)}
                   </h1>
 
                   {snapshot.summary && (
                     <p className="text-sm text-zinc-400 leading-relaxed max-w-3xl">
-                      {snapshot.summary}
+                      {sanitizeHtmlText(snapshot.summary)}
                     </p>
                   )}
 
@@ -280,7 +280,7 @@ export function PublicBriefView({
                     Start Date Cutoff
                   </div>
                   <div className="text-sm font-semibold text-zinc-100 mt-1.5 font-code">
-                    {snapshot.cutoffDate || 'Not specified'}
+                    {snapshot.cutoffDate ? sanitizeHtmlText(snapshot.cutoffDate) : 'Not specified'}
                     {snapshot.startDateIsApprox ? ' (Est.)' : ''}
                   </div>
                 </div>
@@ -335,7 +335,7 @@ export function PublicBriefView({
                           key={m}
                           className="px-2.5 py-1 rounded-md bg-[#09090B] border border-zinc-800 text-xs font-code text-zinc-200"
                         >
-                          {m}
+                          {sanitizeHtmlText(m)}
                         </span>
                       ))}
                     </div>
@@ -356,7 +356,7 @@ export function PublicBriefView({
                           key={tag}
                           className="px-2.5 py-1 rounded-md bg-emerald-500/10 border border-emerald-500/25 text-xs font-code text-emerald-300"
                         >
-                          {tag}
+                          {sanitizeHtmlText(tag)}
                         </span>
                       ))}
                     </div>
@@ -376,7 +376,7 @@ export function PublicBriefView({
                           key={`${phrase.text}-${idx}`}
                           className="text-xs text-zinc-300 bg-[#09090B] border border-zinc-800 rounded-lg px-3 py-2"
                         >
-                          {phrase.text}
+                          {sanitizeHtmlText(phrase.text)}
                         </li>
                       ))}
                     </ul>
@@ -403,7 +403,7 @@ export function PublicBriefView({
                           className="flex items-start gap-2.5 text-xs text-zinc-300 leading-relaxed bg-[#09090B] border border-zinc-800 rounded-lg p-3"
                         >
                           <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
-                          <span>{rule.text}</span>
+                          <span>{sanitizeHtmlText(rule.text)}</span>
                         </li>
                       ))}
                     </ul>
@@ -424,7 +424,7 @@ export function PublicBriefView({
                           key={`${idx}-${item.text.slice(0, 20)}`}
                           className="text-xs text-rose-200/90 bg-rose-500/10 border border-rose-500/25 rounded-lg px-3 py-2"
                         >
-                          {item.text}
+                          {sanitizeHtmlText(item.text)}
                         </li>
                       ))}
                     </ul>
@@ -460,10 +460,10 @@ export function PublicBriefView({
                             </span>
                           </div>
                           <p className="text-xs font-medium text-zinc-200 line-clamp-2">
-                            {video.title || video.caption || 'Matching clip'}
+                            {sanitizeHtmlText(video.title || video.caption || 'Matching clip')}
                           </p>
                           <p className="text-[11px] text-zinc-500 font-code truncate">
-                            {video.authorHandle || '@creator'}
+                            {sanitizeHtmlText(video.authorHandle || '@creator')}
                           </p>
                         </div>
                         {safeVideoUrl && (

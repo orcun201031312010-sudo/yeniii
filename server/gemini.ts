@@ -4236,6 +4236,8 @@ export interface ReceiptAuditResult {
   recipientHandleOrEmail: string;
   campaignOrMerchantName: string;
   receiptDate?: string;
+  tamperingDetected: boolean;
+  tamperingReasons: string[];
   confidence: number;
   reason: string;
 }
@@ -4245,11 +4247,23 @@ export async function auditPayoutReceiptWithGemini(params: {
   mimeType: string;
   campaignTitle?: string;
   expectedRecipient?: string;
+  campaignStartDate?: string;
+  trackedViews?: number;
+  cpmRate?: number;
 }): Promise<ReceiptAuditResult> {
   const ai = getGeminiClient();
-  const prompt = `Analyze this uploaded payout confirmation screenshot. Determine if it is a genuine payment receipt showing money paid or completed to a clipper/creator for campaign earnings.
+  const prompt = `Analyze this uploaded payout confirmation screenshot for fraud, authenticity, and exact payout figures.
 CAMPAIGN CONTEXT: ${params.campaignTitle || 'General Clipping Campaign'}
+CAMPAIGN START DATE: ${params.campaignStartDate || 'Unknown'}
+TRACKED CLIP VIEWS: ${typeof params.trackedViews === 'number' ? params.trackedViews.toLocaleString('en-US') : 'Unknown'}
+CAMPAIGN CPM RATE: ${typeof params.cpmRate === 'number' ? `$${params.cpmRate.toFixed(2)} / 1K` : 'Unknown'}
 EXPECTED RECIPIENT: ${params.expectedRecipient || 'Any Creator'}
+
+SECURITY CHECKS (CRITICAL):
+1. Verify if this is a genuine payment confirmation screenshot showing money marked Paid or Completed to the creator.
+2. Extract receiptDate strictly in YYYY-MM-DD format if visible (empty string "" if no date appears).
+3. Inspect carefully for visual tampering: mismatched font weights/families/colors on dollar amounts, misaligned digits or baselines, DevTools DOM-edit artifacts, aggressive cropping hiding recipient/status/date context, blurry pasted overlays over clean UI, or contradictory currency/status values.
+4. Set tamperingDetected=true and populate tamperingReasons with concise plain-text reasons if ANY sign of screenshot forgery or DOM editing is detected.
 
 Return strict JSON matching this schema:
 {
@@ -4260,79 +4274,127 @@ Return strict JSON matching this schema:
   "recipientHandleOrEmail": string,
   "campaignOrMerchantName": string,
   "receiptDate": string,
+  "tamperingDetected": boolean,
+  "tamperingReasons": string[],
   "confidence": number,
   "reason": string
 }
 Ensure zero emojis are used in reason or strings.`;
 
-  try {
-    const response = await callWithRetry(() =>
-      ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: [
-          {
-            inlineData: {
-              mimeType: params.mimeType || 'image/png',
-              data: params.imageBuffer.toString('base64'),
-            },
-          },
-          prompt,
-        ],
-        config: {
-          systemInstruction: 'You are the Clipfy AI Payout Receipt Auditor. Verify payout screenshots strictly and objectively. Return valid JSON only with zero emojis.',
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              isValidPayoutReceipt: { type: Type.BOOLEAN },
-              payoutStatus: { type: Type.STRING },
-              paidAmountUsd: { type: Type.NUMBER },
-              currency: { type: Type.STRING },
-              recipientHandleOrEmail: { type: Type.STRING },
-              campaignOrMerchantName: { type: Type.STRING },
-              receiptDate: { type: Type.STRING },
-              confidence: { type: Type.NUMBER },
-              reason: { type: Type.STRING },
-            },
-            required: [
-              'isValidPayoutReceipt',
-              'payoutStatus',
-              'paidAmountUsd',
-              'currency',
-              'recipientHandleOrEmail',
-              'campaignOrMerchantName',
-              'confidence',
-              'reason',
-            ],
-          },
-        },
-      })
-    );
+  const modelsToTry = [
+    'gemini-2.5-flash',
+    'gemini-2.5-flash-lite',
+    'gemini-2.0-flash',
+  ];
 
-    const parsed = JSON.parse((response.text ?? '{}').trim()) as ReceiptAuditResult;
-    return {
-      isValidPayoutReceipt: Boolean(parsed.isValidPayoutReceipt),
-      payoutStatus: parsed.payoutStatus || 'Completed',
-      paidAmountUsd: Number(parsed.paidAmountUsd) > 0 ? Number(parsed.paidAmountUsd) : 0,
-      currency: parsed.currency || 'USD',
-      recipientHandleOrEmail: stripEmojisAndExtraSpaces(parsed.recipientHandleOrEmail || ''),
-      campaignOrMerchantName: stripEmojisAndExtraSpaces(parsed.campaignOrMerchantName || ''),
-      receiptDate: parsed.receiptDate,
-      confidence: Number(parsed.confidence) || 0.9,
-      reason: stripEmojisAndExtraSpaces(parsed.reason || 'Verified payout receipt'),
-    };
-  } catch (err) {
-    return {
-      isValidPayoutReceipt: false,
-      payoutStatus: 'Rejected',
-      paidAmountUsd: 0,
-      currency: 'USD',
-      recipientHandleOrEmail: '',
-      campaignOrMerchantName: '',
-      confidence: 0,
-      reason: `Receipt audit failed: ${err instanceof Error ? err.message : 'Invalid image'}`,
-    };
+  let lastError: unknown;
+
+  for (let i = 0; i < modelsToTry.length; i++) {
+    const modelName = modelsToTry[i];
+    try {
+      const response = await callWithRetry(
+        () =>
+          ai.models.generateContent({
+            model: modelName,
+            contents: [
+              {
+                inlineData: {
+                  mimeType: params.mimeType || 'image/png',
+                  data: params.imageBuffer.toString('base64'),
+                },
+              },
+              prompt,
+            ],
+            config: {
+              systemInstruction:
+                'You are the Clipfy AI Payout Receipt Fraud Auditor. Verify payout screenshots strictly, check receipt dates and visual integrity for DevTools edits or cropped overlays, and return valid JSON only with zero emojis.',
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  isValidPayoutReceipt: { type: Type.BOOLEAN },
+                  payoutStatus: { type: Type.STRING },
+                  paidAmountUsd: { type: Type.NUMBER },
+                  currency: { type: Type.STRING },
+                  recipientHandleOrEmail: { type: Type.STRING },
+                  campaignOrMerchantName: { type: Type.STRING },
+                  receiptDate: { type: Type.STRING },
+                  tamperingDetected: { type: Type.BOOLEAN },
+                  tamperingReasons: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
+                  },
+                  confidence: { type: Type.NUMBER },
+                  reason: { type: Type.STRING },
+                },
+                required: [
+                  'isValidPayoutReceipt',
+                  'payoutStatus',
+                  'paidAmountUsd',
+                  'currency',
+                  'recipientHandleOrEmail',
+                  'campaignOrMerchantName',
+                  'tamperingDetected',
+                  'tamperingReasons',
+                  'confidence',
+                  'reason',
+                ],
+              },
+            },
+          }),
+        i === 0 ? 2 : 1,
+        800
+      );
+
+      const parsed = JSON.parse((response.text ?? '{}').trim()) as Partial<ReceiptAuditResult>;
+      const rawReasons = Array.isArray(parsed.tamperingReasons)
+        ? parsed.tamperingReasons.map((r) => stripEmojisAndExtraSpaces(String(r || ''))).filter(Boolean)
+        : [];
+      const normalizedDateMatch =
+        typeof parsed.receiptDate === 'string'
+          ? parsed.receiptDate.trim().match(/\b(\d{4}-\d{2}-\d{2})\b/)
+          : null;
+      const tamperingDetected = Boolean(parsed.tamperingDetected);
+
+      return {
+        isValidPayoutReceipt: tamperingDetected ? false : Boolean(parsed.isValidPayoutReceipt),
+        payoutStatus: tamperingDetected ? 'Rejected' : parsed.payoutStatus || 'Completed',
+        paidAmountUsd: Number(parsed.paidAmountUsd) > 0 ? Number(parsed.paidAmountUsd) : 0,
+        currency: stripEmojisAndExtraSpaces(parsed.currency || 'USD') || 'USD',
+        recipientHandleOrEmail: stripEmojisAndExtraSpaces(parsed.recipientHandleOrEmail || ''),
+        campaignOrMerchantName: stripEmojisAndExtraSpaces(parsed.campaignOrMerchantName || ''),
+        receiptDate: normalizedDateMatch?.[1] || (typeof parsed.receiptDate === 'string' ? stripEmojisAndExtraSpaces(parsed.receiptDate) : undefined),
+        tamperingDetected,
+        tamperingReasons: rawReasons,
+        confidence: Number(parsed.confidence) || 0.9,
+        reason: stripEmojisAndExtraSpaces(
+          parsed.reason ||
+            (tamperingDetected
+              ? rawReasons[0] || 'Visual tampering indicators detected in uploaded screenshot.'
+              : 'Verified payout receipt')
+        ),
+      };
+    } catch (err) {
+      lastError = err;
+      const msg = err instanceof Error ? err.message : String(err);
+      const isTransient =
+        msg.includes('503') ||
+        msg.includes('429') ||
+        msg.includes('UNAVAILABLE') ||
+        msg.includes('timeout') ||
+        msg.includes('high demand') ||
+        msg.includes('overloaded');
+      // If it's not transient (e.g. invalid format), we can still try next model or throw if it's the last model
+    }
   }
+
+  const finalMsg = lastError instanceof Error ? lastError.message : String(lastError);
+  const transientErr = new Error(
+    'AI Vision Auditor is temporarily busy due to high model demand. Please retry in a few seconds or submit for manual Admin review.'
+  );
+  (transientErr as any).statusCode = 503;
+  (transientErr as any).isTransientAiOutage = true;
+  throw transientErr;
 }
 
 

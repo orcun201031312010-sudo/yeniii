@@ -6,6 +6,7 @@ import type {
   AdminHealthSubsystemCheck,
   AdminLedgerItem,
   AdminOverview,
+  AdminPayoutReviewItem,
   AdminSystemHealthResponse,
   BotSessionEntry,
   CreditLedgerEntry,
@@ -51,6 +52,7 @@ import { registerMaintenanceAdminRoutes } from './maintenance';
 import { decryptSecret, encryptSecret, hashPassword, maskSecret } from '../vault';
 import { stripServerEmojis } from '../security/sliceGuard';
 import { assertSafeExternalUrl, SsrfValidationError } from '../security/ssrf';
+import { withUserCreditLock } from '../security/userMutex';
 import {
   type AuthedRequest,
   requireAdmin,
@@ -340,53 +342,64 @@ remixRouter.post('/start', async (req: AuthedRequest, res) => {
   );
   const jobId = `job_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
-  const { job, updatedUser } = await mutateDb((db) => {
-    const user = db.users.find((u) => u.id === req.user!.id);
-    if (!user) throw new Error('User not found.');
-    if (user.credits < 1) throw new Error('Insufficient credits.');
+  let remixResult: { job: RemixJob; updatedUser: User };
+  try {
+    remixResult = await withUserCreditLock(req.user!.id, () =>
+      mutateDb((db) => {
+        const user = db.users.find((u) => u.id === req.user!.id);
+        if (!user) throw new Error('User not found.');
+        if (user.credits < 1) throw new Error('Insufficient credits.');
 
-    user.credits -= 1;
-    user.totalSpentCredits = (user.totalSpentCredits ?? 0) + 1;
+        user.credits -= 1;
+        user.totalSpentCredits = (user.totalSpentCredits ?? 0) + 1;
 
-    const newJob: RemixJob = {
-      id: jobId,
-      userId: user.id,
-      campaignId: campaign.id,
-      campaignTitle: campaign.title,
-      sourceVideoUrl: sourceVideoUrl || resolvedMp4Url,
-      resolvedMp4Url,
-      status: 'queued',
-      progress: 10,
-      generatedCaption: caption,
-      captionCompliant: compliant,
-      creditCharged: 1,
-      hookTone,
-      targetLanguage,
-      createdAt: new Date().toISOString(),
-    };
-    db.remixJobs.unshift(newJob);
+        const newJob: RemixJob = {
+          id: jobId,
+          userId: user.id,
+          campaignId: campaign.id,
+          campaignTitle: campaign.title,
+          sourceVideoUrl: sourceVideoUrl || resolvedMp4Url,
+          resolvedMp4Url,
+          status: 'queued',
+          progress: 10,
+          generatedCaption: caption,
+          captionCompliant: compliant,
+          creditCharged: 1,
+          hookTone,
+          targetLanguage,
+          createdAt: new Date().toISOString(),
+        };
+        db.remixJobs.unshift(newJob);
 
-    if (!db.systemConfig.telemetry) {
-      db.systemConfig.telemetry = { geminiCalls: 0, crayoJobs: 0, cacheHits: 0 };
-    }
-    db.systemConfig.telemetry.crayoJobs += 1;
+        if (!db.systemConfig.telemetry) {
+          db.systemConfig.telemetry = { geminiCalls: 0, crayoJobs: 0, cacheHits: 0 };
+        }
+        db.systemConfig.telemetry.crayoJobs += 1;
 
-    appendActivity(db, {
-      userId: user.id,
-      type: 'credit_charge',
-      title: 'Escrowed 1 Credit for Crayo Remix',
-      detail: `Confirmed .mp4 source (${resolved.stepUsed}) for ${campaign.title}.`,
-      creditsDelta: -1,
-    });
-    appendCreditLedger(db, {
-      userId: user.id,
-      delta: -1,
-      reason: `Crayo Remix queued for ${campaign.title}`,
-      campaignId: campaign.id,
-    });
+        appendActivity(db, {
+          userId: user.id,
+          type: 'credit_charge',
+          title: 'Escrowed 1 Credit for Crayo Remix',
+          detail: `Confirmed .mp4 source (${resolved.stepUsed}) for ${campaign.title}.`,
+          creditsDelta: -1,
+        });
+        appendCreditLedger(db, {
+          userId: user.id,
+          delta: -1,
+          reason: `Crayo Remix queued for ${campaign.title}`,
+          campaignId: campaign.id,
+        });
 
-    return { job: newJob, updatedUser: user };
-  });
+        return { job: newJob, updatedUser: user };
+      })
+    );
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Unable to start remix.';
+    res.status(msg.toLowerCase().includes('insufficient') ? 402 : 400).json({ error: msg });
+    return;
+  }
+
+  const { job, updatedUser } = remixResult;
 
   scheduleCrayoJobExecution({
     jobId: job.id,
@@ -506,62 +519,73 @@ remixRouter.post('/batch-start', async (req: AuthedRequest, res) => {
         }
       : campaign;
 
-  const { jobs, updatedUser } = await mutateDb((db) => {
-    const user = db.users.find((u) => u.id === req.user!.id);
-    if (!user) throw new Error('User not found.');
-    if (user.credits < totalCost) throw new Error('Insufficient credits.');
+  let batchResult: { jobs: RemixJob[]; updatedUser: User };
+  try {
+    batchResult = await withUserCreditLock(req.user!.id, () =>
+      mutateDb((db) => {
+        const user = db.users.find((u) => u.id === req.user!.id);
+        if (!user) throw new Error('User not found.');
+        if (user.credits < totalCost) throw new Error('Insufficient credits.');
 
-    user.credits -= totalCost;
-    user.totalSpentCredits = (user.totalSpentCredits ?? 0) + totalCost;
+        user.credits -= totalCost;
+        user.totalSpentCredits = (user.totalSpentCredits ?? 0) + totalCost;
 
-    const createdJobs: RemixJob[] = validHooks.map((item, idx) => {
-      const { caption, compliant } = buildCompliantCaption(
-        effectiveCampaign,
-        item.hookText,
-        sourceContext
-      );
-      const job: RemixJob = {
-        id: `job_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
-        userId: user.id,
-        campaignId: campaign.id,
-        campaignTitle: campaign.title,
-        sourceVideoUrl: sourceVideoUrl || resolvedMp4Url,
-        resolvedMp4Url,
-        status: 'queued',
-        progress: 10,
-        generatedCaption: caption,
-        captionCompliant: compliant,
-        creditCharged: 1,
-        hookTone: item.tone,
-        targetLanguage,
-        createdAt: new Date().toISOString(),
-      };
-      return job;
-    });
+        const createdJobs: RemixJob[] = validHooks.map((item, idx) => {
+          const { caption, compliant } = buildCompliantCaption(
+            effectiveCampaign,
+            item.hookText,
+            sourceContext
+          );
+          const job: RemixJob = {
+            id: `job_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+            userId: user.id,
+            campaignId: campaign.id,
+            campaignTitle: campaign.title,
+            sourceVideoUrl: sourceVideoUrl || resolvedMp4Url,
+            resolvedMp4Url,
+            status: 'queued',
+            progress: 10,
+            generatedCaption: caption,
+            captionCompliant: compliant,
+            creditCharged: 1,
+            hookTone: item.tone,
+            targetLanguage,
+            createdAt: new Date().toISOString(),
+          };
+          return job;
+        });
 
-    db.remixJobs.unshift(...createdJobs);
+        db.remixJobs.unshift(...createdJobs);
 
-    if (!db.systemConfig.telemetry) {
-      db.systemConfig.telemetry = { geminiCalls: 0, crayoJobs: 0, cacheHits: 0 };
-    }
-    db.systemConfig.telemetry.crayoJobs += createdJobs.length;
+        if (!db.systemConfig.telemetry) {
+          db.systemConfig.telemetry = { geminiCalls: 0, crayoJobs: 0, cacheHits: 0 };
+        }
+        db.systemConfig.telemetry.crayoJobs += createdJobs.length;
 
-    appendActivity(db, {
-      userId: user.id,
-      type: 'credit_charge',
-      title: `Batch 3-Hook A/B Remix (${totalCost} Credits)`,
-      detail: `Queued ${createdJobs.length} Crayo jobs in parallel (${resolved.stepUsed}) for ${campaign.title}.`,
-      creditsDelta: -totalCost,
-    });
-    appendCreditLedger(db, {
-      userId: user.id,
-      delta: -totalCost,
-      reason: `Batch A/B Remix (${createdJobs.length} variations) for ${campaign.title}`,
-      campaignId: campaign.id,
-    });
+        appendActivity(db, {
+          userId: user.id,
+          type: 'credit_charge',
+          title: `Batch 3-Hook A/B Remix (${totalCost} Credits)`,
+          detail: `Queued ${createdJobs.length} Crayo jobs in parallel (${resolved.stepUsed}) for ${campaign.title}.`,
+          creditsDelta: -totalCost,
+        });
+        appendCreditLedger(db, {
+          userId: user.id,
+          delta: -totalCost,
+          reason: `Batch A/B Remix (${createdJobs.length} variations) for ${campaign.title}`,
+          campaignId: campaign.id,
+        });
 
-    return { jobs: createdJobs, updatedUser: user };
-  });
+        return { jobs: createdJobs, updatedUser: user };
+      })
+    );
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Unable to launch batch remix.';
+    res.status(msg.toLowerCase().includes('insufficient') ? 402 : 400).json({ error: msg });
+    return;
+  }
+
+  const { jobs, updatedUser } = batchResult;
 
   // Schedule all batch jobs in parallel
   for (let i = 0; i < jobs.length; i++) {
@@ -1099,36 +1123,38 @@ async function handleCreditAdjustment(req: AuthedRequest, res: import('express')
   }
 
   try {
-    const updatedUser = await mutateDb((db) => {
-      const target = db.users.find((u) => u.id === req.params.id);
-      if (!target) throw new Error('User not found.');
-      const reasonText =
-        note || `Admin adjustment (${amount >= 0 ? `+${amount}` : amount}) by ${req.user!.email}`;
+    const updatedUser = await withUserCreditLock(String(req.params.id || 'unknown'), () =>
+      mutateDb((db) => {
+        const target = db.users.find((u) => u.id === req.params.id);
+        if (!target) throw new Error('User not found.');
+        const reasonText =
+          note || `Admin adjustment (${amount >= 0 ? `+${amount}` : amount}) by ${req.user!.email}`;
 
-      const grantRes = grantCreditsToWallet(db, {
-        targetUserId: target.id,
-        delta: amount,
-        reason: reasonText,
-        resolveTeamPool: false,
-      });
-      if (!grantRes) throw new Error('User wallet not found.');
-      const wallet = grantRes.wallet;
+        const grantRes = grantCreditsToWallet(db, {
+          targetUserId: target.id,
+          delta: amount,
+          reason: stripServerEmojis(reasonText),
+          resolveTeamPool: false,
+        });
+        if (!grantRes) throw new Error('User wallet not found.');
+        const wallet = grantRes.wallet;
 
-      appendActivity(db, {
-        userId: target.id,
-        type: 'admin_adjustment',
-        title: `Admin Adjusted Credits (${amount >= 0 ? `+${amount}` : amount})`,
-        detail: `${reasonText} · New balance: ${wallet.balance} credits.`,
-        creditsDelta: amount,
-      });
-      appendAdminAuditLog(db, {
-        actorEmail: req.user!.email,
-        action: 'credit_adjustment',
-        targetEmail: target.email,
-        detail: `${amount >= 0 ? `+${amount}` : amount} Cr (new balance: ${wallet.balance} Cr)${note ? ` — ${note}` : ''}`,
-      });
-      return toPublicUser(target, db);
-    });
+        appendActivity(db, {
+          userId: target.id,
+          type: 'admin_adjustment',
+          title: `Admin Adjusted Credits (${amount >= 0 ? `+${amount}` : amount})`,
+          detail: `${reasonText} · New balance: ${wallet.balance} credits.`,
+          creditsDelta: amount,
+        });
+        appendAdminAuditLog(db, {
+          actorEmail: req.user!.email,
+          action: 'credit_adjustment',
+          targetEmail: target.email,
+          detail: `${amount >= 0 ? `+${amount}` : amount} Cr (new balance: ${wallet.balance} Cr)${note ? ` — ${note}` : ''}`,
+        });
+        return toPublicUser(target, db);
+      })
+    );
     res.json({ user: updatedUser });
   } catch (err) {
     res
@@ -1832,9 +1858,10 @@ adminRouter.patch('/users/:id/manage', requireAdmin, async (req: AuthedRequest, 
   };
 
   try {
-    const updated = await mutateDb((db) => {
-      const target = db.users.find((u) => u.id === req.params.id);
-      if (!target) throw new Error('User not found.');
+    const updated = await withUserCreditLock(String(req.params.id || 'unknown'), () =>
+      mutateDb((db) => {
+        const target = db.users.find((u) => u.id === req.params.id);
+        if (!target) throw new Error('User not found.');
 
       const previousTier = target.planTier || 'free';
       if (body.planTier === 'free' || body.planTier === 'pro' || body.planTier === 'agency') {
@@ -1894,7 +1921,8 @@ adminRouter.patch('/users/:id/manage', requireAdmin, async (req: AuthedRequest, 
       });
 
       return toPublicUser(target, db);
-    });
+    })
+    );
 
     res.json({ user: updated });
   } catch (err) {
@@ -2689,12 +2717,23 @@ async function handleSupportTicketUpdate(req: AuthedRequest, res: import('expres
     .trim()
     .slice(0, 200);
 
+  const preSnap = getDbSnapshot();
+  const preTicket = (preSnap.supportTickets || []).find((t) => t.id === req.params.id);
+  const preTargetUser = preTicket
+    ? (preTicket.userId && preSnap.users.find((u) => u.id === preTicket.userId)) ||
+      preSnap.users.find(
+        (u) => u.email.toLowerCase() === String(preTicket.email || '').toLowerCase()
+      )
+    : undefined;
+  const ticketLockKey = preTargetUser?.id || `ticket:${req.params.id}`;
+
   try {
-    const result = await mutateDb((db) => {
-      if (!Array.isArray(db.supportTickets)) db.supportTickets = [];
-      if (!Array.isArray(db.supportThreads)) db.supportThreads = [];
-      const ticket = db.supportTickets.find((t) => t.id === req.params.id);
-      if (!ticket) throw new Error('Support ticket not found.');
+    const result = await withUserCreditLock(ticketLockKey, () =>
+      mutateDb((db) => {
+        if (!Array.isArray(db.supportTickets)) db.supportTickets = [];
+        if (!Array.isArray(db.supportThreads)) db.supportThreads = [];
+        const ticket = db.supportTickets.find((t) => t.id === req.params.id);
+        if (!ticket) throw new Error('Support ticket not found.');
 
       const nowIso = new Date().toISOString();
       if (body.action === 'resolve' || body.status === 'resolved') {
@@ -2828,7 +2867,8 @@ async function handleSupportTicketUpdate(req: AuthedRequest, res: import('expres
         supportTickets: sortedTickets,
         threads: db.supportThreads,
       };
-    });
+    })
+    );
     res.json(result);
   } catch (err) {
     const msg = stripServerEmojis(
@@ -3146,6 +3186,190 @@ adminRouter.get('/health', requireAdmin, (_req: AuthedRequest, res) => {
   const db = getDbSnapshot();
   res.json(buildAdminSystemHealth(db));
 });
+
+adminRouter.get('/payout-reviews', requireAdmin, (_req: AuthedRequest, res) => {
+  const db = getDbSnapshot();
+  const reviews: AdminPayoutReviewItem[] = (db.publishedClips || [])
+    .filter((clip) => clip.receiptStatus === 'Pending Admin Review')
+    .map((clip) => {
+      const owner = db.users.find((u) => u.id === clip.userId);
+      const campaign = clip.campaignId
+        ? db.campaigns.find((c) => c.id === clip.campaignId)
+        : undefined;
+      return {
+        clipId: clip.id,
+        clip,
+        userId: clip.userId,
+        userEmail: owner?.email || 'unknown',
+        userHandle: owner?.handle || owner?.name || undefined,
+        userName: owner?.name || owner?.handle || owner?.email || undefined,
+        campaignId: clip.campaignId,
+        campaignTitle: clip.campaignTitle || campaign?.title || 'Campaign Clip',
+        videoUrl: clip.postUrl,
+        platform: clip.platform,
+        views: clip.views,
+        cpmRate: clip.cpmRate,
+        maxPayoutPerClip: clip.maxPayoutPerClip,
+        pendingVerifiedAmount: Number(clip.pendingVerifiedAmount ?? 0),
+        pendingAmountUsd: Number(clip.pendingVerifiedAmount ?? 0),
+        receiptConfidence: clip.receiptConfidence,
+        receiptDate: clip.receiptDate,
+        receiptAuditSummary: clip.receiptAuditSummary,
+        submittedAt: clip.receiptSubmittedAt || clip.createdAt,
+        receiptImagePath: clip.receiptImagePath,
+      };
+    })
+    .sort((a, b) => Date.parse(b.submittedAt || '') - Date.parse(a.submittedAt || ''));
+
+  res.json({ ok: true, reviews });
+});
+
+adminRouter.post(
+  '/payout-reviews/:clipId/decision',
+  requireAdmin,
+  async (req: AuthedRequest, res) => {
+    const clipId = String(req.params.clipId || '').trim();
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
+      decision?: unknown;
+      reason?: unknown;
+    };
+    const decision = body.decision === 'approve' || body.decision === 'reject' ? body.decision : null;
+    const reason = typeof body.reason === 'string' ? stripServerEmojis(body.reason).trim().slice(0, 240) : '';
+
+    if (!decision) {
+      res.status(400).json({ ok: false, error: 'Specify decision as "approve" or "reject".' });
+      return;
+    }
+
+    const snap = getDbSnapshot();
+    const preClip = (snap.publishedClips || []).find((c) => c.id === clipId);
+    if (!preClip) {
+      res.status(404).json({ ok: false, error: 'Clip payout submission not found.' });
+      return;
+    }
+
+    try {
+      const outcome = await withUserCreditLock(preClip.userId, () =>
+        mutateDb((db) => {
+          const clip = (db.publishedClips || []).find((c) => c.id === clipId);
+          if (!clip) {
+            const err = new Error('Clip payout submission not found.') as Error & { statusCode?: number };
+            err.statusCode = 404;
+            throw err;
+          }
+          if (clip.receiptStatus !== 'Pending Admin Review') {
+            const err = new Error('This payout receipt has already been reviewed.') as Error & { statusCode?: number };
+            err.statusCode = 409;
+            throw err;
+          }
+
+          const owner = db.users.find((u) => u.id === clip.userId);
+          const nowIso = new Date().toISOString();
+
+          if (decision === 'approve') {
+            const amount = Number(clip.pendingVerifiedAmount || 0);
+            if (!Number.isFinite(amount) || amount <= 0) {
+              const err = new Error('Pending payout amount is invalid.') as Error & { statusCode?: number };
+              err.statusCode = 400;
+              throw err;
+            }
+
+            clip.payoutVerified = true;
+            clip.verifiedPaidAmount = Number(amount.toFixed(2));
+            clip.pendingVerifiedAmount = undefined;
+            clip.receiptStatus = 'Paid';
+            clip.status = 'Paid';
+            clip.receiptVerifiedAt = nowIso;
+            clip.receiptReviewedBy = req.user!.email;
+            clip.receiptReviewedAt = nowIso;
+            clip.receiptRejectedReason = undefined;
+
+            const bonusCredits = Math.max(1, Math.round(amount));
+            grantCreditsToWallet(db, {
+              targetUserId: clip.userId,
+              delta: bonusCredits,
+              reason: stripServerEmojis(
+                `Admin Approved Payout Receipt ($${amount.toFixed(2)}) for ${clip.campaignTitle || 'Clip'}`
+              ),
+              ledgerType: 'PAYOUT_RECEIPT_VERIFIED',
+              campaignId: clip.campaignId,
+              resolveTeamPool: false,
+            });
+
+            appendActivity(db, {
+              userId: clip.userId,
+              type: 'admin_adjustment',
+              title: `Admin Approved Payout Receipt (+${bonusCredits} Cr)`,
+              detail: stripServerEmojis(
+                `High-value payout receipt ($${amount.toFixed(2)}) approved by ${req.user!.email}.`
+              ),
+              creditsDelta: bonusCredits,
+            });
+            appendAdminAuditLog(db, {
+              actorEmail: req.user!.email,
+              action: 'payout_review',
+              targetEmail: owner?.email || clip.userId,
+              detail: stripServerEmojis(
+                `Approved payout receipt $${amount.toFixed(2)} for clip ${clip.id} (+${bonusCredits} Cr)`
+              ),
+            });
+
+            return {
+              ok: true,
+              decision: 'approve' as const,
+              clip: { ...clip },
+              ...(owner ? { user: toPublicUser(owner, db) } : {}),
+            };
+          }
+
+          const rejectedAmount = Number(clip.pendingVerifiedAmount || 0);
+          clip.payoutVerified = false;
+          clip.verifiedPaidAmount = undefined;
+          clip.pendingVerifiedAmount = undefined;
+          clip.receiptStatus = undefined;
+          clip.status = 'Pending Review';
+          clip.receiptReviewedBy = req.user!.email;
+          clip.receiptReviewedAt = nowIso;
+          clip.receiptRejectedReason = reason || 'Rejected by Admin during receipt audit.';
+
+          appendActivity(db, {
+            userId: clip.userId,
+            type: 'admin_adjustment',
+            title: 'Payout Receipt Rejected in Admin Review',
+            detail: stripServerEmojis(
+              `${clip.receiptRejectedReason} ($${rejectedAmount.toFixed(2)} claim declined)`
+            ),
+            creditsDelta: 0,
+          });
+          appendAdminAuditLog(db, {
+            actorEmail: req.user!.email,
+            action: 'payout_review',
+            targetEmail: owner?.email || clip.userId,
+            detail: stripServerEmojis(
+              `Rejected payout receipt $${rejectedAmount.toFixed(2)} for clip ${clip.id}${reason ? ` — ${reason}` : ''}`
+            ),
+          });
+
+          return {
+            ok: true,
+            decision: 'reject' as const,
+            clip: { ...clip },
+          };
+        })
+      );
+
+      res.json(outcome);
+    } catch (err) {
+      const code = (err as { statusCode?: number }).statusCode || 400;
+      res.status(code).json({
+        ok: false,
+        error: stripServerEmojis(
+          err instanceof Error ? err.message : 'Unable to process payout review decision.'
+        ),
+      });
+    }
+  }
+);
 
 registerMaintenanceAdminRoutes(adminRouter);
 

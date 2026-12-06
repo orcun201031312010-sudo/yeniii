@@ -5759,12 +5759,20 @@ export function scoreDiscoveredCampaignDnaMatch(params: {
 
 export function sanitizeHtmlText(input: unknown): string {
   if (typeof input !== 'string') return '';
-  return input
-    .replace(/<script[^>]*?>[\s\S]*?<\/script>/gi, '')
-    .replace(/javascript:/gi, '')
-    .replace(/on\w+\s*=/gi, '')
-    .replace(/<[^>]*>?/gm, '')
-    .trim();
+  let clean = input.replace(/\0/g, '');
+  let prev = '';
+  let iterations = 0;
+  while (clean !== prev && iterations < 5) {
+    prev = clean;
+    clean = clean
+      .replace(/<(script|style|iframe|object|embed|svg|math|form|meta|link|base)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
+      .replace(/<(script|style|iframe|object|embed|svg|math|form|meta|link|base|img|input|video|audio)\b[^>]*\/?>/gi, '')
+      .replace(/<[^>]*>?/gm, '')
+      .replace(/(?:javascript|vbscript|data\s*:\s*text\/html)\s*:/gi, '')
+      .replace(/\bon[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]*)/gi, '');
+    iterations += 1;
+  }
+  return clean.replace(/\s+/g, ' ').trim();
 }
 
 export function extractHandleFromUrl(url: string): string | null {
@@ -5779,11 +5787,48 @@ export function extractHandleFromUrl(url: string): string | null {
   const igMatch = cleanUrl.match(/instagram\.com\/([a-zA-Z0-9_.-]+)/i);
   if (igMatch?.[1]) {
     const candidate = igMatch[1].toLowerCase();
-    if (!['p', 'reel', 'reels', 'stories', 'explore', 'direct'].includes(candidate)) {
+    if (!['p', 'reel', 'reels', 'stories', 'explore', 'direct', 'tv', 'share'].includes(candidate)) {
       return candidate;
     }
   }
   return null;
+}
+
+export function normalizeSocialHandle(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw.trim().toLowerCase().replace(/^@+/, '');
+}
+
+export function getUserLinkedHandles(user: {
+  handle?: string;
+  accountVault?: string[];
+  connectedYouTubeChannels?: Array<{ handle?: string; channelId?: string }>;
+  channelKits?: Array<{ handle?: string }>;
+  socialThemePages?: Array<{ handle?: string }>;
+}): Set<string> {
+  const known = new Set<string>();
+  const add = (val: unknown) => {
+    const norm = normalizeSocialHandle(val);
+    if (norm) known.add(norm);
+  };
+
+  add(user.handle);
+  if (Array.isArray(user.accountVault)) {
+    for (const h of user.accountVault) add(h);
+  }
+  if (Array.isArray(user.connectedYouTubeChannels)) {
+    for (const ch of user.connectedYouTubeChannels) {
+      add(ch.handle);
+      add(ch.channelId);
+    }
+  }
+  if (Array.isArray(user.channelKits)) {
+    for (const kit of user.channelKits) add(kit.handle);
+  }
+  if (Array.isArray(user.socialThemePages)) {
+    for (const page of user.socialThemePages) add(page.handle);
+  }
+  return known;
 }
 
 export function userHasLinkedHandle(
@@ -5792,35 +5837,24 @@ export function userHasLinkedHandle(
     accountVault?: string[];
     connectedYouTubeChannels?: Array<{ handle?: string; channelId?: string }>;
     channelKits?: Array<{ handle?: string }>;
+    socialThemePages?: Array<{ handle?: string }>;
   },
-  handle: string
+  handle: string,
+  channelId?: string
 ): boolean {
-  if (!handle) return true;
-  const cleanTarget = handle.toLowerCase().replace(/^@/, '');
-  const known = new Set<string>();
-
-  if (user.handle) known.add(user.handle.toLowerCase().replace(/^@/, ''));
-  if (Array.isArray(user.accountVault)) {
-    for (const h of user.accountVault) {
-      if (h) known.add(h.toLowerCase().replace(/^@/, ''));
-    }
-  }
-  if (Array.isArray(user.connectedYouTubeChannels)) {
-    for (const ch of user.connectedYouTubeChannels) {
-      if (ch.handle) known.add(ch.handle.toLowerCase().replace(/^@/, ''));
-      if (ch.channelId) known.add(ch.channelId.toLowerCase());
-    }
-  }
-  if (Array.isArray(user.channelKits)) {
-    for (const kit of user.channelKits) {
-      if (kit.handle) known.add(kit.handle.toLowerCase().replace(/^@/, ''));
-    }
-  }
-
+  const known = getUserLinkedHandles(user);
   if (known.size === 0) {
+    return false;
+  }
+  const cleanTarget = normalizeSocialHandle(handle);
+  const cleanChannelId = normalizeSocialHandle(channelId);
+  if (cleanTarget && known.has(cleanTarget)) {
     return true;
   }
-  return known.has(cleanTarget);
+  if (cleanChannelId && known.has(cleanChannelId)) {
+    return true;
+  }
+  return false;
 }
 
 

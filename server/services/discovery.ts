@@ -4228,6 +4228,8 @@ export async function fetchLivePostMetrics(
   views: number;
   likes: number;
   syncedLive: boolean;
+  authorHandle?: string;
+  channelId?: string;
 }> {
   const parsed = new URL(postUrl.trim());
   const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
@@ -4246,7 +4248,7 @@ export async function fetchLivePostMetrics(
     if (videoId && ytKey) {
       try {
         const apiUrl = new URL('https://www.googleapis.com/youtube/v3/videos');
-        apiUrl.searchParams.set('part', 'statistics');
+        apiUrl.searchParams.set('part', 'snippet,statistics');
         apiUrl.searchParams.set('id', videoId);
         apiUrl.searchParams.set('key', ytKey);
         const resp = await fetch(apiUrl.toString(), {
@@ -4254,15 +4256,45 @@ export async function fetchLivePostMetrics(
         });
         if (resp.ok) {
           const data = (await resp.json()) as {
-            items?: { statistics?: { viewCount?: string; likeCount?: string } }[];
+            items?: {
+              snippet?: { channelId?: string; channelTitle?: string };
+              statistics?: { viewCount?: string; likeCount?: string };
+            }[];
           };
-          const stats = data.items?.[0]?.statistics;
+          const item = data.items?.[0];
+          const stats = item?.statistics;
+          const channelId = item?.snippet?.channelId;
+          let authorHandle: string | undefined;
+          if (channelId) {
+            try {
+              const chUrl = new URL('https://www.googleapis.com/youtube/v3/channels');
+              chUrl.searchParams.set('part', 'snippet');
+              chUrl.searchParams.set('id', channelId);
+              chUrl.searchParams.set('key', ytKey);
+              const chResp = await fetch(chUrl.toString(), {
+                signal: AbortSignal.timeout(5000),
+              });
+              if (chResp.ok) {
+                const chData = (await chResp.json()) as {
+                  items?: { snippet?: { customUrl?: string } }[];
+                };
+                const customUrl = chData.items?.[0]?.snippet?.customUrl;
+                if (customUrl) {
+                  authorHandle = customUrl.replace(/^@+/, '').toLowerCase();
+                }
+              }
+            } catch {
+              // Best-effort customUrl lookup
+            }
+          }
           if (stats) {
             return {
               platform,
               views: Math.max(0, parseInt(stats.viewCount || '0', 10) || 0),
               likes: Math.max(0, parseInt(stats.likeCount || '0', 10) || 0),
               syncedLive: true,
+              ...(authorHandle ? { authorHandle } : {}),
+              ...(channelId ? { channelId } : {}),
             };
           }
         }
@@ -4282,12 +4314,22 @@ export async function fetchLivePostMetrics(
         if (resp.ok) {
           const html = await resp.text();
           const viewMatch = html.match(/"viewCount"\s*:\s*"?(\d+)"?/);
+          const handleMatch =
+            html.match(/"canonicalBaseUrl"\s*:\s*"\/@([a-zA-Z0-9_.-]+)"/i) ||
+            html.match(/"ownerProfileUrl"\s*:\s*"https?:\/\/(?:www\.)?youtube\.com\/@([a-zA-Z0-9_.-]+)"/i);
+          const channelIdMatch =
+            html.match(/"channelId"\s*:\s*"(UC[a-zA-Z0-9_-]+)"/) ||
+            html.match(/"externalChannelId"\s*:\s*"(UC[a-zA-Z0-9_-]+)"/);
+          const authorHandle = handleMatch?.[1]?.toLowerCase();
+          const channelId = channelIdMatch?.[1];
           if (viewMatch?.[1]) {
             return {
               platform,
               views: Math.max(0, parseInt(viewMatch[1], 10) || 0),
               likes: 0,
               syncedLive: true,
+              ...(authorHandle ? { authorHandle } : {}),
+              ...(channelId ? { channelId } : {}),
             };
           }
         }
@@ -4307,14 +4349,23 @@ export async function fetchLivePostMetrics(
       if (resp.ok) {
         const json = (await resp.json()) as {
           code?: number;
-          data?: { play_count?: number; digg_count?: number };
+          data?: {
+            play_count?: number;
+            digg_count?: number;
+            author?: { unique_id?: string };
+          };
         };
         if (json.code === 0 && json.data) {
+          const authorHandle = json.data.author?.unique_id
+            ?.trim()
+            .replace(/^@+/, '')
+            .toLowerCase();
           return {
             platform,
             views: Math.max(0, Number(json.data.play_count) || 0),
             likes: Math.max(0, Number(json.data.digg_count) || 0),
             syncedLive: true,
+            ...(authorHandle ? { authorHandle } : {}),
           };
         }
       }
@@ -4341,10 +4392,21 @@ export async function fetchLivePostMetrics(
           const likeMatch = html.match(
             /"edge_media_preview_like"\s*:\s*\{\s*"count"\s*:\s*(\d+)/
           );
+          const userMatch =
+            html.match(/"owner"\s*:\s*\{[^}]*"username"\s*:\s*"([a-zA-Z0-9_.-]+)"/i) ||
+            html.match(/class="UsernameText"[^>]*>@?([a-zA-Z0-9_.-]+)</i) ||
+            html.match(/"username"\s*:\s*"([a-zA-Z0-9_.-]+)"/i);
+          const authorHandle = userMatch?.[1]?.trim().replace(/^@+/, '').toLowerCase();
           const views = Number(playMatch?.[1] || viewMatch?.[1] || 0);
           const likes = Number(likeMatch?.[1] || 0);
-          if (views > 0 || likes > 0) {
-            return { platform, views, likes, syncedLive: true };
+          if (views > 0 || likes > 0 || authorHandle) {
+            return {
+              platform,
+              views,
+              likes,
+              syncedLive: views > 0 || likes > 0,
+              ...(authorHandle ? { authorHandle } : {}),
+            };
           }
         }
       } catch {

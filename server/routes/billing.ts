@@ -21,6 +21,7 @@ import {
 } from '../db';
 import { decryptSecret } from '../vault';
 import { type AuthedRequest, requireAuth } from '../middleware/auth';
+import { withUserCreditLock } from '../security/userMutex';
 
 export const billingRouter = Router();
 export const whopWebhookRouter = Router();
@@ -436,6 +437,7 @@ billingRouter.post('/checkout', requireAuth, async (req: AuthedRequest, res) => 
   }
 
   // Founder Launch Promo / Instant Activation Fallback
+  await withUserCreditLock(req.user!.id, async () => {
   try {
     const updated = await mutateDb((draftDb) => {
       const u = draftDb.users.find((item) => item.id === req.user!.id);
@@ -532,9 +534,11 @@ billingRouter.post('/checkout', requireAuth, async (req: AuthedRequest, res) => 
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : 'Checkout failed.' });
   }
+  });
 });
 
 billingRouter.post('/verify-session', requireAuth, async (req: AuthedRequest, res) => {
+  await withUserCreditLock(req.user!.id, async () => {
   try {
     const updated = await mutateDb((db) => {
       const u = db.users.find((item) => item.id === req.user!.id);
@@ -582,6 +586,7 @@ billingRouter.post('/verify-session', requireAuth, async (req: AuthedRequest, re
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : 'Verification failed.' });
   }
+  });
 });
 
 function detectWhopPlanFromPayload(data: Record<string, unknown>, payload: Record<string, unknown>): {
@@ -695,6 +700,33 @@ whopWebhookRouter.post('/whop', async (req: Request, res) => {
     eventName === 'membership.deactivated' ||
     eventName === 'payment.failed';
 
+  const headerEventId =
+    req.headers['webhook-id'] ||
+    req.headers['x-whop-event-id'] ||
+    req.headers['x-whop-delivery-id'];
+  const headerEventIdStr = Array.isArray(headerEventId)
+    ? headerEventId[0]
+    : typeof headerEventId === 'string'
+    ? headerEventId.trim()
+    : '';
+  const bodyEventIdStr =
+    typeof payload.id === 'string' && payload.id.trim()
+      ? payload.id.trim()
+      : typeof payload.event_id === 'string' && payload.event_id.trim()
+      ? payload.event_id.trim()
+      : typeof data.event_id === 'string' && data.event_id.trim()
+      ? data.event_id.trim()
+      : '';
+  const whopEventId =
+    headerEventIdStr ||
+    bodyEventIdStr ||
+    `sha256:${crypto.createHash('sha256').update(rawBody).digest('hex')}`;
+
+  if (snap.processedWhopEventIds?.includes(whopEventId)) {
+    res.json({ received: true, status: 'already_processed' });
+    return;
+  }
+
   if (!isActivationEvent && !isDeactivationEvent) {
     await mutateDb((db) => {
       appendWhopWebhookLog(db, {
@@ -708,7 +740,20 @@ whopWebhookRouter.post('/whop', async (req: Request, res) => {
     return;
   }
 
-  const outcome = await mutateDb((db) => {
+  const lockOwnerKey = clipfyUserId || buyerEmail || whopMembershipId || `whop:${whopEventId}`;
+  const outcome = await withUserCreditLock(lockOwnerKey, () =>
+    mutateDb((db) => {
+    if (!Array.isArray(db.processedWhopEventIds)) {
+      db.processedWhopEventIds = [];
+    }
+    if (db.processedWhopEventIds.includes(whopEventId)) {
+      return { alreadyProcessed: true as const };
+    }
+    db.processedWhopEventIds.unshift(whopEventId);
+    if (db.processedWhopEventIds.length > 5000) {
+      db.processedWhopEventIds = db.processedWhopEventIds.slice(0, 5000);
+    }
+
     const matchedUser =
       (clipfyUserId && db.users.find((u) => u.id === clipfyUserId)) ||
       (buyerEmail && db.users.find((u) => u.email.toLowerCase() === buyerEmail)) ||
@@ -856,7 +901,12 @@ whopWebhookRouter.post('/whop', async (req: Request, res) => {
     });
 
     return { matched: true as const, action: 'downgraded', tier: matchedUser.planTier };
-  });
+  }));
+
+  if ('alreadyProcessed' in outcome && outcome.alreadyProcessed) {
+    res.json({ received: true, status: 'already_processed' });
+    return;
+  }
 
   res.json({ received: true, ...outcome });
 });

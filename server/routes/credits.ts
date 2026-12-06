@@ -15,6 +15,7 @@ import {
   toPublicUser,
 } from '../db';
 import { requireAuth, type AuthedRequest } from '../middleware/auth';
+import { withUserCreditLock } from '../security/userMutex';
 
 export const creditsRouter = Router();
 
@@ -180,6 +181,7 @@ creditsRouter.post('/activation/step', requireAuth, async (req: AuthedRequest, r
 });
 
 const handleDailyClaim = async (req: AuthedRequest, res: any) => {
+  await withUserCreditLock(req.user!.id, async () => {
   const now = new Date();
   const nowMs = now.getTime();
   const nowIso = now.toISOString();
@@ -243,8 +245,10 @@ const handleDailyClaim = async (req: AuthedRequest, res: any) => {
   }
 
   res.json(result);
+  });
 };
 
 creditsRouter.post('/claim-daily', requireAuth, handleDailyClaim);
 creditsRouter.post('/daily-claim', requireAuth, handleDailyClaim);
+creditsRouter.post('/daily-bonus', requireAuth, handleDailyClaim);
 

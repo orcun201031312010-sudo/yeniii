@@ -100,6 +100,7 @@ export interface ClipfyDatabase {
   credits?: Record<string, CreditWallet>;
   adminAuditLogs?: AdminAuditLogEntry[];
   usedReceiptHashes?: string[];
+  processedWhopEventIds?: string[];
 }
 
 export type StorageBackendMode = 'supabase' | 'local_json';
@@ -260,6 +261,8 @@ export const defaultDb = (): ClipfyDatabase => ({
   referralSignupsByIp: {},
   credits: {},
   adminAuditLogs: [],
+  usedReceiptHashes: [],
+  processedWhopEventIds: [],
 });
 
 /**
@@ -942,6 +945,24 @@ export function normalizeLoadedDb(rawInput: unknown): ClipfyDatabase {
               )
           )
           .slice(0, 200)
+      : [],
+    usedReceiptHashes: Array.isArray(parsed.usedReceiptHashes)
+      ? Array.from(
+          new Set(
+            parsed.usedReceiptHashes
+              .filter((h): h is string => typeof h === 'string' && h.trim().length > 0)
+              .map((h) => h.trim())
+          )
+        ).slice(-5000)
+      : [],
+    processedWhopEventIds: Array.isArray(parsed.processedWhopEventIds)
+      ? Array.from(
+          new Set(
+            parsed.processedWhopEventIds
+              .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+              .map((id) => id.trim())
+          )
+        ).slice(-5000)
       : [],
   };
 }
@@ -2245,7 +2266,11 @@ export function appendAdminAuditLog(
   return item;
 }
 
-export function toPublicUser(user: User, db?: ClipfyDatabase): PublicUser {
+export function sanitizePublicUser(
+  user: User,
+  db?: ClipfyDatabase,
+  options?: { stripAdminFlags?: boolean }
+): PublicUser {
   if (!user || typeof user.id !== 'string' || !user.id.trim()) {
     throw new Error('User record is missing a valid id.');
   }
@@ -2273,10 +2298,60 @@ export function toPublicUser(user: User, db?: ClipfyDatabase): PublicUser {
     passwordHash: _ph,
     personalCrCookiesEncrypted: _cr,
     crayoApiKeyEncrypted: _ck,
-    ...rest
-  } = user;
+    signupIp: _ip,
+    ...rawRest
+  } = user as User & Record<string, unknown>;
+
+  const restRecord: Record<string, unknown> = {};
+  for (const [key, val] of Object.entries(rawRest)) {
+    if (
+      /^(sessiontoken|cookie|cookies|whopwebhooksecretencrypted|botcookiesencrypted)$/i.test(key) ||
+      /(?:secret|password|encrypted|accesstoken|refreshtoken|sessiontoken|apikey|privatekey|cookie)/i.test(
+        key
+      )
+    ) {
+      continue;
+    }
+    restRecord[key] = val;
+  }
+  const rest = restRecord as unknown as Omit<
+    User,
+    'passwordHash' | 'personalCrCookiesEncrypted' | 'crayoApiKeyEncrypted' | 'signupIp'
+  >;
+
+  const sanitizedReferredUsers = Array.isArray(rest.referredUsers)
+    ? rest.referredUsers.map((entry) => {
+        if (!entry || typeof entry !== 'object') return entry;
+        const { signupIp: _entryIp, ...safeEntry } = entry;
+        return safeEntry;
+      })
+    : undefined;
+
+  const sanitizedPendingReferral =
+    rest.pendingReferral && typeof rest.pendingReferral === 'object'
+      ? (() => {
+          const { signupIp: _pendingIp, ...safePending } = rest.pendingReferral;
+          return safePending;
+        })()
+      : undefined;
+
+  const accountVault = Array.isArray(rest.accountVault)
+    ? Array.from(
+        new Set(
+          rest.accountVault
+            .filter((h): h is string => typeof h === 'string' && h.trim().length > 0)
+            .map((h) => `@${h.trim().replace(/^@+/, '').slice(0, 64)}`)
+        )
+      ).slice(0, 25)
+    : undefined;
+
+  const stripAdmin = Boolean(options?.stripAdminFlags);
+
   return {
     ...rest,
+    ...(accountVault ? { accountVault } : {}),
+    ...(sanitizedReferredUsers ? { referredUsers: sanitizedReferredUsers } : {}),
+    ...(sanitizedPendingReferral ? { pendingReferral: sanitizedPendingReferral } : {}),
     credits: wallet.balance,
     creditWallet: {
       balance: wallet.balance,
@@ -2284,9 +2359,11 @@ export function toPublicUser(user: User, db?: ClipfyDatabase): PublicUser {
       ...(wallet.lastDailyClaimAt ? { lastDailyClaimAt: wallet.lastDailyClaimAt } : {}),
       ledger: Array.isArray(wallet.ledger) ? wallet.ledger.slice(0, 50) : [],
     },
-    is_admin: Boolean(rest.is_admin),
-    isModerator: Boolean(rest.isModerator),
-    role: rest.is_admin
+    is_admin: stripAdmin ? false : Boolean(rest.is_admin),
+    isModerator: stripAdmin ? false : Boolean(rest.isModerator),
+    role: stripAdmin
+      ? 'creator'
+      : rest.is_admin
       ? 'admin'
       : rest.isModerator
       ? 'moderator'
@@ -2377,6 +2454,10 @@ export function toPublicUser(user: User, db?: ClipfyDatabase): PublicUser {
     },
     activationChecklist: normalizeActivationChecklist(rest.activationChecklist),
   };
+}
+
+export function toPublicUser(user: User, db?: ClipfyDatabase): PublicUser {
+  return sanitizePublicUser(user, db);
 }
 
 export function resolveCampaignSnapshotKey(
